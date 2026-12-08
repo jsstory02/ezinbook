@@ -682,6 +682,56 @@ begin
     from public.books b), '[]'::json);
 end $$;
 
+-- 반별 읽은 책 목록
+create table if not exists public.class_books (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  book_id uuid references public.books(id) on delete set null,
+  title text not null default '',
+  seq int,
+  read_on date,
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+alter table public.class_books enable row level security;
+revoke all on public.class_books from anon, authenticated;
+create index if not exists class_books_class_idx on public.class_books (class_id, seq);
+
+create or replace function public.class_books_list(p_name text, p_code text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  if not exists (select 1 from public.class_books where class_id = p_class_id) then
+    return coalesce((
+      select json_agg(json_build_object(
+        'id', b.id, 'seq', x.seq, 'read_on', x.first_date, 'note', '',
+        'book_id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+        'pages', b.pages, 'genre', b.genre, 'cover_url', b.cover_url, 'stage', b.stage
+      ) order by x.first_date nulls last, b.title)
+      from (
+        select w.book_id, min(coalesce(w.session_date, w.created_at::date)) as first_date,
+               row_number() over (order by min(coalesce(w.session_date, w.created_at::date))) as seq
+          from public.writings w
+         where w.class_id = p_class_id and w.book_id is not null
+         group by w.book_id) x
+      join public.books b on b.id = x.book_id), '[]'::json);
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', cb.id, 'seq', cb.seq, 'read_on', cb.read_on, 'note', cb.note,
+      'book_id', coalesce(cb.book_id, b.id), 'title', coalesce(nullif(b.title,''), cb.title),
+      'author', b.author, 'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre,
+      'cover_url', b.cover_url, 'stage', b.stage
+    ) order by cb.seq nulls last, cb.read_on nulls last, cb.title)
+    from public.class_books cb left join public.books b on b.id = cb.book_id
+    where cb.class_id = p_class_id), '[]'::json);
+end $$;
+
 -- 학생: 책 기본 정보 (교사 메모·수업 자료는 내보내지 않음)
 create or replace function public.student_book(p_code text, p_book_id uuid)
 returns json language plpgsql security definer
@@ -1045,7 +1095,7 @@ grant execute on function
   public.writing_delete(text,text,uuid),
   public.anthology(text,text,uuid,date,date,uuid,text),
   public.student_join(text,text), public.student_feed(text,text,int), public.student_books(text,text),
-  public.my_writings(text,text),
+  public.my_writings(text,text), public.class_books_list(text,text,uuid), public.student_class_books(text),
   public.student_book(text,uuid), public.student_quiz_list(text),
   public.student_submit(text,text,uuid,text,text,text,text,date,text),
   public.writing_update(text,text,uuid,text,text,text,text,date,uuid,text),

@@ -531,6 +531,7 @@ async function viewClass(classId, query) {
       <a class="chip ${tab === 'writings' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=writings">✍️ 질문·글 ${cls.writing_count}</a>
       <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
+      <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
       <a class="chip ${tab === 'anthology' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=anthology">📖 문집</a>
     </div>
     <div id="tab-body"></div>`;
@@ -542,6 +543,7 @@ async function viewClass(classId, query) {
   if (tab === 'writings') return classWritings(body, cls);
   if (tab === 'roster') return classRoster(body, cls);
   if (tab === 'quiz') return classQuiz(body, cls);
+  if (tab === 'books') return classBooks(body, cls);
   if (tab === 'anthology') return classAnthologyTab(body, cls);
 }
 
@@ -677,6 +679,35 @@ function bookGroupHTML(b, bi, isCol, opts) {
         </div>`;
       }).join('')}</div>`}
     </section>`;
+}
+
+async function classBooks(body, cls) {
+  body.innerHTML = '<div class="empty">불러오는 중…</div>';
+  const list = await rpc('class_books_list', targs({ p_class_id: cls.id }));
+  if (!list.length) {
+    body.innerHTML = `<div class="card empty"><span class="ico">📚</span>아직 이 반의 읽은 책 목록이 없어요.</div>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="spread">
+        <b>이 반이 읽은 책 ${list.length}권</b>
+        <span class="small muted">읽은 순서대로 · 책을 누르면 수업 자료로 이동</span>
+      </div>
+    </div>
+    <div class="stack">
+      ${list.map((b, i) => `
+        <a class="row" href="#/teacher/catalog/${b.book_id || ''}" style="gap:12px;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:9px 12px;box-shadow:var(--shadow-sm)">
+          <span class="wnum">${b.seq || i + 1}</span>
+          <span class="bg-cover" style="width:36px;height:50px;border-radius:5px">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph" style="font-size:15px">📕</span>`}</span>
+          <span style="flex:1;min-width:0">
+            <b style="display:block;font-family:'Jua',sans-serif;font-weight:400;font-size:16.5px;color:var(--navy)">${esc(b.title)}</b>
+            <span class="small muted">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span>
+            ${b.note ? `<span class="tiny muted" style="display:block">${esc(b.note)}</span>` : ''}
+          </span>
+          <span class="small muted" style="white-space:nowrap">${b.read_on ? fmtDate(b.read_on) : ''}</span>
+        </a>`).join('')}
+    </div>`;
 }
 
 async function classWritings(body, cls) {
@@ -1640,15 +1671,14 @@ function viewStudentLogin(query) {
 async function viewStudentHome() {
   renderTopbar('home');
   const st = store.student;
-  const [info, books, mineList, lookup] = await Promise.all([
+  const [info, read, mineList, lookup] = await Promise.all([
     rpc('student_join', { p_code: st.code, p_name: st.name }),
-    rpc('student_books', sargs()),
+    rpc('student_class_books', { p_code: st.code }),
     rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
   saveStudent(Object.assign({}, st, { info }));
   const active = lookup && lookup.active;
-  const read = books.filter((b) => b.class_count > 0);
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:6px">
@@ -1692,7 +1722,7 @@ async function viewStudentHome() {
     <button type="button" class="bookcard" data-book="${b.id}">
       <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
       <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
-        <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span></div>
+        <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span></div>
     </button>`).join('')
     : `<div class="card empty"><span class="ico">📚</span>아직 우리 반이 함께 읽은 책이 없어요.</div>`;
   $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
