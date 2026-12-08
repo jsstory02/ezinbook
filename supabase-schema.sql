@@ -1820,3 +1820,341 @@ grant execute on function
   public.book_update(text,text,uuid,text,text,text,int,text,text,text,text),
   public.student_rename(text,text,uuid,text)
 to anon, authenticated;
+
+
+-- ============================================================
+--  2026-12-09 개정 (아래부터가 현재 운영 DB에 적용된 최신 정의입니다)
+--  · 도서 단계: 새싹·나무·열매·우리고전·한국사·목록외도서 (역사·전래동화 삭제)
+--  · 교사별 개인 도서(books.owner_teacher_id)와 개인 목록(teacher_lists)
+--  · 교사별 자료 격리: 자기 자료 + 공용(teacher_id is null) 자료만
+--  · 수업 자료 수정(material_update)
+--  · 퀴즈 최종 결과(quiz_results)와 끝난 퀴즈 목록(quiz_history)
+--  · 개인 목록 책 추가/삭제(book_create, book_delete)
+-- ============================================================
+-- ============================================================
+--  ezinbook · 2026-12-09 개정
+--  1) 교사별 개인 도서·목록 (books.owner_teacher_id, teacher_lists)
+--  2) 교사별 자료 격리 (자기 자료 + 공용 자료만)
+--  3) 수업 자료 수정 (material_update)
+--  4) 퀴즈 최종 결과 (quiz_results, quiz_history)
+-- ============================================================
+
+-- ---------- 1. books: 주인 선생님 ----------
+alter table public.books add column if not exists owner_teacher_id uuid references public.teachers(id) on delete cascade;
+create index if not exists books_owner_idx on public.books(owner_teacher_id);
+
+create table if not exists public.teacher_lists (
+  id uuid primary key default gen_random_uuid(),
+  teacher_id uuid not null references public.teachers(id) on delete cascade,
+  name text not null,
+  seq int,
+  created_at timestamptz not null default now(),
+  unique (teacher_id, name)
+);
+alter table public.teacher_lists enable row level security;
+revoke all on public.teacher_lists from anon;
+revoke all on public.teacher_lists from authenticated;
+
+-- ---------- 2. 도서 목록: 공용 + 내 개인 책만 ----------
+create or replace function public.catalog(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'stage', b.stage, 'seq', b.seq, 'title', b.title, 'author', b.author,
+      'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre, 'note', b.note,
+      'cover_url', b.cover_url, 'link', b.link, 'isbn', b.isbn, 'source', b.source,
+      'mine', (b.owner_teacher_id = t.id),
+      'personal', (b.owner_teacher_id is not null),
+      'material_count', (select count(*) from public.materials m
+                          where m.book_id = b.id and (m.teacher_id = t.id or m.teacher_id is null)),
+      'writing_count', (select count(*) from public.writings w
+                          join public.classes c on c.id = w.class_id
+                         where w.book_id = b.id and c.teacher_id = t.id)
+    ) order by b.stage, b.seq nulls last, b.title)
+    from public.books b
+    where b.owner_teacher_id is null or b.owner_teacher_id = t.id), '[]'::json);
+end $$;
+
+create or replace function public.book_detail(p_name text, p_code text, p_book_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return (
+    select json_build_object(
+      'book', to_jsonb(b),
+      'mine', (b.owner_teacher_id = t.id),
+      'materials', coalesce((select json_agg(json_build_object(
+          'id', m.id, 'title', m.title, 'kind', m.kind, 'url', m.url, 'body', m.body,
+          'created_at', m.created_at, 'mine', (m.teacher_id = t.id)
+        ) order by m.created_at desc)
+        from public.materials m
+        where m.book_id = b.id and (m.teacher_id = t.id or m.teacher_id is null)), '[]'::json)
+    )
+    from public.books b
+    where b.id = p_book_id and (b.owner_teacher_id is null or b.owner_teacher_id = t.id));
+end $$;
+
+-- ---------- 3. 자료: 수정 ----------
+create or replace function public.material_update(p_name text, p_code text, p_material_id uuid,
+    p_title text, p_kind text, p_url text default '', p_body text default '')
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if length(trim(coalesce(p_title,''))) < 1 then
+    raise exception '자료 이름을 입력해 주세요.' using errcode='P0001';
+  end if;
+  update public.materials
+     set title = trim(p_title),
+         kind = coalesce(nullif(p_kind,''), 'link'),
+         url = coalesce(p_url, ''),
+         body = coalesce(p_body, '')
+   where id = p_material_id and teacher_id = t.id;
+  if not found then
+    raise exception '내가 올린 자료만 고칠 수 있어요.' using errcode='P0001';
+  end if;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- 4. 내 개인 목록 ----------
+create or replace function public.my_lists(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(json_build_object('id', l.id, 'name', l.name, 'seq', l.seq,
+        'book_count', (select count(*) from public.books b where b.owner_teacher_id = t.id and b.stage = l.name))
+      order by l.seq nulls last, l.created_at)
+    from public.teacher_lists l where l.teacher_id = t.id), '[]'::json);
+end $$;
+
+create or replace function public.list_create(p_name text, p_code text, p_list_name text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; l public.teacher_lists; nm text;
+begin
+  t := public.t_check(p_name, p_code);
+  nm := trim(coalesce(p_list_name, ''));
+  if length(nm) < 1 then raise exception '목록 이름을 입력해 주세요.' using errcode='P0001'; end if;
+  if nm = any (array['새싹','나무','열매','우리고전','한국사','목록외도서']) then
+    raise exception '공용 단계와 같은 이름은 쓸 수 없어요. 다른 이름으로 정해 주세요.' using errcode='P0001';
+  end if;
+  insert into public.teacher_lists (teacher_id, name, seq)
+  values (t.id, nm, coalesce((select max(seq) from public.teacher_lists where teacher_id = t.id), 0) + 1)
+  on conflict (teacher_id, name) do update set name = excluded.name
+  returning * into l;
+  return json_build_object('id', l.id, 'name', l.name);
+end $$;
+
+create or replace function public.list_rename(p_name text, p_code text, p_list_id uuid, p_new_name text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; l public.teacher_lists; nm text; old text;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into l from public.teacher_lists where id = p_list_id and teacher_id = t.id;
+  if l.id is null then raise exception '내 목록만 고칠 수 있어요.' using errcode='P0001'; end if;
+  nm := trim(coalesce(p_new_name, ''));
+  if length(nm) < 1 then raise exception '목록 이름을 입력해 주세요.' using errcode='P0001'; end if;
+  old := l.name;
+  update public.teacher_lists set name = nm where id = l.id;
+  update public.books set stage = nm where owner_teacher_id = t.id and stage = old;
+  return json_build_object('ok', true, 'name', nm);
+end $$;
+
+create or replace function public.list_delete(p_name text, p_code text, p_list_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; l public.teacher_lists; n int;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into l from public.teacher_lists where id = p_list_id and teacher_id = t.id;
+  if l.id is null then raise exception '내 목록만 지울 수 있어요.' using errcode='P0001'; end if;
+  select count(*) into n from public.books where owner_teacher_id = t.id and stage = l.name;
+  delete from public.books where owner_teacher_id = t.id and stage = l.name;
+  delete from public.teacher_lists where id = l.id;
+  return json_build_object('ok', true, 'deleted_books', n);
+end $$;
+
+-- ---------- 5. 내 개인 책 추가/지우기 ----------
+create or replace function public.book_create(p_name text, p_code text, p_stage text,
+    p_title text, p_author text default '', p_publisher text default '', p_pages int default null,
+    p_cover_url text default '', p_link text default '', p_note text default '', p_genre text default '')
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nm text;
+begin
+  t := public.t_check(p_name, p_code);
+  nm := trim(coalesce(p_stage, ''));
+  if length(trim(coalesce(p_title,''))) < 1 then raise exception '책 제목을 입력해 주세요.' using errcode='P0001'; end if;
+  if nm = any (array['새싹','나무','열매','우리고전','한국사','목록외도서']) then
+    raise exception '공용 단계에는 개인 책을 넣을 수 없어요. 내 목록을 먼저 만들어 주세요.' using errcode='P0001';
+  end if;
+  if not exists (select 1 from public.teacher_lists where teacher_id = t.id and name = nm) then
+    raise exception '내 목록을 먼저 만들어 주세요.' using errcode='P0001';
+  end if;
+  insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, created_by)
+  values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+          trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+          coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''), 'personal', t.id, t.id)
+  returning * into b;
+  return json_build_object('id', b.id, 'title', b.title);
+end $$;
+
+create or replace function public.book_delete(p_name text, p_code text, p_book_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if b.owner_teacher_id is distinct from t.id then
+    raise exception '내가 만든 개인 목록의 책만 지울 수 있어요.' using errcode='P0001';
+  end if;
+  update public.writings set book_id = null, book_title = coalesce(nullif(book_title,''), b.title) where book_id = b.id;
+  update public.class_books set book_id = null where book_id = b.id;
+  delete from public.books where id = b.id;
+  return json_build_object('ok', true);
+end $$;
+
+-- 도서 정보 수정: 공용 책은 함께, 개인 책은 주인만
+drop function if exists public.book_update(text, text, uuid, text, text, text, int, text, text, text, text);
+create function public.book_update(p_name text, p_code text, p_book_id uuid,
+    p_title text, p_author text, p_publisher text, p_pages int, p_stage text,
+    p_cover_url text, p_note text, p_link text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if b.owner_teacher_id is not null and b.owner_teacher_id <> t.id then
+    raise exception '다른 선생님의 개인 책은 고칠 수 없어요.' using errcode='P0001';
+  end if;
+  update public.books
+     set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+         pages = p_pages, stage = coalesce(nullif(trim(p_stage),''), stage),
+         cover_url = coalesce(p_cover_url,''), note = coalesce(p_note,''), link = coalesce(p_link,'')
+   where id = b.id;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- 6. 학생 화면: 우리 반 선생님의 공용+개인 책만 ----------
+create or replace function public.student_books(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre,
+      'cover_url', b.cover_url, 'stage', b.stage,
+      'class_count', (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id)
+    ) order by (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id) desc, b.title)
+    from public.books b
+    where b.owner_teacher_id is null or b.owner_teacher_id = c.teacher_id), '[]'::json);
+end $$;
+
+create or replace function public.student_book(p_code text, p_book_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  return (
+    select json_build_object(
+      'id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'genre', b.genre, 'pages', b.pages, 'stage', b.stage, 'cover_url', b.cover_url,
+      'class_count', (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id),
+      'class_readers', (select count(distinct w.student_name) from public.writings w where w.class_id = c.id and w.book_id = b.id)
+    )
+    from public.books b
+    where b.id = p_book_id
+      and (b.owner_teacher_id is null or b.owner_teacher_id = c.teacher_id));
+end $$;
+
+-- ---------- 7. 퀴즈 최종 결과 ----------
+create or replace function public.quiz_results(p_name text, p_code text, p_session_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; s public.quiz_sessions; n int;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into s from public.quiz_sessions where id = p_session_id and teacher_id = t.id;
+  if s.id is null then raise exception '퀴즈를 찾을 수 없습니다.' using errcode='P0001'; end if;
+  n := jsonb_array_length(s.questions);
+  return json_build_object(
+    'session', json_build_object(
+      'id', s.id, 'title', s.title, 'status', s.status, 'class_id', s.class_id,
+      'class_name', (select name from public.classes where id = s.class_id),
+      'created_at', s.created_at, 'started_at', s.started_at, 'ended_at', s.ended_at,
+      'question_count', n),
+    'questions', coalesce((
+      select json_agg(json_build_object(
+        'index', i - 1,
+        'q', coalesce(s.questions -> (i - 1) ->> 'q', ''),
+        'choices', coalesce(s.questions -> (i - 1) -> 'choices', '[]'::jsonb),
+        'answer', coalesce((s.questions -> (i - 1) ->> 'answer')::int, 0),
+        'answered', (select count(*) from public.quiz_answers a where a.session_id = s.id and a.q_index = i - 1),
+        'correct', (select count(*) from public.quiz_answers a where a.session_id = s.id and a.q_index = i - 1 and a.is_correct),
+        'distribution', coalesce((select json_agg(json_build_object('choice', c.choice, 'n', c.n) order by c.choice)
+          from (select a.choice, count(*) as n from public.quiz_answers a
+                 where a.session_id = s.id and a.q_index = i - 1 group by a.choice) c), '[]'::json)
+      ) order by i)
+      from generate_series(1, greatest(n, 1)) i), '[]'::json),
+    'players', coalesce((
+      select json_agg(json_build_object(
+        'id', p.id, 'name', p.name, 'score', p.score, 'joined_at', p.joined_at,
+        'answered', (select count(*) from public.quiz_answers a where a.player_id = p.id),
+        'correct', (select count(*) from public.quiz_answers a where a.player_id = p.id and a.is_correct),
+        'answers', coalesce((select json_agg(json_build_object('q_index', a.q_index, 'choice', a.choice, 'is_correct', a.is_correct) order by a.q_index)
+          from public.quiz_answers a where a.player_id = p.id), '[]'::json)
+      ) order by p.score desc, p.correct desc, p.joined_at)
+      from public.quiz_players p where p.session_id = s.id), '[]'::json)
+  );
+end $$;
+
+create or replace function public.quiz_history(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', s.id, 'title', s.title, 'status', s.status,
+      'class_id', s.class_id, 'class_name', c.name,
+      'question_count', jsonb_array_length(s.questions),
+      'created_at', s.created_at, 'ended_at', s.ended_at,
+      'players', (select count(*) from public.quiz_players p where p.session_id = s.id),
+      'top_score', coalesce((select max(p.score) from public.quiz_players p where p.session_id = s.id), 0),
+      'avg_score', coalesce((select round(avg(p.score)::numeric, 1) from public.quiz_players p where p.session_id = s.id), 0)
+    ) order by coalesce(s.ended_at, s.created_at) desc)
+    from public.quiz_sessions s join public.classes c on c.id = s.class_id
+    where s.teacher_id = t.id and s.status = 'ended'), '[]'::json);
+end $$;
+
+-- ---------- 8. 권한 ----------
+grant execute on function public.material_update(text, text, uuid, text, text, text, text) to anon;
+grant execute on function public.my_lists(text, text) to anon;
+grant execute on function public.list_create(text, text, text) to anon;
+grant execute on function public.list_rename(text, text, uuid, text) to anon;
+grant execute on function public.list_delete(text, text, uuid) to anon;
+grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text) to anon;
+grant execute on function public.book_delete(text, text, uuid) to anon;
+grant execute on function public.quiz_results(text, text, uuid) to anon;
+grant execute on function public.quiz_history(text, text) to anon;
+grant execute on function public.book_update(text, text, uuid, text, text, text, int, text, text, text, text) to anon;
