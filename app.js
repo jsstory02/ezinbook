@@ -1667,7 +1667,7 @@ async function viewStudentHome() {
 
     <div class="grid c3" style="margin:14px 0">
       <a class="card" href="#/student/write">
-        <h3>✍️ 질문·글쓰기</h3>
+        <h3>✍️ 오늘의 질문 · 오늘의 글쓰기</h3>
         <p class="small muted" style="margin:0">읽은 책에 대해 궁금한 것과 생각을 남겨요.</p>
       </a>
       <a class="card" href="#/student/anthology">
@@ -1803,8 +1803,7 @@ async function openEditWriting(w) {
         <select id="e-kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option></select>
       </label>
       <label class="field"><span>날짜</span><input type="date" id="e-date" value="${esc(when)}"></label>
-      <label class="field"><span>회차 (선택)</span><input id="e-round" value="${esc(w.round || '')}" placeholder="예: 3회차"></label>
-      <label class="field"><span>쪽 (선택)</span><input id="e-page" value="${esc(w.page || '')}" placeholder="예: 48쪽"></label>
+      <label class="field"><span>쪽수 <b style="color:var(--rose)">*</b></span><input id="e-page" value="${esc(w.page || '')}" inputmode="numeric" placeholder="예: 48"></label>
     </div>
     <label class="field"><span>내용</span><textarea id="e-content">${esc(w.content || '')}</textarea></label>
     <div class="row" style="justify-content:flex-end">
@@ -1814,6 +1813,8 @@ async function openEditWriting(w) {
     onMount(wrap, close) {
       $('#e-save', wrap).addEventListener('click', async () => {
         const content = $('#e-content', wrap).value.trim();
+        const page = $('#e-page', wrap).value.trim();
+        if (!page) { toast('쪽수를 넣어 주세요.', 'err'); $('#e-page', wrap).focus(); return; }
         if (!content) { toast('내용을 적어 주세요.', 'err'); return; }
         const btn = $('#e-save', wrap);
         busy(btn, true);
@@ -1822,8 +1823,7 @@ async function openEditWriting(w) {
             p_writing_id: w.id,
             p_kind: $('#e-kind', wrap).value,
             p_content: content,
-            p_round: $('#e-round', wrap).value.trim(),
-            p_page: $('#e-page', wrap).value.trim(),
+            p_page: /^\d+$/.test(page) ? `${page}쪽` : page,
             p_session_date: $('#e-date', wrap).value || null,
             p_book_id: $('#e-book', wrap).value || null,
             p_book_title: '',
@@ -1968,63 +1968,83 @@ async function viewStudentAnthology() {
 }
 
 async function viewStudentWrite(query) {
-  renderTopbar();
+  renderTopbar('home');
   const st = store.student;
   const books = await rpc('student_books', sargs());
   const withWritings = books.filter((b) => b.class_count > 0).slice(0, 12);
-  const rest = books.filter((b) => b.class_count === 0);
   let picked = null;
+  let mode = '질문';
 
   $('#view').innerHTML = `
     <a href="#/student" class="small muted">← 우리 반</a>
-    <h1 style="margin:8px 0 4px">질문·글쓰기</h1>
-    <p class="small muted" style="margin-bottom:16px">책을 고르고, 궁금한 것(질문)이나 생각(글쓰기)을 남겨요.</p>
+    <h1 style="margin:8px 0 4px">질문 · 글쓰기</h1>
+    <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 여러 개를 한 번에 써도 돼요.</p>
     <form class="card" id="w-form">
       <label class="field"><span>어떤 책을 읽었나요?</span>
         <div class="searchbox"><input id="b-search" placeholder="책 제목으로 찾기 (예: 앨리스)"></div>
       </label>
       <div id="b-pick" class="grid books" style="grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:280px;overflow:auto;margin-bottom:14px"></div>
       <div id="b-selected" class="small" style="margin:-6px 0 14px"></div>
-      <div class="formline">
-        <label class="field"><span>날짜</span><input type="date" name="date" value="${todayISO()}"></label>
+
+      <div class="chips" id="mode-tabs" style="margin-bottom:8px">
+        <button type="button" class="chip on" data-mode="질문">오늘의 질문</button>
+        <button type="button" class="chip" data-mode="글쓰기">오늘의 글쓰기</button>
       </div>
-      <div id="entries"></div>
+      <p class="tiny muted" id="mode-hint" style="margin:0 0 12px">궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.</p>
+
+      <div id="entries-q"></div>
+      <div id="entries-w" class="hide"></div>
       <button type="button" class="btn sm" id="add-entry" style="margin-bottom:14px">+ 질문 하나 더 쓰기</button>
-      <button class="btn primary wide" type="submit">남기기</button>
+      <button class="btn primary wide" type="submit" id="w-submit">오늘의 질문 남기기</button>
     </form>`;
+
+  const boxFor = (m) => (m === '질문' ? $('#entries-q') : $('#entries-w'));
 
   const entryHTML = () => `
     <div class="entry-block" data-entry>
-      <div class="eh"><b class="en">1번째</b><span class="tiny muted">질문도 글쓰기도, 한 번에 여러 개 써도 돼요</span></div>
+      <div class="eh"><b class="en">1번째</b><span class="tiny muted">날짜와 쪽수를 넣어 주세요</span></div>
       <div class="formline">
-        <label class="field"><span>종류</span><select data-f="kind"><option>질문</option><option>글쓰기</option></select></label>
-        <label class="field"><span>회차 (선택)</span><input data-f="round" placeholder="예: 3회차 / 3/12"></label>
-        <label class="field"><span>쪽 (선택)</span><input data-f="page" placeholder="예: 48쪽"></label>
+        <label class="field"><span>날짜</span><input type="date" data-f="date" value="${todayISO()}"></label>
+        <label class="field"><span>쪽수 <b style="color:var(--rose)">*</b></span><input data-f="page" inputmode="numeric" placeholder="예: 48"></label>
       </div>
       <label class="field" style="margin-bottom:6px"><span>내용</span>
-        <textarea data-f="content" placeholder="질문이면 '왜 ~일까요?', 글쓰기면 오늘의 생각을 적어 주세요."></textarea>
+        <textarea data-f="content" placeholder="${mode === '질문' ? '예: 왜 주인공은 그렇게 했을까요?' : '오늘 읽은 부분에서 든 생각을 적어 주세요.'}"></textarea>
       </label>
       <div class="row" style="justify-content:flex-end"><button type="button" class="btn sm ghost" data-rm-entry style="color:var(--rose)">이 칸 빼기</button></div>
     </div>`;
 
-  const entriesBox = $('#entries');
-  const renumber = () => {
-    $$('[data-entry]', entriesBox).forEach((b, i) => { $('.en', b).textContent = `${i + 1}번째`; });
-    $$('[data-rm-entry]', entriesBox).forEach((b) => { b.classList.toggle('hide', $$('[data-entry]', entriesBox).length < 2); });
+  const renumber = (box) => {
+    const items = $$('[data-entry]', box);
+    items.forEach((b, i) => { $('.en', b).textContent = `${i + 1}번째`; });
+    $$('[data-rm-entry]', box).forEach((b) => b.classList.toggle('hide', items.length < 2));
   };
   const addEntry = (focus) => {
-    entriesBox.insertAdjacentHTML('beforeend', entryHTML());
-    renumber();
-    if (focus) { const last = $$('[data-entry]', entriesBox).pop(); const ta = $('[data-f="content"]', last); if (ta) ta.focus(); }
+    const box = boxFor(mode);
+    box.insertAdjacentHTML('beforeend', entryHTML());
+    renumber(box);
+    if (focus) { const last = $$('[data-entry]', box).pop(); const ta = $('[data-f="content"]', last); if (ta) ta.focus(); }
   };
-  entriesBox.addEventListener('click', (e) => {
+  [$('#entries-q'), $('#entries-w')].forEach((box) => box.addEventListener('click', (e) => {
     const rm = e.target.closest('[data-rm-entry]');
     if (!rm) return;
     rm.closest('[data-entry]').remove();
-    renumber();
-  });
+    if (!$$('[data-entry]', box).length) addEntry(false);
+    renumber(box);
+  }));
   addEntry(false);
-  $('#add-entry').addEventListener('click', () => addEntry(true));
+  mode = '글쓰기'; addEntry(false); mode = '질문';
+
+  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    mode = b.dataset.mode;
+    $$('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
+    $('#entries-q').classList.toggle('hide', mode !== '질문');
+    $('#entries-w').classList.toggle('hide', mode !== '글쓰기');
+    $('#mode-hint').textContent = mode === '질문'
+      ? '궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.'
+      : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.';
+    $('#w-submit').textContent = mode === '질문' ? '오늘의 질문 남기기' : '오늘의 글쓰기 남기기';
+    $('#add-entry').textContent = mode === '질문' ? '+ 질문 하나 더 쓰기' : '+ 글쓰기 하나 더 쓰기';
+  }));
 
   const drawPick = (q) => {
     const list = (q ? books.filter((b) => (b.title || '').toLowerCase().includes(q.toLowerCase())) : withWritings).slice(0, 30);
@@ -2050,27 +2070,40 @@ async function viewStudentWrite(query) {
     }
   }
   $('#b-search').addEventListener('input', debounce((e) => drawPick(e.target.value.trim()), 150));
+  $('#add-entry').addEventListener('click', () => addEntry(true));
 
   $('#w-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = e.target;
     if (!picked) { toast('먼저 책을 골라 주세요.', 'err'); return; }
-    const rows = $$('[data-entry]', f).map((b) => ({
-      kind: $('[data-f="kind"]', b).value,
-      round: $('[data-f="round"]', b).value.trim(),
+    const box = boxFor(mode);
+    const rows = $$('[data-entry]', box).map((b) => ({
+      el: b,
+      date: $('[data-f="date"]', b).value,
       page: $('[data-f="page"]', b).value.trim(),
       content: $('[data-f="content"]', b).value.trim(),
-    })).filter((r) => r.content);
+    })).filter((r) => r.content || r.page);
     if (!rows.length) { toast('내용을 적어 주세요.', 'err'); return; }
-    const btn = f.querySelector('button[type=submit]');
+    const missingPage = rows.find((r) => !r.page);
+    if (missingPage) {
+      toast('쪽수를 넣어 주세요. (한 개씩 모두 필요해요)', 'err');
+      const inp = $('[data-f="page"]', missingPage.el); inp.focus(); inp.style.borderColor = 'var(--rose)';
+      return;
+    }
+    const missingContent = rows.find((r) => !r.content);
+    if (missingContent) {
+      toast('내용을 적어 주세요.', 'err');
+      $('[data-f="content"]', missingContent.el).focus();
+      return;
+    }
+    const btn = $('#w-submit');
     busy(btn, true);
     let done = 0;
     try {
       for (const r of rows) {
+        const page = /^\d+$/.test(r.page) ? `${r.page}쪽` : r.page;
         await rpc('student_submit', sargs({
-          p_book_id: picked, p_kind: r.kind, p_content: r.content,
-          p_round: r.round, p_page: r.page,
-          p_session_date: f.date.value || null, p_book_title: '',
+          p_book_id: picked, p_kind: mode, p_content: r.content,
+          p_page: page, p_session_date: r.date || todayISO(), p_book_title: '',
         }));
         done += 1;
       }
