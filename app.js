@@ -801,7 +801,7 @@ async function classBooks(body, cls) {
     ${list.length ? `<div class="stack">
       ${list.map((b, i) => `
         <div class="row" style="gap:12px;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:9px 12px;box-shadow:var(--shadow-sm)">
-          <span class="wnum">${b.seq || i + 1}</span>
+          <span class="wnum">${i + 1}</span>
           <a class="bg-cover" href="#/teacher/class/${cls.id}?tab=writings&book=${b.book_id || ''}" style="width:36px;height:50px;border-radius:5px">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph" style="font-size:15px">📕</span>`}</a>
           <a href="#/teacher/class/${cls.id}?tab=writings&book=${b.book_id || ''}" style="flex:1;min-width:0;color:inherit;text-decoration:none">
             <b style="display:block;font-family:'Jua',sans-serif;font-weight:400;font-size:16.5px;color:var(--navy)">${esc(b.title)}</b>

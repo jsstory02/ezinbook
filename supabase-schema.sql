@@ -1658,8 +1658,7 @@ begin
     round = coalesce(p_round, ''),
     page = coalesce(p_page, ''),
     topic = case when p_kind = '글쓰기' then coalesce(p_topic, '') else '' end,
-    content = p_content,
-    updated_at = now()
+    content = p_content
   where id = p_writing_id
   returning * into w;
   insert into public.students (class_id, name) values (w.class_id, w.student_name)
