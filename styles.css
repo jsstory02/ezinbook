@@ -216,6 +216,27 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .wmeta .wdel{color:var(--rose); padding:3px 9px; min-height:26px; font-size:12px}
 .wbody{margin-top:5px; margin-left:28px; font-size:15px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
 @media(max-width:560px){ .wbody{margin-left:0} }
+.bg-title{font-family:'Jua',sans-serif; font-size:18px; color:var(--navy); text-align:left; line-height:1.35; padding:0; cursor:pointer}
+.bg-title:hover{color:var(--gold); text-decoration:underline; text-underline-offset:3px}
+.wg-name.linkbtn{padding:0; cursor:pointer; text-align:left}
+.wg-name.linkbtn:hover{color:var(--gold); text-decoration:underline; text-underline-offset:3px}
+.roster-name{font-weight:700; color:var(--navy); border-bottom:1px dashed var(--gold-2)}
+.roster-name:hover{color:var(--gold)}
+.tag.ver{background:#EFE9DA; color:#7A6528; border:1px solid #E3D5B2}
+.wtopic{font-family:'Jua',sans-serif; font-size:16.5px; color:var(--navy); margin:5px 0 2px 28px; line-height:1.4; overflow-wrap:anywhere}
+@media(max-width:560px){ .wtopic{margin-left:0} }
+.tcom{margin:8px 0 2px 28px; border-left:3px solid var(--gold-2); background:#FFFAEF; border-radius:0 var(--r-sm) var(--r-sm) 0; padding:8px 12px}
+@media(max-width:560px){ .tcom{margin-left:0} }
+.tcom.empty{background:transparent; border-left:0; padding:2px 0 0 28px}
+@media(max-width:560px){ .tcom.empty{padding-left:0} }
+.tcom-head{display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12.5px; color:#8A6520}
+.tcom-head b{font-family:'Jua',sans-serif; font-size:13px; font-weight:400; color:#8A6520; letter-spacing:.01em}
+.tcom-head .btn{color:var(--muted); padding:2px 8px; min-height:24px; font-size:12px}
+.tcom-head .btn:hover{color:var(--navy)}
+.tcom-body{margin-top:4px; font-size:14.5px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; color:#4A4234}
+.fchip{display:inline-flex; align-items:center; gap:6px; background:var(--ivory-2); border:1px solid var(--line); border-radius:999px; padding:2px 6px 2px 10px; font-size:12.5px; color:var(--navy)}
+.fchip button{border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:13px; padding:0 2px; line-height:1}
+.fchip button:hover{color:var(--rose)}
 
 .entry-block{border:1px solid var(--line); border-radius:var(--r-md); padding:12px 14px; background:#FFFEFA; margin-bottom:10px}
 .entry-block .eh{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap}
@@ -310,6 +331,7 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .print-area .student:first-of-type{page-break-before:auto}
   .print-area .entry{margin:0 0 6mm; page-break-inside:avoid}
   .print-area .entry .eh{font-size:9pt;color:#8a7f68;margin-bottom:1mm}
+  .print-area .entry .etopic{font-family:'Jua',sans-serif;font-size:12pt;color:#1B2A4A;margin:0 0 1.5mm}
   .print-area .entry .ec{white-space:pre-wrap;font-size:10.5pt}
   .print-area .entry .eq{font-family:'Jua',sans-serif;font-size:10pt;color:#C59B48;margin-right:3px}
   .print-area .p-foot{text-align:center;font-size:8.5pt;color:#9a917f;margin-top:10mm}
