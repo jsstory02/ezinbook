@@ -1600,8 +1600,8 @@ async function viewStudentQuiz(sessionId) {
   const start = async () => {
     try {
       const r = await rpc('quiz_join', { p_session_id: sessionId, p_code: st.code, p_name: st.name });
-      if (r.ended) { root.innerHTML = endedHtml(r.title); return; }
       joined = true;
+      if (r.ended) { await tick(); return; }
       await tick();
       store.timers.push(setInterval(tick, 1200));
     } catch (e) {
@@ -1619,7 +1619,15 @@ async function viewStudentQuiz(sessionId) {
     let s;
     try { s = await rpc('quiz_my_state', { p_session_id: sessionId, p_code: st.code, p_name: st.name }); }
     catch (e) { return; }
-    if (!s.joined) { start(); return; }
+    if (!s.joined) {
+      if (s.status === 'ended') {
+        root.innerHTML = `<div class="card center"><span class="ico">🏁</span><h2>${esc(s.title || '퀴즈')}</h2>
+          <p class="muted">이미 끝난 퀴즈예요. 다음에 또 만나요!</p>
+          <a class="btn" href="#/student">우리 반으로</a></div>`;
+        return;
+      }
+      start(); return;
+    }
     const key = JSON.stringify(s, (k, v) => (k === 'last_seen' ? undefined : v));
     if (key === lastKey) return;
     lastKey = key;
