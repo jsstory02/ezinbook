@@ -194,6 +194,32 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .wcard .bookline img{width:26px; height:34px; object-fit:cover; border-radius:3px; box-shadow:0 1px 3px rgba(0,0,0,.18)}
 .avatar{width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-size:13px;font-family:'Jua',sans-serif}
 
+/* ---------- writings by book ---------- */
+.bookgroup{background:var(--paper); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow-sm); overflow:hidden}
+.bg-head{display:flex; gap:12px; align-items:center; padding:13px 16px; background:linear-gradient(180deg,#FFFDF8,#F7F1E4); border-bottom:1px solid var(--line)}
+.bg-cover{width:44px; height:60px; flex:none; border-radius:6px; overflow:hidden; background:linear-gradient(160deg,#EFE7D6,#E2D6BE); display:grid; place-items:center; box-shadow:0 2px 6px rgba(0,0,0,.14)}
+.bg-cover img{width:100%; height:100%; object-fit:cover}
+.bg-cover .ph{font-size:20px}
+.bg-info{flex:1; min-width:0}
+.bg-info h3{font-size:18px; line-height:1.35; overflow-wrap:anywhere}
+.bg-head .btn{flex:none}
+.bg-body{padding:12px 14px 14px; display:flex; flex-direction:column; gap:12px}
+.wgroup{border:1px solid var(--line); border-radius:var(--r-md); background:#FFFEFA; padding:10px 12px}
+.wg-head{display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding-bottom:8px; border-bottom:1px dashed var(--line)}
+.wg-name{font-family:'Jua',sans-serif; font-size:16px; color:var(--navy); font-weight:400}
+.witems{list-style:none; margin:0; padding:0}
+.witem{padding:9px 0; border-bottom:1px solid #F1EADB}
+.witem:last-child{border-bottom:0; padding-bottom:2px}
+.wmeta{display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12.5px; color:var(--muted)}
+.wnum{width:20px; height:20px; border-radius:50%; background:var(--ivory-2); color:var(--navy); display:grid; place-items:center; font-family:'Jua',sans-serif; font-size:12px; flex:none}
+.wmeta .wdel{margin-left:auto; color:var(--rose); padding:3px 9px; min-height:26px; font-size:12px}
+.wbody{margin-top:5px; margin-left:28px; font-size:15px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
+@media(max-width:560px){ .wbody{margin-left:0} }
+
+.entry-block{border:1px solid var(--line); border-radius:var(--r-md); padding:12px 14px; background:#FFFEFA; margin-bottom:10px}
+.entry-block .eh{display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap}
+.entry-block .eh b{font-family:'Jua',sans-serif; font-weight:400; color:var(--navy); font-size:15px}
+
 /* ---------- quiz ---------- */
 .quizbar{display:flex; justify-content:space-between; font-size:13px; color:var(--muted); margin-bottom:10px}
 .choice{
