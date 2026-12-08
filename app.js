@@ -695,8 +695,10 @@ async function loadCatalog() {
 async function viewCatalog() {
   renderTopbar('catalog');
   const books = await loadCatalog();
-  const stages = [];
-  books.forEach((b) => { if (!stages.includes(b.stage)) stages.push(b.stage); });
+  const found = [];
+  books.forEach((b) => { if (!found.includes(b.stage)) found.push(b.stage); });
+  const stages = STAGE_ORDER.filter((s) => found.includes(s))
+    .concat(found.filter((s) => !STAGE_ORDER.includes(s)));
   const state = { stage: '', q: '' };
 
   $('#view').innerHTML = `
