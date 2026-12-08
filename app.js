@@ -676,8 +676,10 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
                   ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
-                  ${o.editable && w.mine ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
-                  ${canDel(w) ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
+                  ${(o.editable && w.mine) || canDel(w) ? `<span class="wacts">
+                    ${o.editable && w.mine ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
+                    ${canDel(w) ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
+                  </span>` : ''}
                 </div>
                 <div class="wbody">${nl2br(w.content)}</div>
               </li>`).join('')}

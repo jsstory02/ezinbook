@@ -212,7 +212,8 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .witem:last-child{border-bottom:0; padding-bottom:2px}
 .wmeta{display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12.5px; color:var(--muted)}
 .wnum{width:20px; height:20px; border-radius:50%; background:var(--ivory-2); color:var(--navy); display:grid; place-items:center; font-family:'Jua',sans-serif; font-size:12px; flex:none}
-.wmeta .wdel{margin-left:auto; color:var(--rose); padding:3px 9px; min-height:26px; font-size:12px}
+.wacts{margin-left:auto; display:inline-flex; gap:6px; align-items:center}
+.wmeta .wdel{color:var(--rose); padding:3px 9px; min-height:26px; font-size:12px}
 .wbody{margin-top:5px; margin-left:28px; font-size:15px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
 @media(max-width:560px){ .wbody{margin-left:0} }
 
