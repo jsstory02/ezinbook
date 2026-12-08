@@ -137,7 +137,8 @@ function clearTimers() {
 
 function currentRole() {
   const h = location.hash.replace(/^#/, '');
-  if (store.student && h.indexOf('/student') === 0) return 'student';
+  if (h.indexOf('/student') === 0) return store.student ? 'student' : null;
+  if (h.indexOf('/teacher') === 0) return store.teacher ? 'teacher' : null;
   if (store.teacher) return 'teacher';
   if (store.student) return 'student';
   return null;
@@ -1639,14 +1640,15 @@ function viewStudentLogin(query) {
 async function viewStudentHome() {
   renderTopbar('home');
   const st = store.student;
-  const [info, feed, lookup] = await Promise.all([
+  const [info, books, mineList, lookup] = await Promise.all([
     rpc('student_join', { p_code: st.code, p_name: st.name }),
-    rpc('student_feed', sargs({ p_limit: 60 })),
+    rpc('student_books', sargs()),
+    rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
   saveStudent(Object.assign({}, st, { info }));
-  const mine = feed.filter((w) => w.mine);
   const active = lookup && lookup.active;
+  const read = books.filter((b) => b.class_count > 0);
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:6px">
@@ -1654,7 +1656,6 @@ async function viewStudentHome() {
         <span class="small muted">${esc(info.class_name)} · ${esc(info.teacher_name)} 선생님</span>
         <h1 style="margin-top:2px">안녕, ${esc(st.name)}!</h1>
       </div>
-      <button class="btn sm ghost" id="s-out">나가기</button>
     </div>
 
     ${active ? `<a class="card" href="#/student/quiz/${active.id}" style="display:block;border-color:var(--gold);background:#FFF9EC;margin:14px 0">
@@ -1664,65 +1665,47 @@ async function viewStudentHome() {
         <span class="btn sm gold">참여하기 →</span>
       </div></a>` : ''}
 
-    <div class="grid c2" style="margin:14px 0">
+    <div class="grid c3" style="margin:14px 0">
       <a class="card" href="#/student/write">
-        <h3>✍️ 오늘의 질문·글쓰기</h3>
+        <h3>✍️ 질문·글쓰기</h3>
         <p class="small muted" style="margin:0">읽은 책에 대해 궁금한 것과 생각을 남겨요.</p>
       </a>
-      <div class="card">
-        <h3>📚 우리 반 책</h3>
-        <p class="small muted" style="margin:0">${feed.length}편의 글이 모였어요. 내 글 ${mine.length}편.</p>
-      </div>
+      <a class="card" href="#/student/anthology">
+        <h3>📖 내 문집</h3>
+        <p class="small muted" style="margin:0">내가 남긴 ${mineList.length}편을 모아 보고 책으로 만들어요.</p>
+      </a>
+      <a class="card" href="#/student/quizzes">
+        <h3>⚡ 퀴즈</h3>
+        <p class="small muted" style="margin:0">${active ? '지금 하는 퀴즈가 있어요!' : '실시간 퀴즈에 참여해요.'}</p>
+      </a>
     </div>
 
-    <div class="row wrap" style="gap:8px;margin:16px 0 0">
-      <a class="btn sm" href="#/student/catalog">📚 도서 목록</a>
-      <a class="btn sm" href="#/student/quizzes">⚡ 퀴즈</a>
-      <a class="btn sm" href="#/student/anthology">📖 내 문집</a>
+    <div class="spread" style="margin:24px 0 10px">
+      <h2>우리 반이 읽은 책</h2>
+      <span class="small muted">${read.length}권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
+    <div class="grid books" id="rb-grid"></div>`;
 
-    <div class="spread" style="margin:22px 0 10px">
-      <h2>우리 반 이야기</h2>
-      <span class="small muted">최근 ${feed.length}편 · 책 ${groupByBook(feed).length}권</span>
-    </div>
-    <div class="stack" id="sfeed"></div>`;
-
-  const sBooks = groupByBook(feed);
-  const scollapsed = new Set();
-  const drawFeed = () => {
-    const root = $('#sfeed');
-    if (!sBooks.length) {
-      root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>아직 글이 없어요. 첫 글을 남겨 볼까요?</div>`;
-      return;
-    }
-    root.innerHTML = sBooks.map((b, bi) => bookGroupHTML(b, bi, scollapsed.has(b.key), { deletable: true, onlyMine: true, mineTag: true, editable: true })).join('');
-    $$('[data-bk]', root).forEach((btn) => btn.addEventListener('click', () => {
-      const key = sBooks[Number(btn.dataset.bk)].key;
-      if (scollapsed.has(key)) scollapsed.delete(key); else scollapsed.add(key);
-      drawFeed();
-    }));
-    $$('[data-edit]', root).forEach((b) => b.addEventListener('click', () => {
-      openEditWriting(feed.find((w) => w.id === b.dataset.edit));
-    }));
-    $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('내 글을 지울까요?')) return;
-      try { await rpc('student_delete', sargs({ p_writing_id: b.dataset.del })); toast('지웠어요'); render(); }
-      catch (e) { toast(e.message, 'err'); }
-    }));
-  };
-  drawFeed();
-
-  $('#s-out').addEventListener('click', () => {
-    if (!confirm('나갈까요? 다시 들어오려면 반 코드와 이름을 넣으면 됩니다.')) return;
-    saveStudent(null); location.hash = '#/';
-  });
+  const grid = $('#rb-grid');
+  grid.innerHTML = read.length ? read.map((b) => `
+    <button type="button" class="bookcard" data-book="${b.id}">
+      <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
+      <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
+        ${b.publisher ? `<span class="tiny muted">${esc(b.publisher)}</span>` : ''}</div>
+    </button>`).join('')
+    : `<div class="card empty"><span class="ico">📚</span>아직 우리 반이 함께 읽은 책이 없어요.</div>`;
+  $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
 }
 
 /* ---------- 학생: 도서 목록 ---------- */
 async function viewStudentCatalog(query) {
   renderTopbar('catalog');
   const books = await rpc('student_books', sargs());
-  const stages = Array.from(new Set(books.map((b) => b.stage))).filter(Boolean);
+  const stages = Array.from(new Set(books.map((b) => b.stage))).filter(Boolean)
+    .sort((a, b) => {
+      const ia = STAGE_ORDER.indexOf(a), ib = STAGE_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, 'ko');
+    });
   let stage = query.get('stage') || '';
   let q = '';
 
@@ -1884,10 +1867,26 @@ async function viewStudentQuizzes() {
 async function viewStudentAnthology() {
   renderTopbar('anthology');
   const st = store.student;
+  const list = await rpc('my_writings', sargs());
+  const myBooks = groupByBook(list);
   $('#view').innerHTML = `
     <h1 style="margin-bottom:4px">내 문집</h1>
-    <p class="small muted" style="margin-bottom:16px">${esc(st.name)} 이름으로 남긴 질문과 글만 모아 한 권으로 묶어요. 다른 친구의 글은 들어가지 않아요.</p>
-    <div class="card">
+    <p class="small muted" style="margin-bottom:16px">${esc(st.name)} 님이 남긴 질문과 글만 모았어요. 다른 친구의 글은 보이지 않아요.</p>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="spread">
+        <div>
+          <b>내 질문·글 ${list.length}편</b>
+          <span class="small muted">· 책 ${myBooks.length}권</span>
+        </div>
+        <a class="btn sm" href="#/student/write">+ 질문·글쓰기</a>
+      </div>
+    </div>
+
+    <div class="stack" id="sa-list"></div>
+
+    <div class="card" style="margin-top:20px">
+      <h3 style="margin-bottom:8px">책으로 만들기</h3>
       <div class="formline">
         <label class="field"><span>시작일 (선택)</span><input type="date" id="sa-from"></label>
         <label class="field"><span>끝일 (선택)</span><input type="date" id="sa-to"></label>
@@ -1901,6 +1900,30 @@ async function viewStudentAnthology() {
       <p class="tiny muted" style="margin-top:10px">인쇄용 PDF는 인쇄 창에서 “PDF로 저장”을 고르면 됩니다. (A5 책 크기)</p>
     </div>
     <div id="sa-preview-box" style="margin-top:18px"></div>`;
+
+  const collapsed = new Set();
+  const drawList = () => {
+    const root = $('#sa-list');
+    if (!list.length) {
+      root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>아직 남긴 질문·글이 없어요. 첫 글을 남겨 볼까요?</div>`;
+      return;
+    }
+    root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, collapsed.has(b.key), { deletable: true, onlyMine: true, editable: true })).join('');
+    $$('[data-bk]', root).forEach((btn) => btn.addEventListener('click', () => {
+      const key = myBooks[Number(btn.dataset.bk)].key;
+      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      drawList();
+    }));
+    $$('[data-edit]', root).forEach((b) => b.addEventListener('click', () => {
+      openEditWriting(list.find((w) => w.id === b.dataset.edit));
+    }));
+    $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('내 글을 지울까요?')) return;
+      try { await rpc('student_delete', sargs({ p_writing_id: b.dataset.del })); toast('지웠어요'); render(); }
+      catch (e) { toast(e.message, 'err'); }
+    }));
+  };
+  drawList();
 
   const load = async () => {
     const data = await rpc('student_anthology', {

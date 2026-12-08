@@ -602,16 +602,36 @@ set search_path = public as $$
 declare c public.classes;
 begin
   c := public._class_by_code(p_code);
+  -- 프라이버시: 학생에게는 자기 글만 내려줍니다.
   return coalesce((
     select json_agg(json_build_object(
       'id', w.id, 'student_name', w.student_name, 'kind', w.kind, 'round', w.round,
       'page', w.page, 'content', w.content, 'session_date', w.session_date, 'created_at', w.created_at,
       'book_title', coalesce(nullif(w.book_title,''), b.title, ''), 'cover_url', b.cover_url,
-      'book_id', w.book_id, 'mine', (w.student_name = trim(p_name))
+      'book_id', w.book_id, 'mine', true
     ) order by coalesce(w.session_date, w.created_at::date) desc, w.created_at desc)
     from public.writings w left join public.books b on b.id = w.book_id
-    where w.class_id = c.id
+    where w.class_id = c.id and w.student_name = trim(p_name)
     limit least(coalesce(p_limit,100), 300)), '[]'::json);
+end $$;
+
+-- 학생: 내 질문·글 (수정·삭제용)
+create or replace function public.my_writings(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', w.id, 'student_name', w.student_name, 'kind', w.kind, 'round', w.round,
+      'page', w.page, 'content', w.content, 'session_date', w.session_date, 'created_at', w.created_at,
+      'book_title', coalesce(nullif(w.book_title,''), b.title, ''), 'cover_url', b.cover_url,
+      'book_id', w.book_id, 'mine', true
+    ) order by coalesce(w.session_date, w.created_at::date) asc, w.created_at asc)
+    from public.writings w left join public.books b on b.id = w.book_id
+    where w.class_id = c.id and w.student_name = trim(p_name)
+    limit 1000), '[]'::json);
 end $$;
 
 create or replace function public.student_submit(p_code text, p_name text, p_book_id uuid,
@@ -1024,6 +1044,7 @@ grant execute on function
   public.writing_delete(text,text,uuid),
   public.anthology(text,text,uuid,date,date,uuid,text),
   public.student_join(text,text), public.student_feed(text,text,int), public.student_books(text,text),
+  public.my_writings(text,text),
   public.student_book(text,uuid), public.student_quiz_list(text),
   public.student_submit(text,text,uuid,text,text,text,text,date,text),
   public.writing_update(text,text,uuid,text,text,text,text,date,uuid,text),
