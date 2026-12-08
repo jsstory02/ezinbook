@@ -281,8 +281,8 @@ function viewHome() {
     <div class="grid c3">
       <div class="card tight">
         <h3>📚 도서 목록</h3>
-        <p class="small muted">새싹부터 전래동화까지 7단계, 표지·지은이·출판사·쪽수와 수업 메모를 함께 봅니다.
-        책마다 수업 자료(링크·파일)를 붙여 둘 수 있어요.</p>
+        <p class="small muted">새싹·나무·열매·우리고전·한국사·목록외도서 6단계, 표지·지은이·출판사·쪽수와 수업 메모를 함께 봅니다.
+        책마다 수업 자료(링크·파일·메모)를 붙여 두고, 내 목록은 따로 만들어 쓸 수 있어요.</p>
       </div>
       <div class="card tight">
         <h3>⚡ 실시간 퀴즈</h3>
@@ -1319,13 +1319,18 @@ function seriesOf(title) {
   return SERIES_DEFS.find((d) => d.re.test(t)) || null;
 }
 function groupSeries(list) {
+  const numOf = (t) => {
+    const m = String(t || '').match(/(\d+)\s*(?:권)?\s*$/);
+    return m ? Number(m[1]) : 0;
+  };
   const out = [];
   const done = new Set();
   list.forEach((b) => {
     const d = seriesOf(b.title);
     if (!d) { out.push({ type: 'book', book: b }); return; }
     if (done.has(d.key)) return;
-    const members = list.filter((x) => { const s = seriesOf(x.title); return s && s.key === d.key; });
+    const members = list.filter((x) => { const s = seriesOf(x.title); return s && s.key === d.key; })
+      .sort((a, b2) => numOf(a.title) - numOf(b2.title) || String(a.title).localeCompare(String(b2.title), 'ko'));
     if (members.length < 2) { out.push({ type: 'book', book: b }); return; }
     done.add(d.key);
     out.push({ type: 'series', def: d, books: members });
@@ -1345,6 +1350,15 @@ async function viewCatalog() {
     rpc('my_lists', targs()).catch(() => []),
   ]);
   const personalNames = myLists.map((l) => l.name);
+  const stageIdx = (s) => {
+    const i = STAGE_ORDER.indexOf(s);
+    if (i >= 0) return i;
+    const j = personalNames.indexOf(s);
+    return j >= 0 ? STAGE_ORDER.length + j : 900;
+  };
+  books.sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)
+    || (a.seq == null ? 1e9 : a.seq) - (b.seq == null ? 1e9 : b.seq)
+    || String(a.title).localeCompare(String(b.title), 'ko'));
   const found = [];
   books.forEach((b) => { if (!found.includes(b.stage)) found.push(b.stage); });
   const stages = STAGE_ORDER.filter((s) => found.includes(s))
