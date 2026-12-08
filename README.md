@@ -4,6 +4,7 @@
 
 - **앱 주소**: https://ezinbook.vercel.app
 - **저장소**: https://github.com/jsstory02/ezinbook
+- **미러(백업) 주소**: https://jsstory02.github.io/ezinbook/ — 같은 코드가 GitHub Pages에도 올라가 있습니다.
 - 설치 없음 · 폰 브라우저(사파리·크롬)에서 링크만 열면 됩니다. 빌드 도구 없는 순수 HTML/CSS/JS.
 
 ---
@@ -79,7 +80,8 @@ cd ezinbook
 git add -A && git commit -m "내용 수정" && git push
 ```
 
-`main` 브랜치에 push하면 Vercel이 1~2분 안에 자동으로 다시 배포합니다.
+`main` 브랜치에 push하면 Vercel이 1~2분 안에 **자동으로 다시 배포**합니다. (GitHub 저장소와 Vercel 프로젝트 `ezinbook`이 연결되어 있습니다)
+같은 push로 GitHub Pages 미러(https://jsstory02.github.io/ezinbook/)도 함께 갱신됩니다.
 
 ### 데이터베이스
 - 스키마 전체: [`supabase-schema.sql`](supabase-schema.sql) (테이블·RLS·함수·권한·Storage 버킷). 여러 번 실행해도 안전합니다.
