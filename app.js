@@ -1216,6 +1216,10 @@ async function viewAnthology(query) {
   });
 }
 
+function labelFor(name) {
+  return name === '공통' ? '함께 나눈 질문' : name;
+}
+
 function groupEntries(data) {
   const byStudent = new Map();
   data.entries.forEach((e) => {
@@ -1226,8 +1230,12 @@ function groupEntries(data) {
     name,
     entries: entries.slice().sort((a, b) => String(a.d).localeCompare(String(b.d))),
   }));
-  arr.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  return arr;
+  arr.sort((a, b) => {
+    if (a.name === '공통') return 1;
+    if (b.name === '공통') return -1;
+    return a.name.localeCompare(b.name, 'ko');
+  });
+  return arr.map((g) => Object.assign({}, g, { label: labelFor(g.name) }));
 }
 
 function previewHtml(data) {
@@ -1244,7 +1252,7 @@ function previewHtml(data) {
       </div>
       ${groups.map((g) => `
         <div style="margin-bottom:18px">
-          <h4 style="border-bottom:1px solid var(--line);padding-bottom:6px">${esc(g.name)} <span class="tiny muted">${g.entries.length}편</span></h4>
+          <h4 style="border-bottom:1px solid var(--line);padding-bottom:6px">${esc(g.label || g.name)} <span class="tiny muted">${g.entries.length}편</span></h4>
           ${g.entries.slice(0, 3).map((e) => `
             <div style="margin:10px 0">
               <div class="tiny muted">${e.book_title ? esc(e.book_title) + ' · ' : ''}${e.kind}${e.d ? ' · ' + fmtDate(e.d) : ''}</div>
@@ -1273,11 +1281,11 @@ function renderPrint(data) {
     </div>
     <div class="toc">
       <h2>차례</h2>
-      <ol>${groups.map((g) => `<li>${esc(g.name)} — ${g.entries.length}편</li>`).join('')}</ol>
+      <ol>${groups.map((g) => `<li>${esc(g.label || g.name)} — ${g.entries.length}편</li>`).join('')}</ol>
     </div>
     ${groups.map((g, gi) => `
       <section class="student">
-        <h2 class="sec">${esc(g.name)}</h2>
+        <h2 class="sec">${esc(g.label || g.name)}</h2>
         ${g.entries.map((e) => `
           <div class="entry">
             <div class="eh">${e.book_title ? esc(e.book_title) : '함께 읽은 책'}${e.kind ? ' · ' + esc(e.kind) : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}${e.page ? ' · ' + esc(e.page) : ''}</div>
@@ -1353,7 +1361,7 @@ p{margin:.5em 0;text-indent:0}
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>차례</title>
 <meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>
 <div class="toc"><h2>차례</h2><ol>
-${groups.map((g, gi) => `<li><a href="chap-${gi + 1}.xhtml">${xesc(g.name)}</a> — ${g.entries.length}편</li>`).join('')}
+${groups.map((g, gi) => `<li><a href="chap-${gi + 1}.xhtml">${xesc(g.label || g.name)}</a> — ${g.entries.length}편</li>`).join('')}
 </ol></div></body></html>`;
   zip.file('OEBPS/toc.xhtml', tocHtml);
   files.push({ id: 'toc', href: 'toc.xhtml', title: '차례' });
@@ -1363,16 +1371,16 @@ ${groups.map((g, gi) => `<li><a href="chap-${gi + 1}.xhtml">${xesc(g.name)}</a> 
     const name = `chap-${idx + 1}`;
     const html = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>${xesc(g.name)}</title>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>${xesc(g.label || g.name)}</title>
 <meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>
-<h2>${xesc(g.name)}</h2>
+<h2>${xesc(g.label || g.name)}</h2>
 ${g.entries.map((e) => `<div class="entry">
   <div class="eh">${xesc(e.book_title || '함께 읽은 책')}${e.kind ? ' · ' + xesc(e.kind) : ''}${e.d ? ' · ' + xesc(fmtDate(e.d)) : ''}${e.page ? ' · ' + xesc(e.page) : ''}</div>
   ${String(e.content || '').split(/\n+/).filter((x) => x.trim()).map((par, pi) => `<p>${pi === 0 ? `<span class="q">${e.kind === '질문' ? 'Q.' : '✎'}</span>` : ''}${xesc(par)}</p>`).join('')}
 </div>`).join('')}
 </body></html>`;
     zip.file(`OEBPS/${name}.xhtml`, html);
-    files.push({ id: name, href: `${name}.xhtml`, title: g.name });
+    files.push({ id: name, href: `${name}.xhtml`, title: g.label || g.name });
   });
 
   const today = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
