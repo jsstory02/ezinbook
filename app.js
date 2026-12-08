@@ -1551,6 +1551,8 @@ function openListRename(lst) {
         busy(btn, true);
         try {
           await rpc('list_rename', targs({ p_list_id: lst.id, p_new_name: nm }));
+          store.catalog = null;
+          try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
           close(); toast('이름을 바꿨어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -1562,7 +1564,11 @@ function openListDelete(lst) {
   if (!lst) return;
   if (!confirm(`'${lst.name}' 목록을 지울까요? 이 목록에 넣은 책 ${lst.book_count || 0}권도 함께 지워집니다.`)) return;
   rpc('list_delete', targs({ p_list_id: lst.id }))
-    .then(() => { toast('목록을 지웠어요'); render(); })
+    .then(() => {
+      store.catalog = null;
+      try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e) {}
+      toast('목록을 지웠어요'); render();
+    })
     .catch((e) => toast(e.message, 'err'));
 }
 
