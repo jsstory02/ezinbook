@@ -709,7 +709,8 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
                   ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
-                  ${(o.editable && w.mine) || canDel(w) || (o.teach && w.kind === '글쓰기' && w.version > 1) ? `<span class="wacts">
+                  ${(o.editable && w.mine) || canDel(w) || o.teach ? `<span class="wacts">
+                    ${o.teach ? `<button class="btn sm ghost wdel" data-wedit="${w.id}">수정</button>` : ''}
                     ${o.teach && w.kind === '글쓰기' && w.version > 1 ? `<button class="btn sm ghost wdel" data-vhist="${w.id}">이전 원고</button>` : ''}
                     ${o.editable && w.mine ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
                     ${canDel(w) ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
@@ -728,18 +729,76 @@ function bookGroupHTML(b, bi, isCol, opts) {
 async function classBooks(body, cls) {
   body.innerHTML = '<div class="empty">불러오는 중…</div>';
   const list = await rpc('class_books_list', targs({ p_class_id: cls.id }));
-  if (!list.length) {
-    body.innerHTML = `<div class="card empty"><span class="ico">📚</span>아직 이 반의 읽은 책 목록이 없어요.</div>`;
-    return;
-  }
+  let catalog = [];
+  try { catalog = await rpc('catalog', targs()); } catch (e) { catalog = []; }
+
+  const bookModal = (b) => {
+    const isNew = !b;
+    modal(`
+      <h2 style="margin-bottom:2px">${isNew ? '읽은 책 추가' : '읽은 책 수정'}</h2>
+      <p class="small muted" style="margin-bottom:10px">${isNew ? '이 반이 읽은 책을 목록에 넣어요.' : '제목·읽은 날짜·글쓰기 주제를 고칠 수 있어요.'}</p>
+      <form id="bk-form">
+        <label class="field"><span>책 제목</span>
+          <input name="title" required list="bk-titles" value="${isNew ? '' : esc(b.title || '')}" placeholder="도서 목록에 있는 책은 제목을 치면 표지도 함께 붙어요">
+        </label>
+        <datalist id="bk-titles">${catalog.map((c) => `<option value="${esc(c.title)}"></option>`).join('')}</datalist>
+        <div class="row wrap" style="gap:10px">
+          <label class="field" style="flex:1;min-width:140px"><span>읽은 날짜</span>
+            <input type="date" name="read_on" value="${b && b.read_on ? String(b.read_on).slice(0, 10) : ''}">
+          </label>
+        </div>
+        <label class="field"><span>글쓰기 주제 (선택)</span>
+          <textarea name="topic" style="min-height:80px" placeholder="이 책으로 낸 글쓰기 주제">${isNew ? '' : esc(b.writing_topic || '')}</textarea>
+        </label>
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button type="button" class="btn ghost" data-close>취소</button>
+          <button type="submit" class="btn primary">${isNew ? '추가' : '저장'}</button>
+        </div>
+      </form>`, {
+      onMount(wrap, close) {
+        const f = $('#bk-form', wrap);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = $('button[type=submit]', f);
+          busy(btn, true);
+          const title = f.title.value.trim();
+          const hit = catalog.find((c) => c.title === title);
+          try {
+            if (isNew) {
+              await rpc('teacher_book_add', targs({
+                p_class_id: cls.id, p_title: title,
+                p_book_id: hit ? hit.id : null,
+                p_read_on: f.read_on.value || null,
+                p_writing_topic: f.topic.value.trim(),
+              }));
+              toast('책을 넣었어요');
+            } else {
+              await rpc('teacher_book_update', targs({
+                p_class_book_id: b.id, p_title: title,
+                p_read_on: f.read_on.value || null,
+                p_writing_topic: f.topic.value.trim(),
+                p_archived: false,
+              }));
+              toast('저장했어요');
+            }
+            close(); render();
+          } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+        });
+      }
+    });
+  };
+
   body.innerHTML = `
     <div class="card tight" style="margin-bottom:14px">
       <div class="spread">
-        <b>이 반이 읽은 책 ${list.length}권</b>
-        <span class="small muted">이번 달(2026년 12월)까지 읽은 책 · 제목을 누르면 이 책 질문·글</span>
+        <div>
+          <b>이 반이 읽은 책 ${list.length}권</b>
+          <span class="small muted" style="display:block">이번 달(2026년 12월)까지 읽은 책 · 제목을 누르면 이 책 질문·글</span>
+        </div>
+        <button class="btn sm gold" id="bk-add">＋ 책 추가</button>
       </div>
     </div>
-    <div class="stack">
+    ${list.length ? `<div class="stack">
       ${list.map((b, i) => `
         <div class="row" style="gap:12px;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:9px 12px;box-shadow:var(--shadow-sm)">
           <span class="wnum">${b.seq || i + 1}</span>
@@ -747,12 +806,38 @@ async function classBooks(body, cls) {
           <a href="#/teacher/class/${cls.id}?tab=writings&book=${b.book_id || ''}" style="flex:1;min-width:0;color:inherit;text-decoration:none">
             <b style="display:block;font-family:'Jua',sans-serif;font-weight:400;font-size:16.5px;color:var(--navy)">${esc(b.title)}</b>
             <span class="small muted">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span>
+            ${b.writing_topic ? `<span class="tiny" style="display:block;color:var(--gold)">✍️ ${esc(b.writing_topic)}</span>` : ''}
             ${b.note ? `<span class="tiny muted" style="display:block">${esc(b.note)}</span>` : ''}
           </a>
           <span class="small muted" style="white-space:nowrap">${b.read_on ? fmtDate(b.read_on) : ''}</span>
-          <a class="btn sm ghost" href="#/teacher/catalog/${b.book_id || ''}" title="이 책 수업 자료">자료</a>
+          <span class="row" style="gap:4px;flex:none">
+            <button class="btn sm ghost" data-bkup="${b.id}" title="위로">▲</button>
+            <button class="btn sm ghost" data-bkdown="${b.id}" title="아래로">▼</button>
+            <button class="btn sm ghost" data-bkedit="${b.id}" title="수정">수정</button>
+            <button class="btn sm ghost" data-bkdel="${b.id}" title="목록에서 빼기" style="color:var(--rose)">빼기</button>
+            <a class="btn sm ghost" href="#/teacher/catalog/${b.book_id || ''}" title="이 책 수업 자료">자료</a>
+          </span>
         </div>`).join('')}
-    </div>`;
+    </div>` : `<div class="card empty"><span class="ico">📚</span>아직 이 반의 읽은 책 목록이 없어요.</div>`}`;
+
+  $('#bk-add').addEventListener('click', () => bookModal(null));
+  $$('[data-bkedit]', body).forEach((btn) => btn.addEventListener('click', () => {
+    const b = list.find((x) => String(x.id) === btn.dataset.bkedit);
+    if (b) bookModal(b);
+  }));
+  $$('[data-bkup]', body).forEach((btn) => btn.addEventListener('click', async () => {
+    try { await rpc('teacher_book_move', targs({ p_class_book_id: btn.dataset.bkup, p_dir: -1 })); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
+  $$('[data-bkdown]', body).forEach((btn) => btn.addEventListener('click', async () => {
+    try { await rpc('teacher_book_move', targs({ p_class_book_id: btn.dataset.bkdown, p_dir: 1 })); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
+  $$('[data-bkdel]', body).forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('이 책을 읽은 책 목록에서 뺄까요? (학생이 남긴 글은 그대로 남습니다)')) return;
+    try { await rpc('teacher_book_delete', targs({ p_class_book_id: btn.dataset.bkdel })); toast('뺐어요'); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
 }
 
 async function classWritings(body, cls, query) {
@@ -856,6 +941,103 @@ async function classWritings(body, cls, query) {
     });
   };
 
+  const editFor = async (wid) => {
+    const w = writings.find((x) => x.id === wid);
+    if (!w) return;
+    let classBooks = [];
+    try { classBooks = await rpc('class_books_list', targs({ p_class_id: cls.id })); } catch (e) { classBooks = []; }
+    const opts = [];
+    const seen = new Set();
+    classBooks.forEach((b) => { if (b.book_id && !seen.has(String(b.book_id))) { seen.add(String(b.book_id)); opts.push({ id: b.book_id, title: b.title }); } });
+    if (w.book_id && !seen.has(String(w.book_id))) opts.push({ id: w.book_id, title: w.book_title || '지금 책' });
+    opts.sort((a, b) => String(a.title).localeCompare(String(b.title), 'ko'));
+    const names = students.slice();
+    if (w.student_name && !names.includes(w.student_name)) names.push(w.student_name);
+    modal(`
+      <h2 style="margin-bottom:2px">질문·글 수정</h2>
+      <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · ${verLabel(w.version)}</p>
+      <form id="we-form">
+        <div class="row wrap" style="gap:10px">
+          <label class="field" style="flex:1;min-width:110px"><span>종류</span>
+            <select name="kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option></select>
+          </label>
+          <label class="field" style="flex:1;min-width:120px"><span>학생</span>
+            <select name="student">${names.map((n) => `<option ${n === w.student_name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          </label>
+          <label class="field" style="flex:1;min-width:140px"><span>날짜</span>
+            <input type="date" name="date" value="${w.session_date ? String(w.session_date).slice(0, 10) : ''}">
+          </label>
+        </div>
+        <label class="field"><span>책</span>
+          <select name="book"><option value="">책 없음</option>${opts.map((b) => `<option value="${b.id}" ${String(b.id) === String(w.book_id) ? 'selected' : ''}>${esc(b.title)}</option>`).join('')}</select>
+        </label>
+        <div class="row wrap" style="gap:10px">
+          <label class="field" style="flex:1;min-width:110px"><span>회차</span><input name="round" value="${esc(w.round || '')}" placeholder="예: 3/12"></label>
+          <label class="field" style="flex:1;min-width:110px" data-page><span>쪽수</span><input name="page" value="${esc(w.page || '')}" placeholder="질문일 때"></label>
+        </div>
+        <label class="field" data-topic><span>글쓰기 주제</span><input name="topic" value="${esc(w.topic || '')}" placeholder="예: 내가 살고 싶은 삶은?"></label>
+        <label class="field"><span>본문</span><textarea name="content" style="min-height:180px" required>${esc(w.content || '')}</textarea></label>
+        <p class="tiny muted">종류를 바꾸면 책·주제·쪽수도 함께 정리돼요. 글쓰기로 바꾸면 주제를 꼭 넣어 주세요.</p>
+        <div class="row" style="justify-content:space-between;margin-top:10px">
+          <button type="button" class="btn sm ghost" id="we-del" style="color:var(--rose)">삭제</button>
+          <div class="row">
+            <button type="button" class="btn ghost" data-close>취소</button>
+            <button type="submit" class="btn primary">저장</button>
+          </div>
+        </div>
+      </form>`, {
+      onMount(wrap, close) {
+        const f = $('#we-form', wrap);
+        const syncKind = () => {
+          const k = f.kind.value;
+          $('[data-topic]', wrap).classList.toggle('hide', k !== '글쓰기');
+          $('[data-page]', wrap).classList.toggle('hide', k === '글쓰기');
+        };
+        f.kind.addEventListener('change', syncKind);
+        syncKind();
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (f.kind.value === '글쓰기' && !f.topic.value.trim()) {
+            toast('글쓰기 주제를 넣어 주세요.', 'err');
+            f.topic.focus();
+            return;
+          }
+          const btn = $('button[type=submit]', f);
+          busy(btn, true);
+          try {
+            const r = await rpc('teacher_writing_update', targs({
+              p_writing_id: wid,
+              p_kind: f.kind.value,
+              p_book_id: f.book.value || null,
+              p_student: f.student.value,
+              p_date: f.date.value || null,
+              p_round: f.round.value.trim(),
+              p_page: f.page.value.trim(),
+              p_topic: f.topic.value.trim(),
+              p_content: f.content.value,
+            }));
+            const idx = writings.findIndex((x) => x.id === wid);
+            if (idx >= 0) writings[idx] = Object.assign({}, writings[idx], r);
+            close();
+            toast('수정했어요');
+            draw();
+          } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+        });
+        $('#we-del', wrap).addEventListener('click', async () => {
+          if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
+          try {
+            await rpc('writing_delete', targs({ p_writing_id: wid }));
+            const idx = writings.findIndex((x) => x.id === wid);
+            if (idx >= 0) writings.splice(idx, 1);
+            close();
+            toast('지웠어요');
+            draw();
+          } catch (err) { toast(err.message, 'err'); }
+        });
+      }
+    });
+  };
+
   const versionsFor = async (wid) => {
     try {
       const d = await rpc('writing_versions', targs({ p_writing_id: wid }));
@@ -928,6 +1110,7 @@ async function classWritings(body, cls, query) {
       draw();
     }));
     $$('[data-comment]', wl).forEach((btn) => btn.addEventListener('click', () => commentFor(btn.dataset.comment)));
+    $$('[data-wedit]', wl).forEach((btn) => btn.addEventListener('click', () => editFor(btn.dataset.wedit)));
     $$('[data-vhist]', wl).forEach((btn) => btn.addEventListener('click', () => versionsFor(btn.dataset.vhist)));
     $$('[data-del]', wl).forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
@@ -961,7 +1144,7 @@ async function classRoster(body, cls) {
         <thead><tr><th>이름</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
           <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td><td>${r.writing_count}편</td>
-          <td style="text-align:right"><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
+          <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
         </tbody></table>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
       <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다.</p>
@@ -976,6 +1159,31 @@ async function classRoster(body, cls) {
       toast('추가했어요'); render();
     } catch (err) { toast(err.message, 'err'); }
   });
+  $$('[data-ren]', body).forEach((b) => b.addEventListener('click', () => {
+    modal(`
+      <h2 style="margin-bottom:2px">학생 이름 수정</h2>
+      <p class="small muted" style="margin-bottom:10px">그 학생이 남긴 질문·글의 이름도 함께 바뀝니다.</p>
+      <label class="field"><span>새 이름</span><input id="ren-name" value="${esc(b.dataset.name || '')}"></label>
+      <div class="row" style="justify-content:flex-end;margin-top:10px">
+        <button class="btn ghost" data-close>취소</button>
+        <button class="btn primary" id="ren-save">저장</button>
+      </div>`, {
+      onMount(wrap, close) {
+        const inp = $('#ren-name', wrap);
+        setTimeout(() => inp.focus(), 40);
+        $('#ren-save', wrap).addEventListener('click', async () => {
+          const v = inp.value.trim();
+          if (!v) { toast('새 이름을 넣어 주세요.', 'err'); return; }
+          const btn = $('#ren-save', wrap);
+          busy(btn, true);
+          try {
+            await rpc('student_rename', targs({ p_student_id: b.dataset.ren, p_new_name: v }));
+            close(); toast('이름을 바꿨어요'); render();
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+        });
+      }
+    });
+  }));
   $$('[data-rm]', body).forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('명단에서 뺄까요? 남긴 글은 그대로 남습니다.')) return;
     try { await rpc('student_remove', targs({ p_student_id: b.dataset.rm })); toast('뺐어요'); render(); }
@@ -1150,6 +1358,7 @@ async function viewBook(bookId) {
           <div class="row wrap" style="margin-top:12px">
             ${b.link ? `<a class="btn sm" href="${esc(b.link)}" target="_blank" rel="noopener">서점 정보 보기</a>` : ''}
             <span class="small muted">이 책으로 남긴 글 ${bookWritings.length}편</span>
+            <button class="btn sm ghost" id="edit-book">도서 정보 수정</button>
           </div>
         </div>
       </div>
@@ -1167,6 +1376,54 @@ async function viewBook(bookId) {
 
     ${bookWritingsHTML(b.id, bookWritings)}`;
 
+  $('#edit-book').addEventListener('click', () => {
+    modal(`
+      <h2 style="margin-bottom:2px">도서 정보 수정</h2>
+      <p class="small muted" style="margin-bottom:10px">여기서 고친 내용은 도서 목록 전체에 함께 반영돼요.</p>
+      <form id="book-form">
+        <label class="field"><span>제목</span><input name="title" required value="${esc(b.title || '')}"></label>
+        <div class="row wrap" style="gap:10px">
+          <label class="field" style="flex:1;min-width:130px"><span>지은이</span><input name="author" value="${esc(b.author || '')}"></label>
+          <label class="field" style="flex:1;min-width:130px"><span>출판사</span><input name="publisher" value="${esc(b.publisher || '')}"></label>
+        </div>
+        <div class="row wrap" style="gap:10px">
+          <label class="field" style="flex:1;min-width:110px"><span>쪽수</span><input name="pages" type="number" min="0" value="${b.pages || ''}"></label>
+          <label class="field" style="flex:1;min-width:130px"><span>단계</span><input name="stage" value="${esc(b.stage || '')}" placeholder="예: 새싹"></label>
+        </div>
+        <label class="field"><span>표지 이미지 주소</span><input name="cover_url" value="${esc(b.cover_url || '')}" placeholder="https://..."></label>
+        <label class="field"><span>서점 링크</span><input name="link" value="${esc(b.link || '')}" placeholder="https://..."></label>
+        <label class="field"><span>수업 메모</span><textarea name="note" style="min-height:90px" placeholder="이 책으로 수업할 때 기억할 점">${esc(b.note || '')}</textarea></label>
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button type="button" class="btn ghost" data-close>취소</button>
+          <button type="submit" class="btn primary">저장</button>
+        </div>
+      </form>`, {
+      onMount(wrap, close) {
+        const f = $('#book-form', wrap);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = $('button[type=submit]', f);
+          busy(btn, true);
+          try {
+            await rpc('book_update', targs({
+              p_book_id: b.id,
+              p_title: f.title.value.trim(),
+              p_author: f.author.value.trim(),
+              p_publisher: f.publisher.value.trim(),
+              p_pages: f.pages.value ? Number(f.pages.value) : null,
+              p_stage: f.stage.value.trim(),
+              p_cover_url: f.cover_url.value.trim(),
+              p_note: f.note.value.trim(),
+              p_link: f.link.value.trim(),
+            }));
+            store.catalog = null;
+            try { sessionStorage.removeItem('ijiin.catalog.v3'); } catch (e2) {}
+            close(); toast('저장했어요'); render();
+          } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+        });
+      }
+    });
+  });
   $('#add-mat').addEventListener('click', () => openMaterialModal(b.id));
   $$('[data-delmat]').forEach((x) => x.addEventListener('click', async () => {
     if (!confirm('이 자료를 지울까요?')) return;

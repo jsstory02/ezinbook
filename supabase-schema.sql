@@ -1550,3 +1550,274 @@ grant execute on function
   public.teacher_student_writings(text,text,text)
 to anon, authenticated;
 
+
+
+-- ================= 2026-12-08 2차: 교사 직접 수정 기능 =================
+-- ---------- 13. 교사 직접 수정 기능 (2026-12-08) ----------
+alter table public.class_books add column if not exists writing_topic text not null default '';
+
+-- 읽은 책 목록에 글쓰기 주제 포함
+create or replace function public.class_books_list(p_name text, p_code text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  if not exists (select 1 from public.class_books where class_id = p_class_id) then
+    return coalesce((
+      select json_agg(json_build_object(
+        'id', b.id, 'seq', x.seq, 'read_on', x.first_date, 'note', '', 'writing_topic', '',
+        'book_id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+        'pages', b.pages, 'genre', b.genre, 'cover_url', b.cover_url, 'stage', b.stage
+      ) order by x.first_date nulls last, b.title)
+      from (
+        select w.book_id, min(coalesce(w.session_date, w.created_at::date)) as first_date,
+               row_number() over (order by min(coalesce(w.session_date, w.created_at::date))) as seq
+          from public.writings w
+         where w.class_id = p_class_id and w.book_id is not null
+         group by w.book_id) x
+      join public.books b on b.id = x.book_id), '[]'::json);
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', cb.id, 'seq', cb.seq, 'read_on', cb.read_on, 'note', cb.note,
+      'writing_topic', coalesce(cb.writing_topic, ''),
+      'book_id', coalesce(cb.book_id, b.id), 'title', coalesce(nullif(b.title,''), cb.title),
+      'author', b.author, 'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre,
+      'cover_url', b.cover_url, 'stage', b.stage
+    ) order by cb.seq nulls last, cb.read_on nulls last, cb.title)
+    from public.class_books cb left join public.books b on b.id = cb.book_id
+    where cb.class_id = p_class_id and not cb.archived), '[]'::json);
+end $$;
+
+create or replace function public.student_class_books(p_code text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  if exists (select 1 from public.class_books where class_id = c.id) then
+    return coalesce((
+      select json_agg(json_build_object(
+        'id', cb.id, 'seq', cb.seq, 'read_on', cb.read_on, 'note', cb.note,
+        'writing_topic', coalesce(cb.writing_topic, ''),
+        'book_id', coalesce(cb.book_id, b.id), 'title', coalesce(nullif(b.title,''), cb.title),
+        'author', b.author, 'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre,
+        'cover_url', b.cover_url, 'stage', b.stage
+      ) order by cb.seq nulls last, cb.read_on nulls last, cb.title)
+      from public.class_books cb left join public.books b on b.id = cb.book_id
+      where cb.class_id = c.id and not cb.archived), '[]'::json);
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'seq', x.seq, 'read_on', x.first_date, 'note', '', 'writing_topic', '',
+      'book_id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre, 'cover_url', b.cover_url, 'stage', b.stage
+    ) order by x.first_date nulls last, b.title)
+    from (
+      select w.book_id, min(coalesce(w.session_date, w.created_at::date)) as first_date,
+             row_number() over (order by min(coalesce(w.session_date, w.created_at::date))) as seq
+        from public.writings w
+       where w.class_id = c.id and w.book_id is not null
+       group by w.book_id) x
+    join public.books b on b.id = x.book_id), '[]'::json);
+end $$;
+
+-- 질문·글 한 건 수정 (종류/책/학생/날짜/회차/쪽수/주제/본문)
+create or replace function public.teacher_writing_update(
+  p_name text, p_code text, p_writing_id uuid, p_kind text, p_book_id uuid,
+  p_student text, p_date date, p_round text, p_page text, p_topic text, p_content text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; w public.writings; bt text;
+begin
+  t := public.t_check(p_name, p_code);
+  select x.* into w from public.writings x join public.classes c on c.id = x.class_id
+   where x.id = p_writing_id and c.teacher_id = t.id;
+  if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if p_kind not in ('질문', '글쓰기') then
+    raise exception '종류는 질문 또는 글쓰기만 고를 수 있어요.' using errcode='P0001';
+  end if;
+  if coalesce(trim(p_content), '') = '' then
+    raise exception '내용을 넣어 주세요.' using errcode='P0001';
+  end if;
+  if coalesce(trim(p_student), '') = '' then
+    raise exception '학생 이름을 넣어 주세요.' using errcode='P0001';
+  end if;
+  bt := '';
+  if p_book_id is not null then select b.title into bt from public.books b where b.id = p_book_id; end if;
+  update public.writings set
+    kind = p_kind,
+    book_id = p_book_id,
+    book_title = coalesce(bt, ''),
+    student_name = trim(p_student),
+    session_date = p_date,
+    round = coalesce(p_round, ''),
+    page = coalesce(p_page, ''),
+    topic = case when p_kind = '글쓰기' then coalesce(p_topic, '') else '' end,
+    content = p_content,
+    updated_at = now()
+  where id = p_writing_id
+  returning * into w;
+  insert into public.students (class_id, name) values (w.class_id, w.student_name)
+    on conflict (class_id, name) do nothing;
+  return json_build_object(
+    'id', w.id, 'kind', w.kind, 'student_name', w.student_name,
+    'book_id', w.book_id, 'book_title', coalesce(nullif(w.book_title, ''), bt, ''),
+    'session_date', w.session_date, 'round', coalesce(w.round, ''), 'page', coalesce(w.page, ''),
+    'topic', coalesce(w.topic, ''), 'content', w.content, 'version', w.version,
+    'teacher_comment', coalesce(w.teacher_comment, ''), 'commented_at', w.commented_at,
+    'updated_at', w.updated_at);
+end $$;
+
+-- 읽은 책 추가
+create or replace function public.teacher_book_add(p_name text, p_code text, p_class_id uuid,
+  p_title text, p_book_id uuid default null, p_read_on date default null, p_writing_topic text default '')
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; nseq int; cb public.class_books;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  if coalesce(trim(p_title), '') = '' then
+    raise exception '책 제목을 넣어 주세요.' using errcode='P0001';
+  end if;
+  select coalesce(max(seq), 0) + 1 into nseq from public.class_books where class_id = p_class_id;
+  insert into public.class_books (class_id, book_id, title, seq, read_on, note, writing_topic)
+  values (p_class_id, p_book_id, trim(p_title), nseq, p_read_on, '', coalesce(p_writing_topic, ''))
+  returning * into cb;
+  return json_build_object('id', cb.id, 'seq', cb.seq);
+end $$;
+
+-- 읽은 책 수정 (제목/읽은 날짜/글쓰기 주제/보관)
+create or replace function public.teacher_book_update(p_name text, p_code text, p_class_book_id uuid,
+  p_title text, p_read_on date, p_writing_topic text, p_archived boolean)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; cur public.class_books;
+begin
+  t := public.t_check(p_name, p_code);
+  select cb.* into cur from public.class_books cb join public.classes c on c.id = cb.class_id
+   where cb.id = p_class_book_id and c.teacher_id = t.id;
+  if cur.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if coalesce(trim(p_title), '') = '' then
+    raise exception '책 제목을 넣어 주세요.' using errcode='P0001';
+  end if;
+  update public.class_books set
+    title = trim(p_title),
+    read_on = p_read_on,
+    writing_topic = coalesce(p_writing_topic, ''),
+    archived = coalesce(p_archived, false)
+  where id = p_class_book_id;
+  return json_build_object('id', p_class_book_id, 'archived', coalesce(p_archived, false));
+end $$;
+
+-- 읽은 책 순서 옮기기 (p_dir -1 위로 / +1 아래로)
+create or replace function public.teacher_book_move(p_name text, p_code text, p_class_book_id uuid, p_dir int)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; cur public.class_books; other public.class_books;
+begin
+  t := public.t_check(p_name, p_code);
+  select cb.* into cur from public.class_books cb join public.classes c on c.id = cb.class_id
+   where cb.id = p_class_book_id and c.teacher_id = t.id;
+  if cur.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if cur.seq is null then
+    update public.class_books set seq = (select coalesce(max(seq), 0) + 1 from public.class_books where class_id = cur.class_id)
+     where id = cur.id;
+    select cb.* into cur from public.class_books cb where cb.id = cur.id;
+  end if;
+  if p_dir < 0 then
+    select cb.* into other from public.class_books cb
+     where cb.class_id = cur.class_id and not cb.archived and cb.seq < cur.seq
+     order by cb.seq desc limit 1;
+  else
+    select cb.* into other from public.class_books cb
+     where cb.class_id = cur.class_id and not cb.archived and cb.seq > cur.seq
+     order by cb.seq asc limit 1;
+  end if;
+  if other.id is null then return json_build_object('moved', false); end if;
+  update public.class_books set seq = other.seq where id = cur.id;
+  update public.class_books set seq = cur.seq where id = other.id;
+  return json_build_object('moved', true);
+end $$;
+
+-- 읽은 책 빼기 (보관하지 않고 완전히 삭제)
+create or replace function public.teacher_book_delete(p_name text, p_code text, p_class_book_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; cur public.class_books;
+begin
+  t := public.t_check(p_name, p_code);
+  select cb.* into cur from public.class_books cb join public.classes c on c.id = cb.class_id
+   where cb.id = p_class_book_id and c.teacher_id = t.id;
+  if cur.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  delete from public.class_books where id = p_class_book_id;
+  return json_build_object('deleted', true);
+end $$;
+
+-- 도서 목록 정보 수정
+create or replace function public.book_update(p_name text, p_code text, p_book_id uuid,
+  p_title text, p_author text, p_publisher text, p_pages int, p_stage text,
+  p_cover_url text, p_note text, p_link text default '')
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.books where id = p_book_id) then
+    raise exception '책을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  if coalesce(trim(p_title), '') = '' then
+    raise exception '책 제목을 넣어 주세요.' using errcode='P0001';
+  end if;
+  update public.books set
+    title = trim(p_title),
+    author = coalesce(p_author, ''),
+    publisher = coalesce(p_publisher, ''),
+    pages = p_pages,
+    stage = coalesce(nullif(trim(p_stage), ''), stage),
+    cover_url = coalesce(p_cover_url, ''),
+    note = coalesce(p_note, ''),
+    link = coalesce(p_link, '')
+  where id = p_book_id;
+  return json_build_object('id', p_book_id);
+end $$;
+
+-- 학생 이름 수정 (그 학생이 남긴 글의 이름도 함께 바꿈)
+create or replace function public.student_rename(p_name text, p_code text, p_student_id uuid, p_new_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; st public.students; old_name text;
+begin
+  t := public.t_check(p_name, p_code);
+  select s.* into st from public.students s join public.classes c on c.id = s.class_id
+   where s.id = p_student_id and c.teacher_id = t.id;
+  if st.id is null then raise exception '학생을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if coalesce(trim(p_new_name), '') = '' then
+    raise exception '새 이름을 넣어 주세요.' using errcode='P0001';
+  end if;
+  if exists (select 1 from public.students where class_id = st.class_id and name = trim(p_new_name) and id <> st.id) then
+    raise exception '같은 이름의 학생이 이미 있어요.' using errcode='P0001';
+  end if;
+  old_name := st.name;
+  update public.students set name = trim(p_new_name) where id = st.id;
+  update public.writings set student_name = trim(p_new_name) where class_id = st.class_id and student_name = old_name;
+  return json_build_object('id', st.id, 'name', trim(p_new_name), 'renamed_writings',
+    (select count(*) from public.writings where class_id = st.class_id and student_name = trim(p_new_name)));
+end $$;
+
+grant execute on function
+  public.teacher_writing_update(text,text,uuid,text,uuid,text,date,text,text,text,text),
+  public.teacher_book_add(text,text,uuid,text,uuid,date,text),
+  public.teacher_book_update(text,text,uuid,text,date,text,boolean),
+  public.teacher_book_move(text,text,uuid,int),
+  public.teacher_book_delete(text,text,uuid),
+  public.book_update(text,text,uuid,text,text,text,int,text,text,text,text),
+  public.student_rename(text,text,uuid,text)
+to anon, authenticated;
