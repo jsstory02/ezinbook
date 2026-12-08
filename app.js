@@ -1149,7 +1149,7 @@ async function viewBook(bookId) {
           ${b.note ? `<div class="card flat" style="margin-top:12px;background:var(--ivory-2);border:0"><div class="small" style="white-space:pre-wrap">🗒️ ${esc(b.note)}</div></div>` : ''}
           <div class="row wrap" style="margin-top:12px">
             ${b.link ? `<a class="btn sm" href="${esc(b.link)}" target="_blank" rel="noopener">서점 정보 보기</a>` : ''}
-            <span class="small muted">이 책으로 남긴 글 ${b.writing_count || 0}편</span>
+            <span class="small muted">이 책으로 남긴 글 ${bookWritings.length}편</span>
           </div>
         </div>
       </div>
