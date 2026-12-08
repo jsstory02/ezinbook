@@ -348,3 +348,27 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 @media (max-width:560px){
   .bt-table th:nth-child(4),.bt-table td:nth-child(4){display:none}
 }
+
+/* ---------- 내 목록 · 시리즈 묶음 ---------- */
+.ghost-chip{border-style:dashed; color:var(--gold); background:transparent}
+.series-card{border-color:#E7DCC2; background:linear-gradient(180deg,#FFFDF7,#FFF9EE)}
+.ser-covers{position:relative; width:76px; height:56px; flex:none; display:inline-block}
+.ser-cover{position:absolute; top:0; width:38px; height:52px; border-radius:4px; overflow:hidden;
+  background:#EFE8DA; box-shadow:0 2px 6px rgba(27,42,74,.18); display:grid; place-items:center}
+.ser-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.ser-cover .ph{font-size:14px}
+.series-row{background:#FFF9EE}
+.series-row:hover{background:#FBF3E2}
+.series-line{display:flex;align-items:center;gap:8px;font-family:'Jua',sans-serif;font-weight:400;color:var(--navy);font-size:16px}
+.bt-table tbody tr.series-member{background:#FFFDF8}
+
+/* ---------- 퀴즈 결과 ---------- */
+.roundrow{display:flex;align-items:center;gap:10px;padding:11px 14px;border:1px solid var(--line);
+  border-radius:var(--r-md);background:var(--paper);font-size:14.5px}
+.roundrow.top{border-color:#E7D2A5;background:#FFFBF0}
+.roundrow:hover{border-color:var(--gold)}
+.roundrank{width:28px;text-align:center;font-family:'Jua',sans-serif;font-size:16px;color:var(--navy)}
+.roundname{flex:1;min-width:0;font-weight:600;color:var(--navy)}
+.roundscore{font-family:'Jua',sans-serif;font-size:17px;color:var(--gold)}
+.small-choice{padding:9px 12px;font-size:14px;margin-bottom:6px}
+.small-choice:last-child{margin-bottom:0}
