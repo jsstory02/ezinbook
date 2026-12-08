@@ -1087,7 +1087,7 @@ async function viewQuizRun(sessionId) {
   const tick = async () => {
     try {
       const st = await rpc('quiz_state', targs({ p_session_id: sessionId }));
-      const key = JSON.stringify(st);
+      const key = JSON.stringify(st, (k, v) => (k === 'last_seen' ? undefined : v));
       if (key === lastKey) return;   // 바뀐 게 없으면 다시 그리지 않음
       lastKey = key;
       draw(st);
@@ -1620,7 +1620,7 @@ async function viewStudentQuiz(sessionId) {
     try { s = await rpc('quiz_my_state', { p_session_id: sessionId, p_code: st.code, p_name: st.name }); }
     catch (e) { return; }
     if (!s.joined) { start(); return; }
-    const key = JSON.stringify(s);
+    const key = JSON.stringify(s, (k, v) => (k === 'last_seen' ? undefined : v));
     if (key === lastKey) return;
     lastKey = key;
     if (s.status === 'ended') {
