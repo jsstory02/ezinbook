@@ -638,6 +638,12 @@ function bookGroupHTML(b, bi, isCol, opts) {
   const nW = b.items.length - nQ;
   const sum = `${b.items.length}편 · ${groups.length}명${nQ ? ` · 질문 ${nQ}` : ''}${nW ? ` · 글쓰기 ${nW}` : ''}`;
   const canDel = (w) => o.deletable && (!o.onlyMine || w.mine);
+  const roundDup = (w) => {
+    if (!w.round || !w.session_date) return false;
+    const [, m, d] = String(w.session_date).slice(0, 10).split('-').map(Number);
+    const digits = String(w.round).replace(/[^0-9]/g, '');
+    return digits === `${m}${d}` || digits === `${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+  };
   return `
     <section class="bookgroup">
       <header class="bg-head">
@@ -667,7 +673,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                 <div class="wmeta">
                   <span class="wnum">${i + 1}</span>
                   <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
-                  ${w.round ? `<span>${esc(w.round)}</span>` : ''}
+                  ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
                   ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
                   ${o.editable && w.mine ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
