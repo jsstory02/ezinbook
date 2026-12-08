@@ -684,11 +684,11 @@ function classAnthologyTab(body, cls) {
    ============================================================ */
 async function loadCatalog() {
   if (store.catalog) return store.catalog;
-  const cached = readJSON(sessionStorage.getItem('ijiin.catalog'));
+  const cached = readJSON(sessionStorage.getItem('ijiin.catalog.v3'));
   if (cached && cached.length) { store.catalog = cached; return cached; }
   const data = await rpc('catalog', targs());
   store.catalog = data;
-  try { sessionStorage.setItem('ijiin.catalog', JSON.stringify(data)); } catch (e) {}
+  try { sessionStorage.setItem('ijiin.catalog.v3', JSON.stringify(data)); } catch (e) {}
   return data;
 }
 
