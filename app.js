@@ -1362,7 +1362,7 @@ async function viewCatalog() {
   const found = [];
   books.forEach((b) => { if (!found.includes(b.stage)) found.push(b.stage); });
   const stages = STAGE_ORDER.filter((s) => found.includes(s))
-    .concat(personalNames.filter((n) => found.includes(n) && !STAGE_ORDER.includes(n)))
+    .concat(personalNames.filter((n) => !STAGE_ORDER.includes(n)))
     .concat(found.filter((s) => !STAGE_ORDER.includes(s) && !personalNames.includes(s)));
   const state = { stage: '', q: '', view: 'card', open: {} };
 
