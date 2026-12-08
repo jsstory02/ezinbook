@@ -2,8 +2,8 @@
 
 아이들과 함께 읽는 책, 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기, 그리고 한 해의 글을 책으로 묶는 문집까지 한 곳에서 쓰는 웹앱입니다.
 
-- **앱 주소**: https://ijiinbook.vercel.app
-- **저장소**: https://github.com/jsstory02/ijiinbook
+- **앱 주소**: https://ezinbook.vercel.app
+- **저장소**: https://github.com/jsstory02/ezinbook
 - 설치 없음 · 폰 브라우저(사파리·크롬)에서 링크만 열면 됩니다. 빌드 도구 없는 순수 HTML/CSS/JS.
 
 ---
@@ -47,11 +47,11 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 앱 | https://ijiinbook.vercel.app |
-| GitHub | https://github.com/jsstory02/ijiinbook |
-| Supabase 프로젝트 | `ijiinbook` · ref `lijwolhwjbbsokodzrzm` · 리전 ap-northeast-2(서울) |
+| 앱 | https://ezinbook.vercel.app |
+| GitHub | https://github.com/jsstory02/ezinbook |
+| Supabase 프로젝트 | `ezinbook` · ref `lijwolhwjbbsokodzrzm` · 리전 ap-northeast-2(서울) |
 | API URL | https://lijwolhwjbbsokodzrzm.supabase.co |
-| Vercel | 프로젝트 `ijiinbook` (무료 Hobby) |
+| Vercel | 프로젝트 `ezinbook` (무료 Hobby) |
 
 - Supabase **anon(public) 키만** `app.js`의 `CFG`에 들어 있습니다. `service_role` 키는 어디에도 없습니다.
 - 반 코드: 대방 `DB7H2K` · 온라인 `ON4M9P` · 사기꾼 `SG6T3R` (반 화면에서 새 코드로 바꿀 수 있습니다)
@@ -73,8 +73,8 @@
 빌드 명령이 없습니다. 이 폴더를 그대로 배포하면 됩니다.
 
 ```bash
-git clone https://github.com/jsstory02/ijiinbook.git
-cd ijiinbook
+git clone https://github.com/jsstory02/ezinbook.git
+cd ezinbook
 # index.html · styles.css · app.js 수정
 git add -A && git commit -m "내용 수정" && git push
 ```
@@ -100,5 +100,5 @@ README.md           이 문서
 
 - 색: 아이보리 `#FAF7F0` · 딥네이비 `#1B2A4A` · 골드 `#C59B48`
 - 글꼴: 제목 `Jua`, 본문 `Gowun Dodum`(없으면 Pretendard·시스템 글꼴)
-- 표지 이미지: 알라딘 도서 검색 결과의 표지 주소를 연결했습니다(267권 중 245권). 표지가 없는 책은 제목 카드로 표시됩니다.
+- 표지 이미지: 알라딘 도서 검색 결과의 표지 주소를 연결했습니다(267권 중 242권). 표지가 없는 책은 제목 카드로 표시됩니다.
 - 문집 PDF는 브라우저 인쇄 창에서 “PDF로 저장”을 고르면 됩니다. A5 판형으로 잡혀 있습니다.
