@@ -1,0 +1,1693 @@
+/* ============================================================
+   이지인북 (이지쌤 인문고전 북클럽) · app.js
+   - 정적 SPA (빌드 없음)
+   - 모든 데이터 접근은 Supabase RPC 함수로만
+   ============================================================ */
+'use strict';
+
+const CFG = {
+  url: 'https://lijwolhwjbbsokodzrzm.supabase.co',
+  anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxpandvbGh3amJic29rb2R6cnptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2NzUxNDAsImV4cCI6MjExMjI1MTE0MH0.LASjXZL6b9E_iy83wkVlIyx5_wgoiLg_pdjRTwJDDhc',
+};
+
+const sb = supabase.createClient(CFG.url, CFG.anon, {
+  auth: { persistSession: false },
+});
+
+const TKEY = 'ijiin.teacher';
+const SKEY = 'ijiin.student';
+
+const store = {
+  teacher: readJSON(localStorage.getItem(TKEY)),
+  student: readJSON(localStorage.getItem(SKEY)),
+  catalog: null,
+  classes: null,
+  timers: [],
+};
+
+const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사 1년 과정', '역사', '전래동화', '반 수업 도서'];
+
+/* ---------------- utils ---------------- */
+function readJSON(s) { try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+function saveTeacher(t) {
+  store.teacher = t;
+  if (t) localStorage.setItem(TKEY, JSON.stringify(t)); else localStorage.removeItem(TKEY);
+}
+function saveStudent(s) {
+  store.student = s;
+  if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY);
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function nl2br(s) { return esc(s).replace(/\n/g, '<br>'); }
+function fmtDate(d) {
+  if (!d) return '';
+  const s = String(d).slice(0, 10);
+  const [y, m, dd] = s.split('-');
+  if (!y || !m || !dd) return s;
+  return `${Number(y)}.${Number(m)}.${Number(dd)}`;
+}
+function fmtLong(d) {
+  if (!d) return '';
+  const s = String(d).slice(0, 10);
+  const [y, m, dd] = s.split('-');
+  return `${y}년 ${Number(m)}월 ${Number(dd)}일`;
+}
+function todayISO() {
+  const n = new Date();
+  const off = n.getTimezoneOffset() * 60000;
+  return new Date(n - off).toISOString().slice(0, 10);
+}
+function el(html) {
+  const d = document.createElement('div');
+  d.innerHTML = html.trim();
+  return d.firstElementChild;
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $$(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
+function debounce(fn, ms) {
+  let t; return function (...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); };
+}
+function toast(msg, kind) {
+  const root = $('#toast-root');
+  const t = el(`<div class="toast ${kind === 'err' ? 'err' : ''}">${esc(msg)}</div>`);
+  root.appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; }, 2400);
+  setTimeout(() => t.remove(), 2800);
+}
+function busy(btn, on) {
+  if (!btn) return;
+  if (on) { btn.dataset.label = btn.textContent; btn.disabled = true; btn.textContent = '잠시만요…'; }
+  else { btn.disabled = false; if (btn.dataset.label) btn.textContent = btn.dataset.label; }
+}
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('복사했어요');
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('복사했어요'); } catch (e2) { toast('복사가 안 됐어요. 길게 눌러 복사해 주세요.', 'err'); }
+    ta.remove();
+  }
+}
+function modal(html, opts) {
+  const root = $('#modal-root');
+  const wrap = el(`<div class="backdrop"><div class="sheet">${html}</div></div>`);
+  root.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+  $$('[data-close]', wrap).forEach((b) => b.addEventListener('click', close));
+  if (opts && opts.onMount) opts.onMount(wrap, close);
+  return { close, wrap };
+}
+
+/* ---------------- rpc ---------------- */
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) {
+    const msg = (error.message || '').replace(/^.*?:\s*/, '') || '문제가 생겼어요.';
+    throw new Error(msg);
+  }
+  return data;
+}
+function targs(extra) {
+  return Object.assign({ p_name: store.teacher.name, p_code: store.teacher.code }, extra || {});
+}
+function sargs(extra) {
+  return Object.assign({ p_code: store.student.code, p_name: store.student.name }, extra || {});
+}
+
+/* ---------------- shell ---------------- */
+function guardTeacher() {
+  if (!store.teacher) { location.hash = '#/teacher/login'; return false; }
+  return true;
+}
+function guardStudent() {
+  if (!store.student) { location.hash = '#/student/login'; return false; }
+  return true;
+}
+function clearTimers() {
+  store.timers.forEach((t) => clearInterval(t));
+  store.timers = [];
+}
+
+function renderTopbar(active) {
+  const bar = $('#topbar');
+  const t = store.teacher;
+  const isTeacher = !!t;
+  const nav = [];
+  if (isTeacher) {
+    nav.push(`<a href="#/teacher" class="${active === 'classes' ? 'on' : ''}">내 반</a>`);
+    nav.push(`<a href="#/teacher/catalog" class="${active === 'catalog' ? 'on' : ''}">도서 목록</a>`);
+    nav.push(`<a href="#/teacher/quizzes" class="${active === 'quizzes' ? 'on' : ''}">퀴즈</a>`);
+    nav.push(`<a href="#/teacher/anthology" class="${active === 'anthology' ? 'on' : ''}">문집</a>`);
+  }
+  bar.innerHTML = `
+    <div class="topbar-in">
+      <a class="logo" href="#/"><span class="mark">북</span><span>이지인북<small>이지쌤 인문고전 북클럽</small></span></a>
+      <nav class="topnav">
+        ${nav.join('')}
+        ${isTeacher
+          ? `<span class="who">${esc(t.name)} 선생님</span><button class="btn sm ghost" id="btn-logout">나가기</button>`
+          : `<a href="#/teacher/login">선생님</a><a href="#/student/login">학생</a>`}
+      </nav>
+    </div>`;
+  const lo = $('#btn-logout');
+  if (lo) lo.addEventListener('click', () => {
+    if (!confirm('로그아웃할까요? (저장된 반·글은 그대로 남아 있어요)')) return;
+    saveTeacher(null); location.hash = '#/'; render();
+  });
+  renderTabbar(active);
+}
+
+function renderTabbar(active) {
+  const bar = $('#tabbar');
+  if (!store.teacher) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const items = [
+    ['#/teacher', '🏠', '내 반', 'classes'],
+    ['#/teacher/catalog', '📚', '도서', 'catalog'],
+    ['#/teacher/quizzes', '⚡', '퀴즈', 'quizzes'],
+    ['#/teacher/anthology', '📖', '문집', 'anthology'],
+  ];
+  bar.innerHTML = items.map(([href, ico, label, key]) =>
+    `<a href="${href}" class="${active === key ? 'on' : ''}"><b>${ico}</b>${label}</a>`).join('');
+}
+
+/* ---------------- router ---------------- */
+function parseHash() {
+  const h = location.hash.replace(/^#/, '') || '/';
+  const [path, qs] = h.split('?');
+  const parts = path.split('/').filter(Boolean);
+  return { parts, query: new URLSearchParams(qs || '') };
+}
+
+async function render() {
+  clearTimers();
+  const { parts, query } = parseHash();
+  const view = $('#view');
+  view.innerHTML = '<div class="empty"><span class="ico">📖</span>불러오는 중…</div>';
+  try {
+    if (parts.length === 0) return viewHome();
+    if (parts[0] === 'teacher') {
+      if (parts[1] === 'login') return viewTeacherLogin();
+      if (!guardTeacher()) return;
+      if (parts.length === 1) return viewTeacherHome();
+      if (parts[1] === 'catalog') return parts[2] ? viewBook(parts[2]) : viewCatalog();
+      if (parts[1] === 'quizzes') return viewQuizzes(query);
+      if (parts[1] === 'quiz') return viewQuizRun(parts[2]);
+      if (parts[1] === 'class') return viewClass(parts[2], query);
+      if (parts[1] === 'anthology') return viewAnthology(query);
+    }
+    if (parts[0] === 'student') {
+      if (parts[1] === 'login') return viewStudentLogin(query);
+      if (!guardStudent()) return;
+      if (parts.length === 1) return viewStudentHome();
+      if (parts[1] === 'write') return viewStudentWrite(query);
+      if (parts[1] === 'quiz') return viewStudentQuiz(parts[2]);
+    }
+    view.innerHTML = `<div class="empty"><span class="ico">🧭</span>없는 페이지예요. <a href="#/">처음으로</a></div>`;
+    renderTopbar();
+  } catch (e) {
+    console.error(e);
+    view.innerHTML = `<div class="card"><h3>문제가 생겼어요</h3><p class="muted">${esc(e.message || e)}</p><a class="btn" href="#/">처음으로</a></div>`;
+    renderTopbar();
+  }
+}
+window.addEventListener('hashchange', render);
+
+/* ============================================================
+   HOME
+   ============================================================ */
+function viewHome() {
+  renderTopbar();
+  const t = store.teacher;
+  $('#view').innerHTML = `
+    <section class="hero">
+      <span class="spark">📚</span>
+      <span class="kicker">이지쌤 인문고전 북클럽</span>
+      <h1>이지인북</h1>
+      <p>도서 목록과 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기,
+      그리고 한 해의 글을 책으로 묶는 문집까지 — 한 곳에서.</p>
+      <div class="rolepick">
+        <a class="role" href="#/teacher${t ? '' : '/login'}">
+          <b>선생님으로 들어가기 →</b>
+          <span>반 만들기 · 도서 목록 · 실시간 퀴즈 · 문집 내보내기</span>
+        </a>
+        <a class="role" href="#/student${store.student ? '' : '/login'}">
+          <b>학생으로 참여하기 →</b>
+          <span>반 코드만 있으면 가입 없이 질문·글쓰기·퀴즈</span>
+        </a>
+      </div>
+    </section>
+
+    <div class="grid c3">
+      <div class="card tight">
+        <h3>📚 도서 목록</h3>
+        <p class="small muted">새싹부터 전래동화까지 7단계, 표지·지은이·출판사·쪽수와 수업 메모를 함께 봅니다.
+        책마다 수업 자료(링크·파일)를 붙여 둘 수 있어요.</p>
+      </div>
+      <div class="card tight">
+        <h3>⚡ 실시간 퀴즈</h3>
+        <p class="small muted">띵커벨처럼 반 코드와 이름만으로 참여. 문제별 정답 분포와 점수를 실시간으로 봅니다.</p>
+      </div>
+      <div class="card tight">
+        <h3>✍️ 질문 &amp; 글쓰기</h3>
+        <p class="small muted">아이들이 책을 읽고 남긴 질문과 글을 반별로 모읍니다. 교사 코멘트 칸 없이 깔끔하게.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="spread">
+        <div>
+          <h3 style="margin-bottom:2px">📖 연간 문집</h3>
+          <p class="small muted" style="margin:0">반·기간·책·학생으로 골라 인쇄용 PDF와 이북(EPUB)으로 묶습니다.</p>
+        </div>
+        <a class="btn gold" href="#/teacher/anthology">문집 만들기</a>
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   TEACHER LOGIN / REGISTER
+   ============================================================ */
+function viewTeacherLogin() {
+  renderTopbar();
+  $('#view').innerHTML = `
+    <div style="max-width:460px;margin:20px auto">
+      <h1 style="margin-bottom:6px">선생님 들어가기</h1>
+      <p class="muted small" style="margin-bottom:18px">이름과 선생님 코드를 넣으면 어느 기기에서든 같은 반을 열 수 있어요.</p>
+      <form class="card" id="login-form">
+        <label class="field"><span>선생님 이름</span>
+          <input type="text" name="name" placeholder="예: 이지영" autocomplete="username" required value="${esc((store.teacher && store.teacher.name) || '')}">
+        </label>
+        <label class="field"><span>선생님 코드</span>
+          <input type="password" name="code" placeholder="6자 이상" autocomplete="current-password" required>
+        </label>
+        <button class="btn primary wide" type="submit">들어가기</button>
+        <div class="center small" style="margin-top:14px">
+          <button type="button" class="linkbtn" id="to-register">처음이신가요? 선생님 등록</button>
+        </div>
+      </form>
+      <div class="card flat" id="register-box" style="display:none;margin-top:14px">
+        <h3>선생님 등록</h3>
+        <p class="small muted">이름과 내 코드를 정하면 바로 시작할 수 있어요. 코드는 나중에 바꿀 수 있습니다.</p>
+        <form id="register-form">
+          <label class="field"><span>선생님 이름</span><input type="text" name="name" required minlength="2" placeholder="예: 김하늘"></label>
+          <label class="field"><span>쓸 코드 (6자 이상)</span><input type="password" name="code" required minlength="6"></label>
+          <label class="field"><span>한 번 더</span><input type="password" name="code2" required minlength="6"></label>
+          <button class="btn gold wide" type="submit">등록하고 시작</button>
+        </form>
+      </div>
+    </div>`;
+
+  $('#to-register').addEventListener('click', () => {
+    const box = $('#register-box');
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  });
+
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector('button[type=submit]');
+    busy(btn, true);
+    try {
+      const info = await rpc('teacher_login', { p_name: f.name.value.trim(), p_code: f.code.value });
+      saveTeacher({ name: info.name, code: f.code.value, id: info.id });
+      toast(`${info.name} 선생님, 반가워요!`);
+      location.hash = '#/teacher';
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
+  });
+
+  $('#register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.code.value !== f.code2.value) { toast('코드가 서로 달라요.', 'err'); return; }
+    const btn = f.querySelector('button[type=submit]');
+    busy(btn, true);
+    try {
+      const info = await rpc('teacher_register', { p_name: f.name.value.trim(), p_code: f.code.value });
+      saveTeacher({ name: info.name, code: f.code.value, id: info.id });
+      toast('등록됐어요. 시작해 볼까요?');
+      location.hash = '#/teacher';
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
+  });
+}
+
+/* ============================================================
+   TEACHER HOME (classes)
+   ============================================================ */
+async function viewTeacherHome() {
+  renderTopbar('classes');
+  const classes = await rpc('class_list', targs());
+  store.classes = classes;
+  const cards = classes.map((c) => `
+    <a class="card classcard" href="#/teacher/class/${c.id}">
+      <div class="spread">
+        <h3>${esc(c.name)}</h3>
+        <span class="tag navy">${esc(c.schedule || '일정 미정')}</span>
+      </div>
+      <div class="row wrap" style="gap:8px">
+        <span class="codechip">${esc(c.join_code)}<button class="btn sm ghost" data-copy="${esc(c.join_code)}" title="반 코드 복사">복사</button></span>
+      </div>
+      <div class="stat">
+        <div><b>${c.student_count}</b>학생</div>
+        <div><b>${c.writing_count}</b>질문·글</div>
+        <div><b>${c.quiz_count}</b>퀴즈</div>
+      </div>
+    </a>`).join('');
+
+  $('#view').innerHTML = `
+    <div class="spread" style="margin-bottom:18px">
+      <div>
+        <span class="kicker muted small">${esc((store.teacher.name || '') + ' 선생님의 반')}</span>
+        <h1 style="margin-top:2px">내 반</h1>
+      </div>
+      <div class="row">
+        <button class="btn ghost sm" id="btn-teacher-set">선생님 설정</button>
+        <button class="btn primary" id="btn-new-class">+ 새 반 만들기</button>
+      </div>
+    </div>
+    <div class="grid c2">${cards || ''}</div>
+    ${classes.length ? '' : `<div class="card empty"><span class="ico">🌱</span>아직 반이 없어요. <b>새 반 만들기</b>로 시작해 보세요.</div>`}
+    <div class="card flat" style="margin-top:18px">
+      <div class="spread">
+        <p class="small muted" style="margin:0">학생에게는 <b>반 코드</b>만 알려 주세요. 학생은 가입 없이 이름만 넣고 들어옵니다.</p>
+        <div class="row">
+          <a class="btn sm" href="#/teacher/catalog">도서 목록</a>
+          <a class="btn sm" href="#/teacher/quizzes">퀴즈</a>
+          <a class="btn sm" href="#/teacher/anthology">문집</a>
+        </div>
+      </div>
+    </div>`;
+
+  $$('[data-copy]').forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation(); copyText(b.dataset.copy);
+  }));
+
+  $('#btn-new-class').addEventListener('click', () => openNewClass());
+  const setBtn = $('#btn-teacher-set');
+  if (setBtn) setBtn.addEventListener('click', openTeacherSettings);
+}
+
+function openTeacherSettings() {
+  modal(`
+    <h2 style="margin-bottom:4px">선생님 설정</h2>
+    <p class="small muted">이름을 바꾸거나 선생님 코드를 새로 정할 수 있어요.</p>
+    <label class="field"><span>이름</span><input id="t-name" value="${esc(store.teacher.name)}"></label>
+    <label class="field"><span>새 코드 (바꿀 때만, 6자 이상)</span><input id="t-code" type="password" placeholder="그대로 두려면 비워 두세요"></label>
+    <label class="field"><span>새 코드 한 번 더</span><input id="t-code2" type="password"></label>
+    <div class="row" style="justify-content:space-between;margin-top:8px">
+      <button class="btn sm ghost" id="t-logout" style="color:var(--rose)">로그아웃</button>
+      <div class="row">
+        <button class="btn ghost" data-close>닫기</button>
+        <button class="btn primary" id="t-save">저장</button>
+      </div>
+    </div>`, {
+    onMount(wrap, close) {
+      $('#t-logout', wrap).addEventListener('click', () => { close(); saveTeacher(null); location.hash = '#/'; render(); });
+      $('#t-save', wrap).addEventListener('click', async () => {
+        const name = $('#t-name', wrap).value.trim();
+        const c1 = $('#t-code', wrap).value;
+        const c2 = $('#t-code2', wrap).value;
+        if (c1 && c1 !== c2) { toast('새 코드가 서로 달라요.', 'err'); return; }
+        if (c1 && c1.length < 6) { toast('새 코드는 6자 이상으로 해 주세요.', 'err'); return; }
+        try {
+          if (c1) {
+            await rpc('teacher_change_code', targs({ p_new_code: c1 }));
+          }
+          if (name && name !== store.teacher.name) {
+            await rpc('teacher_update', targs({ p_new_name: name }));
+          }
+          const code = c1 || store.teacher.code;
+          const nm = name || store.teacher.name;
+          saveTeacher(Object.assign({}, store.teacher, { name: nm, code }));
+          close(); toast('저장했어요'); render();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    }
+  });
+}
+
+function openNewClass() {
+  modal(`
+    <h2 style="margin-bottom:4px">새 반 만들기</h2>
+    <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
+    <form id="newclass">
+      <label class="field"><span>반 이름</span><input name="name" required placeholder="예: 대방 북클럽"></label>
+      <label class="field"><span>수업 일정 (선택)</span><input name="schedule" placeholder="예: 격주 수요일 오후 4시"></label>
+      <label class="field"><span>소개 (선택)</span><textarea name="description" style="min-height:80px" placeholder="어떤 아이들과 무엇을 읽는지"></textarea></label>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button class="btn primary" type="submit">만들기</button>
+      </div>
+    </form>`, {
+    onMount(wrap, close) {
+      $('#newclass', wrap).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const btn = f.querySelector('button[type=submit]');
+        busy(btn, true);
+        try {
+          const r = await rpc('class_create', targs({
+            p_class_name: f.name.value.trim(),
+            p_schedule: f.schedule.value.trim(),
+            p_description: f.description.value.trim(),
+          }));
+          close();
+          toast(`반을 만들었어요 · 코드 ${r.join_code}`);
+          location.hash = `#/teacher/class/${r.id}`;
+          if (location.hash.includes(r.id)) render();
+        } catch (err) { toast(err.message, 'err'); }
+        busy(btn, false);
+      });
+    }
+  });
+}
+
+/* ============================================================
+   CLASS (teacher)
+   ============================================================ */
+async function viewClass(classId, query) {
+  renderTopbar('classes');
+  const classes = store.classes || await rpc('class_list', targs());
+  const cls = classes.find((c) => c.id === classId);
+  if (!cls) { $('#view').innerHTML = `<div class="card">반을 찾을 수 없어요.</div>`; return; }
+  const tab = query.get('tab') || 'writings';
+
+  $('#view').innerHTML = `
+    <div class="spread" style="margin-bottom:8px">
+      <div>
+        <a href="#/teacher" class="small muted">← 내 반</a>
+        <h1 style="margin-top:2px">${esc(cls.name)}</h1>
+        <p class="small muted" style="margin:2px 0 0">${esc(cls.schedule || '')} ${cls.description ? ' · ' + esc(cls.description) : ''}</p>
+      </div>
+      <div class="row wrap">
+        <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
+      </div>
+    </div>
+    <div class="chips" style="margin:16px 0">
+      <a class="chip ${tab === 'writings' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=writings">✍️ 질문·글 ${cls.writing_count}</a>
+      <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
+      <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
+      <a class="chip ${tab === 'anthology' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=anthology">📖 문집</a>
+    </div>
+    <div id="tab-body"></div>`;
+
+  $('#copy-code').addEventListener('click', () => copyText(cls.join_code));
+
+  const body = $('#tab-body');
+  if (tab === 'writings') return classWritings(body, cls);
+  if (tab === 'roster') return classRoster(body, cls);
+  if (tab === 'quiz') return classQuiz(body, cls);
+  if (tab === 'anthology') return classAnthologyTab(body, cls);
+}
+
+async function classWritings(body, cls) {
+  body.innerHTML = '<div class="empty">불러오는 중…</div>';
+  const [writings, roster] = await Promise.all([
+    rpc('class_writings', targs({ p_class_id: cls.id })),
+    rpc('class_roster', targs({ p_class_id: cls.id })),
+  ]);
+  const students = roster.map((r) => r.name);
+  const books = {};
+  writings.forEach((w) => { if (w.book_title) books[w.book_title] = (books[w.book_title] || 0) + 1; });
+
+  const filterState = { student: '', kind: '', q: '', book: '' };
+
+  body.innerHTML = `
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="row wrap">
+        <div class="searchbox" style="flex:2"><input id="f-q" placeholder="내용·책 제목으로 찾기"></div>
+        <select id="f-student" style="flex:1;min-width:130px">
+          <option value="">모든 학생</option>
+          ${students.map((s) => `<option>${esc(s)}</option>`).join('')}
+        </select>
+        <select id="f-kind" style="flex:1;min-width:110px">
+          <option value="">질문+글쓰기</option><option>질문</option><option>글쓰기</option>
+        </select>
+        <select id="f-book" style="flex:1.4;min-width:150px">
+          <option value="">모든 책</option>
+          ${Object.keys(books).sort().map((b) => `<option>${esc(b)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="small muted" id="f-count" style="margin-top:8px"></div>
+    </div>
+    <div class="stack" id="wlist"></div>`;
+
+  const draw = () => {
+    const list = writings.filter((w) => {
+      if (filterState.student && w.student_name !== filterState.student) return false;
+      if (filterState.kind && w.kind !== filterState.kind) return false;
+      if (filterState.book && w.book_title !== filterState.book) return false;
+      if (filterState.q) {
+        const q = filterState.q.toLowerCase();
+        if (!((w.content || '').toLowerCase().includes(q) || (w.book_title || '').toLowerCase().includes(q)
+          || (w.student_name || '').toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+    $('#f-count', body).textContent = `${list.length}편`;
+    const wl = $('#wlist', body);
+    if (!list.length) { wl.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>해당하는 글이 없어요.</div>`; return; }
+    wl.innerHTML = list.map((w) => `
+      <article class="wcard" data-id="${w.id}">
+        <div class="who">
+          <span class="avatar">${esc((w.student_name || '?').slice(0, 1))}</span>
+          <span class="name">${esc(w.student_name)}</span>
+          <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+          ${w.round ? `<span>${esc(w.round)}</span>` : ''}
+          ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
+          <button class="btn sm ghost" style="margin-left:auto;color:var(--rose)" data-del="${w.id}">지우기</button>
+        </div>
+        <div class="body">${nl2br(w.content)}</div>
+        ${w.book_title ? `<div class="bookline">${w.cover_url ? `<img src="${esc(w.cover_url)}" alt="" loading="lazy">` : '📕'}
+          <span>${esc(w.book_title)}</span>${w.page ? `<span>· ${esc(w.page)}</span>` : ''}</div>` : ''}
+      </article>`).join('');
+    $$('[data-del]', wl).forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
+      try {
+        await rpc('writing_delete', targs({ p_writing_id: b.dataset.del }));
+        toast('지웠어요');
+        render();
+      } catch (e) { toast(e.message, 'err'); }
+    }));
+  };
+
+  $('#f-q', body).addEventListener('input', debounce((e) => { filterState.q = e.target.value.trim(); draw(); }, 180));
+  $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; draw(); });
+  $('#f-kind', body).addEventListener('change', (e) => { filterState.kind = e.target.value; draw(); });
+  $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; draw(); });
+  draw();
+}
+
+async function classRoster(body, cls) {
+  const roster = await rpc('class_roster', targs({ p_class_id: cls.id }));
+  body.innerHTML = `
+    <div class="card">
+      <div class="spread" style="margin-bottom:12px">
+        <h3>학생 명단 ${roster.length}명</h3>
+        <form id="add-student" class="row">
+          <input name="name" placeholder="학생 이름" required style="width:150px">
+          <button class="btn sm primary" type="submit">추가</button>
+        </form>
+      </div>
+      ${roster.length ? `<table class="table">
+        <thead><tr><th>이름</th><th>남긴 글</th><th></th></tr></thead>
+        <tbody>${roster.map((r) => `
+          <tr><td><b>${esc(r.name)}</b></td><td>${r.writing_count}편</td>
+          <td style="text-align:right"><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
+        </tbody></table>`
+        : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
+      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다.</p>
+    </div>`;
+
+  $('#add-student', body).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = e.target.name;
+    if (!inp.value.trim()) return;
+    try {
+      await rpc('student_add', targs({ p_class_id: cls.id, p_student: inp.value.trim() }));
+      toast('추가했어요'); render();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  $$('[data-rm]', body).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('명단에서 뺄까요? 남긴 글은 그대로 남습니다.')) return;
+    try { await rpc('student_remove', targs({ p_student_id: b.dataset.rm })); toast('뺐어요'); render(); }
+    catch (err) { toast(err.message, 'err'); }
+  }));
+}
+
+async function classQuiz(body, cls) {
+  const [quizzes, lookup] = await Promise.all([
+    rpc('quiz_list', targs()),
+    rpc('quiz_lookup', { p_code: cls.join_code }),
+  ]);
+  const active = lookup && lookup.active;
+  body.innerHTML = `
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="spread">
+        <div>
+          <h3>실시간 퀴즈</h3>
+          <p class="small muted" style="margin:0">학생은 반 코드 <b>${esc(cls.join_code)}</b>로 들어와 참여합니다.</p>
+        </div>
+        <a class="btn sm" href="#/teacher/quizzes">퀴즈 만들기</a>
+      </div>
+    </div>
+    ${active ? `<div class="card" style="border-color:var(--gold)">
+      <div class="spread">
+        <div><span class="tag gold">진행 중</span> <b>${esc(active.title)}</b>
+        <span class="small muted">· ${active.status === 'waiting' ? '대기 중' : '진행 중'} · ${active.joined}명 참여</span></div>
+        <a class="btn primary" href="#/teacher/quiz/${active.id}">이어서 진행 →</a>
+      </div></div>` : ''}
+    <div class="stack">
+      ${quizzes.map((q) => `
+        <div class="card tight">
+          <div class="spread">
+            <div>
+              <b>${esc(q.title)}</b>
+              <div class="small muted">${q.book_title ? esc(q.book_title) + ' · ' : ''}문제 ${q.question_count}개 ${q.mine ? '· 내가 만든 퀴즈' : '· 함께 쓰는 퀴즈'}</div>
+            </div>
+            <button class="btn sm gold" data-start="${q.id}">이 반에서 시작</button>
+          </div>
+        </div>`).join('') || `<div class="empty"><span class="ico">⚡</span>퀴즈가 없어요. <a href="#/teacher/quizzes">하나 만들어 보세요.</a></div>`}
+    </div>`;
+
+  $$('[data-start]', body).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('지금 이 반에서 퀴즈를 시작할까요? (이전 진행 중인 퀴즈는 종료됩니다)')) return;
+    busy(b, true);
+    try {
+      const s = await rpc('quiz_start', targs({ p_class_id: cls.id, p_quiz_id: b.dataset.start }));
+      location.hash = `#/teacher/quiz/${s.id}`;
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+}
+
+function classAnthologyTab(body, cls) {
+  body.innerHTML = `
+    <div class="card">
+      <h3>연간 문집 만들기</h3>
+      <p class="small muted">이 반의 글을 모아 인쇄용 PDF와 이북(EPUB)으로 묶습니다.</p>
+      <a class="btn primary" href="#/teacher/anthology?class=${cls.id}">문집 만들기 →</a>
+    </div>`;
+}
+
+/* ============================================================
+   CATALOG
+   ============================================================ */
+async function loadCatalog() {
+  if (store.catalog) return store.catalog;
+  const cached = readJSON(sessionStorage.getItem('ijiin.catalog'));
+  if (cached && cached.length) { store.catalog = cached; return cached; }
+  const data = await rpc('catalog', targs());
+  store.catalog = data;
+  try { sessionStorage.setItem('ijiin.catalog', JSON.stringify(data)); } catch (e) {}
+  return data;
+}
+
+async function viewCatalog() {
+  renderTopbar('catalog');
+  const books = await loadCatalog();
+  const stages = [];
+  books.forEach((b) => { if (!stages.includes(b.stage)) stages.push(b.stage); });
+  const state = { stage: '', q: '' };
+
+  $('#view').innerHTML = `
+    <div class="spread" style="margin-bottom:8px">
+      <div><h1>도서 목록</h1>
+        <p class="small muted" style="margin:2px 0 0">${books.length}권 · 단계별 인문고전 목록과 수업 자료</p></div>
+      <div class="searchbox" style="max-width:320px"><input id="book-q" placeholder="책 제목·지은이·출판사로 찾기"></div>
+    </div>
+    <div class="chips" id="stage-chips" style="margin:16px 0">
+      <button class="chip on" data-stage="">전체</button>
+      ${stages.map((s) => `<button class="chip" data-stage="${esc(s)}">${esc(s)} <span class="tiny muted">${books.filter((b) => b.stage === s).length}</span></button>`).join('')}
+    </div>
+    <div class="small muted" id="cat-count" style="margin-bottom:10px"></div>
+    <div class="grid books" id="book-grid"></div>`;
+
+  const draw = () => {
+    const list = books.filter((b) => {
+      if (state.stage && b.stage !== state.stage) return false;
+      if (state.q) {
+        const q = state.q.toLowerCase();
+        if (!((b.title || '').toLowerCase().includes(q) || (b.author || '').toLowerCase().includes(q)
+          || (b.publisher || '').toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+    $('#cat-count').textContent = `${list.length}권`;
+    $('#book-grid').innerHTML = list.map((b) => `
+      <a class="bookcard" href="#/teacher/catalog/${b.id}">
+        <div class="cover">${b.cover_url
+          ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지" loading="lazy" onerror="this.parentNode.innerHTML='<span class=ph>${esc(b.title)}</span>'">`
+          : `<span class="ph">${esc(b.title)}</span>`}</div>
+        <div class="meta">
+          <span class="t">${esc(b.title)}</span>
+          <span class="a">${esc(b.author || '지은이 미상')}</span>
+          <span class="a">${esc(b.publisher || '')}${b.pages ? ` · ${b.pages}쪽` : ''}</span>
+          ${b.material_count ? `<span class="tag gold" style="align-self:flex-start">자료 ${b.material_count}</span>` : ''}
+        </div>
+      </a>`).join('') || `<div class="card empty" style="grid-column:1/-1"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+  };
+
+  $$('#stage-chips [data-stage]').forEach((c) => c.addEventListener('click', () => {
+    state.stage = c.dataset.stage;
+    $$('#stage-chips .chip').forEach((x) => x.classList.toggle('on', x === c));
+    draw();
+  }));
+  $('#book-q').addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); draw(); }, 160));
+  draw();
+}
+
+async function viewBook(bookId) {
+  renderTopbar('catalog');
+  const detail = await rpc('book_detail', targs({ p_book_id: bookId }));
+  renderTopbar('catalog');
+  if (!detail) { $('#view').innerHTML = '<div class="card">책을 찾을 수 없어요.</div>'; return; }
+  const b = detail.book;
+  const mats = detail.materials || [];
+
+  const matHtml = mats.map((m) => `
+    <div class="card tight" style="margin-bottom:10px">
+      <div class="spread">
+        <div>
+          <span class="tag ${m.kind === 'file' ? 'green' : m.kind === 'note' ? 'navy' : 'gold'}">${m.kind === 'file' ? '파일' : m.kind === 'note' ? '메모' : '링크'}</span>
+          <b style="margin-left:6px">${esc(m.title)}</b>
+          ${m.url ? `<div class="small"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a></div>` : ''}
+          ${m.body ? `<div class="small muted" style="white-space:pre-wrap">${esc(m.body)}</div>` : ''}
+        </div>
+        ${m.mine ? `<button class="btn sm ghost" data-delmat="${m.id}" style="color:var(--rose)">삭제</button>` : ''}
+      </div>
+    </div>`).join('');
+
+  $('#view').innerHTML = `
+    <a href="#/teacher/catalog" class="small muted">← 도서 목록</a>
+    <div class="card" style="margin-top:10px">
+      <div class="row" style="gap:20px; align-items:flex-start; flex-wrap:wrap">
+        <div style="width:170px;flex:none">
+          <div class="cover" style="border-radius:12px;overflow:hidden;box-shadow:0 10px 24px rgba(27,42,74,.18);aspect-ratio:3/4;background:#EFE7D6;display:grid;place-items:center">
+            ${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지">` : `<span class="ph">${esc(b.title)}</span>`}
+          </div>
+        </div>
+        <div class="grow" style="min-width:240px">
+          <span class="tag navy">${esc(b.stage)}${b.seq ? ' · ' + b.seq + '번' : ''}</span>
+          <h1 style="margin:8px 0 4px;font-size:clamp(23px,3.6vw,32px)">${esc(b.title)}</h1>
+          <p class="muted" style="margin:0 0 8px">${esc(b.author || '지은이 미상')} · ${esc(b.publisher || '출판사 미상')}${b.pages ? ' · ' + b.pages + '쪽' : ''}</p>
+          ${b.genre ? `<span class="tag">${esc(b.genre)}</span>` : ''}
+          ${b.note ? `<div class="card flat" style="margin-top:12px;background:var(--ivory-2);border:0"><div class="small" style="white-space:pre-wrap">🗒️ ${esc(b.note)}</div></div>` : ''}
+          <div class="row wrap" style="margin-top:12px">
+            ${b.link ? `<a class="btn sm" href="${esc(b.link)}" target="_blank" rel="noopener">서점 정보 보기</a>` : ''}
+            <span class="small muted">이 책으로 남긴 글 ${b.writing_count || 0}편</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="spread" style="margin-bottom:12px">
+        <h3>수업 자료실</h3>
+        <div class="row">
+          <button class="btn sm gold" id="add-mat">+ 자료 붙이기</button>
+        </div>
+      </div>
+      ${matHtml || `<div class="empty"><span class="ico">📎</span>아직 자료가 없어요. 수업 PPT·활동지 링크나 파일을 붙여 두세요.</div>`}
+    </div>`;
+
+  $('#add-mat').addEventListener('click', () => openMaterialModal(b.id));
+  $$('[data-delmat]').forEach((x) => x.addEventListener('click', async () => {
+    if (!confirm('이 자료를 지울까요?')) return;
+    try { await rpc('material_delete', targs({ p_material_id: x.dataset.delmat })); toast('지웠어요'); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
+}
+
+function openMaterialModal(bookId) {
+  modal(`
+    <h2 style="margin-bottom:4px">수업 자료 붙이기</h2>
+    <p class="small muted">링크(드라이브·유튜브·노션)나 파일, 짧은 메모를 붙일 수 있어요.</p>
+    <form id="mat-form">
+      <label class="field"><span>자료 이름</span><input name="title" required placeholder="예: 3회차 활동지"></label>
+      <label class="field"><span>종류</span>
+        <select name="kind">
+          <option value="link">링크</option>
+          <option value="file">파일</option>
+          <option value="note">메모</option>
+        </select>
+      </label>
+      <label class="field" data-for="link file"><span>주소 (URL)</span><input name="url" placeholder="https://..."></label>
+      <label class="field" data-for="link file note"><span>메모 (선택)</span><textarea name="body" style="min-height:70px" placeholder="설명을 적어 두세요"></textarea></label>
+      <label class="field hide" data-for="file"><span>파일 올리기 (20MB까지)</span><input type="file" name="file"></label>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button class="btn primary" type="submit">붙이기</button>
+      </div>
+    </form>`, {
+    onMount(wrap, close) {
+      const form = $('#mat-form', wrap);
+      const sel = form.kind;
+      const sync = () => {
+        $$('[data-for]', wrap).forEach((n) => {
+          n.classList.toggle('hide', !n.dataset.for.split(' ').includes(sel.value));
+        });
+      };
+      sel.addEventListener('change', sync); sync();
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = form.querySelector('button[type=submit]');
+        busy(btn, true);
+        try {
+          let url = form.url.value.trim();
+          const file = form.file && form.file.files[0];
+          if (sel.value === 'file' && file) {
+            const path = `${bookId}/${Date.now()}-${file.name.replace(/[^\w.\-가-힣]+/g, '_')}`;
+            const { error } = await sb.storage.from('materials').upload(path, file, { upsert: false });
+            if (error) throw new Error('파일 올리기에 실패했어요: ' + error.message);
+            const { data } = sb.storage.from('materials').getPublicUrl(path);
+            url = data.publicUrl;
+          }
+          await rpc('material_add', targs({
+            p_book_id: bookId, p_title: form.title.value.trim(), p_kind: sel.value,
+            p_url: url, p_body: form.body.value.trim(),
+          }));
+          close(); toast('자료를 붙였어요'); render();
+        } catch (err) { toast(err.message || String(err), 'err'); }
+        busy(btn, false);
+      });
+    }
+  });
+}
+
+/* ============================================================
+   QUIZZES (list + create)
+   ============================================================ */
+async function viewQuizzes(query) {
+  renderTopbar('quizzes');
+  const [quizzes, classes, books] = await Promise.all([
+    rpc('quiz_list', targs()), rpc('class_list', targs()), loadCatalog(),
+  ]);
+  $('#view').innerHTML = `
+    <div class="spread" style="margin-bottom:16px">
+      <div><h1>퀴즈</h1><p class="small muted" style="margin:2px 0 0">함께 쓰는 퀴즈 템플릿을 반에서 바로 시작할 수 있어요.</p></div>
+      <button class="btn primary" id="new-quiz">+ 새 퀴즈 만들기</button>
+    </div>
+    <div class="stack">
+      ${quizzes.map((q) => `
+        <div class="card tight">
+          <div class="spread">
+            <div style="display:flex;gap:12px;align-items:center">
+              ${q.cover_url ? `<img src="${esc(q.cover_url)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:5px">` : `<div style="width:44px;height:58px;border-radius:5px;background:var(--ivory-2);display:grid;place-items:center">⚡</div>`}
+              <div>
+                <b>${esc(q.title)}</b>
+                <div class="small muted">${q.book_title ? esc(q.book_title) + ' · ' : ''}문제 ${q.question_count}개 · ${q.mine ? '내 퀴즈' : '함께 쓰는 퀴즈'}</div>
+              </div>
+            </div>
+            <div class="row">
+              <select data-class-for="${q.id}" style="width:auto;min-width:130px">
+                ${classes.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+              </select>
+              <button class="btn sm gold" data-run="${q.id}">시작</button>
+              ${q.mine ? `<button class="btn sm ghost" data-delq="${q.id}" style="color:var(--rose)">삭제</button>` : ''}
+            </div>
+          </div>
+        </div>`).join('') || `<div class="card empty"><span class="ico">⚡</span>아직 퀴즈가 없어요. <b>새 퀴즈 만들기</b>로 하나 만들어 보세요.</div>`}
+    </div>
+    <div class="card flat" style="margin-top:16px">
+      <h3>어떻게 진행되나요?</h3>
+      <ol class="small muted" style="margin:6px 0 0;padding-left:18px">
+        <li>퀴즈를 골라 <b>시작</b>을 누르면 대기 화면이 열립니다.</li>
+        <li>아이들은 반 코드로 들어와 <b>퀴즈 참여</b>를 누르고 이름을 넣습니다.</li>
+        <li><b>시작</b>을 누르면 문제가 뜨고, 아이들이 동시에 답합니다.</li>
+        <li>문제별 정답 분포와 점수가 실시간으로 보입니다. <b>정답 공개 → 다음 문제</b>.</li>
+      </ol>
+    </div>`;
+
+  $('#new-quiz').addEventListener('click', () => openQuizBuilder(books, classes, query));
+  $$('[data-run]').forEach((b) => b.addEventListener('click', async () => {
+    const qid = b.dataset.run;
+    const sel = document.querySelector(`[data-class-for="${qid}"]`);
+    if (!sel || !sel.value) { toast('먼저 반을 골라 주세요.', 'err'); return; }
+    busy(b, true);
+    try {
+      const s = await rpc('quiz_start', targs({ p_class_id: sel.value, p_quiz_id: qid }));
+      location.hash = `#/teacher/quiz/${s.id}`;
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+  $$('[data-delq]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('이 퀴즈를 지울까요?')) return;
+    try { await rpc('quiz_delete', targs({ p_quiz_id: b.dataset.delq })); toast('지웠어요'); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
+}
+
+function openQuizBuilder(books, classes, query) {
+  const qs = [{ q: '', choices: ['', '', '', ''], answer: 0 }];
+  const m = modal(`
+    <h2 style="margin-bottom:4px">새 퀴즈 만들기</h2>
+    <p class="small muted">문제마다 보기 2~4개와 정답을 고릅니다. 저장하면 함께 쓰는 퀴즈로 등록됩니다.</p>
+    <label class="field"><span>퀴즈 제목</span><input id="q-title" placeholder="예: 빨간 머리 앤 1~10장"></label>
+    <label class="field"><span>책 (선택)</span>
+      <select id="q-book"><option value="">— 책 고르기 —</option>
+        ${books.map((b) => `<option value="${b.id}">${esc(b.stage)} · ${esc(b.title)}</option>`).join('')}
+      </select>
+    </label>
+    <div id="q-list" class="stack"></div>
+    <button class="btn sm" id="q-add" style="margin-top:10px">+ 문제 추가</button>
+    <div class="row" style="justify-content:flex-end;margin-top:18px">
+      <button type="button" class="btn ghost" data-close>취소</button>
+      <button class="btn primary" id="q-save">저장</button>
+    </div>`, {
+    onMount(wrap, close) {
+      const list = $('#q-list', wrap);
+      const draw = () => {
+        list.innerHTML = qs.map((q, i) => `
+          <div class="card tight">
+            <div class="spread"><b>문제 ${i + 1}</b>${qs.length > 1 ? `<button class="btn sm ghost" data-delq="${i}" style="color:var(--rose)">빼기</button>` : ''}</div>
+            <input data-f="q" data-i="${i}" value="${esc(q.q)}" placeholder="문제를 적어 주세요" style="margin:8px 0">
+            ${q.choices.map((c, j) => `
+              <label class="row" style="margin-bottom:6px">
+                <input type="radio" name="ans${i}" data-f="ans" data-i="${i}" value="${j}" ${q.answer === j ? 'checked' : ''} style="width:18px">
+                <input data-f="c" data-i="${i}" data-j="${j}" value="${esc(c)}" placeholder="보기 ${j + 1}" style="flex:1">
+              </label>`).join('')}
+            <div class="tiny muted">왼쪽 동그라미가 정답입니다.</div>
+          </div>`).join('');
+        $$('input', list).forEach((inp) => {
+          inp.addEventListener('input', (e) => {
+            const t = e.target;
+            if (t.dataset.f === 'q') qs[+t.dataset.i].q = t.value;
+            if (t.dataset.f === 'c') qs[+t.dataset.i].choices[+t.dataset.j] = t.value;
+            if (t.dataset.f === 'ans') qs[+t.dataset.i].answer = +t.value;
+          });
+        });
+        $$('[data-delq]', list).forEach((b) => b.addEventListener('click', () => { qs.splice(+b.dataset.delq, 1); draw(); }));
+      };
+      draw();
+      $('#q-add', wrap).addEventListener('click', () => { qs.push({ q: '', choices: ['', '', '', ''], answer: 0 }); draw(); });
+      $('#q-save', wrap).addEventListener('click', async () => {
+        const title = $('#q-title', wrap).value.trim();
+        if (!title) { toast('퀴즈 제목을 넣어 주세요.', 'err'); return; }
+        const clean = qs.map((q) => ({
+          q: q.q.trim(),
+          choices: q.choices.map((c) => c.trim()).filter(Boolean),
+          answer: q.answer,
+        })).filter((q) => q.q && q.choices.length >= 2);
+        if (!clean.length) { toast('문제를 하나 이상 채워 주세요.', 'err'); return; }
+        clean.forEach((q) => { if (q.answer >= q.choices.length) q.answer = 0; });
+        const btn = $('#q-save', wrap);
+        busy(btn, true);
+        try {
+          const bookId = $('#q-book', wrap).value || null;
+          await rpc('quiz_create', targs({ p_title: title, p_book_id: bookId, p_questions: clean }));
+          close(); toast('퀴즈를 저장했어요'); render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
+  return m;
+}
+
+/* ============================================================
+   QUIZ RUN (teacher)
+   ============================================================ */
+async function viewQuizRun(sessionId) {
+  renderTopbar('quizzes');
+  const root = $('#view');
+  let lastState = null;
+
+  const draw = (st) => {
+    lastState = st;
+    const s = st.session;
+    const q = st.question || { q: '', choices: [] };
+    const dist = {};
+    (st.distribution || []).forEach((d) => { dist[d.choice] = d.n; });
+    const total = st.total_answers || 0;
+    const maxN = Math.max(1, ...Object.values(dist));
+    root.innerHTML = `
+      <div class="spread" style="margin-bottom:8px">
+        <div>
+          <a href="#/teacher/class/${s.class_id}?tab=quiz" class="small muted">← ${esc(s.class_name)}</a>
+          <h1 style="margin-top:2px">${esc(s.title)}</h1>
+          <p class="small muted" style="margin:2px 0 0">
+            문제 ${s.current_index + 1} / ${s.question_count} ·
+            ${s.status === 'waiting' ? '학생 입장 기다리는 중' : s.status === 'running' ? '진행 중' : '끝났어요'}
+          </p>
+        </div>
+        <div class="card tight" style="text-align:center;padding:10px 16px">
+          <div class="tiny muted">반 코드</div>
+          <div class="display" style="font-size:22px;letter-spacing:.14em">${esc(s.join_code)}</div>
+        </div>
+      </div>
+
+      <div class="grid" style="grid-template-columns:1.6fr 1fr;gap:16px" id="quiz-grid">
+        <div class="card">
+          ${s.status === 'waiting' ? `
+            <div class="empty"><span class="ico">⏳</span>
+              <b>학생들을 기다리는 중이에요</b>
+              <p class="small muted">학생은 반 코드 <b>${esc(s.join_code)}</b>로 들어와 퀴즈 참여를 누릅니다.</p>
+              <p class="small muted">지금 <b>${st.players.length}명</b> 입장</p>
+            </div>
+            <button class="btn primary wide" id="q-open">퀴즈 시작하기</button>
+          ` : `
+            <div class="quizbar"><span>문제 ${s.current_index + 1}</span><span>${total}명 답함 · 정답 ${st.correct_count}명</span></div>
+            <h2 style="margin-bottom:16px">${esc(q.q || '')}</h2>
+            <div id="choices">
+              ${(q.choices || []).map((c, i) => {
+                const n = dist[i] || 0;
+                const pct = total ? Math.round((n / Math.max(total, 1)) * 100) : 0;
+                const isCorrect = s.reveal && i === q.answer;
+                return `<div class="choice ${isCorrect ? 'correct' : ''}">
+                  <div class="fill" style="width:${s.reveal ? (n / maxN) * 100 : 0}%"></div>
+                  <span class="idx">${i + 1}</span><span class="lbl">${esc(c)}</span>
+                  <span class="n">${n}명${s.reveal ? ` ${pct}%` : ''}</span></div>`;
+              }).join('')}
+            </div>
+            <div class="row wrap" style="margin-top:16px">
+              ${s.status === 'running' && !s.reveal ? `<button class="btn gold" id="q-reveal">정답 공개</button>` : ''}
+              ${s.status === 'running' ? `<button class="btn primary" id="q-next">${s.current_index + 1 >= s.question_count ? '퀴즈 끝내기' : '다음 문제 →'}</button>` : ''}
+              ${s.status === 'ended' ? `<a class="btn" href="#/teacher/quizzes">퀴즈 목록으로</a>` : `<button class="btn ghost" id="q-end" style="color:var(--rose)">종료</button>`}
+            </div>
+          `}
+        </div>
+        <div class="card">
+          <div class="spread" style="margin-bottom:8px"><h3>참여자 ${st.players.length}명</h3>
+            <span class="tiny muted">${s.status === 'running' ? '답한 사람은 초록불' : ''}</span></div>
+          <div id="players">
+            ${st.players.map((p, i) => `
+              <div class="playerrow ${p.answered_current ? 'ready' : ''}">
+                <span class="rank">${i + 1}</span>
+                <span class="dot"></span>
+                <span>${esc(p.name)}</span>
+                <span class="sc">${p.score}점</span>
+              </div>`).join('') || `<div class="small muted">아직 아무도 들어오지 않았어요.</div>`}
+          </div>
+          ${s.status !== 'ended' ? `<hr><p class="tiny muted">아이들이 <b>${esc(s.join_code)}</b>로 들어와 참여합니다. 화면은 자동으로 새로 고쳐집니다.</p>` : ''}
+        </div>
+      </div>
+      <style>@media(max-width:820px){#quiz-grid{grid-template-columns:1fr !important}}</style>`;
+
+    const bind = (id, fn) => { const b = $('#' + id); if (b) b.addEventListener('click', fn); };
+    bind('q-open', async () => { await advance(sessionId, 'open'); await tick(); });
+    bind('q-reveal', async () => { await advance(sessionId, 'reveal'); await tick(); });
+    bind('q-next', async () => { await advance(sessionId, 'next'); await tick(); });
+    bind('q-end', async () => {
+      if (!confirm('퀴즈를 지금 끝낼까요?')) return;
+      await advance(sessionId, 'end'); await tick();
+    });
+  };
+
+  const tick = async () => {
+    try {
+      const st = await rpc('quiz_state', targs({ p_session_id: sessionId }));
+      draw(st);
+      if (st.session.status === 'ended' && channel) { /* keep polling to show results */ }
+    } catch (e) {
+      root.innerHTML = `<div class="card"><h3>퀴즈를 열 수 없어요</h3><p class="muted">${esc(e.message)}</p></div>`;
+    }
+  };
+
+  const advance = async (id, action) => {
+    try { await rpc('quiz_advance', targs({ p_session_id: id, p_action: action })); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+
+  let channel = null;
+  try {
+    channel = sb.channel('quiz-' + sessionId, { config: { broadcast: { self: true } } });
+    channel.on('broadcast', { event: 'tick' }, () => { tick(); });
+    channel.subscribe();
+  } catch (e) { /* realtime 없이 폴링만 */ }
+
+  await tick();
+  store.timers.push(setInterval(tick, 1400));
+}
+
+/* ============================================================
+   ANTHOLOGY (teacher)
+   ============================================================ */
+async function viewAnthology(query) {
+  renderTopbar('anthology');
+  const classes = store.classes || await rpc('class_list', targs());
+  if (!classes.length) {
+    $('#view').innerHTML = `<div class="card empty"><span class="ico">📖</span>먼저 반을 만들어 주세요.</div>`;
+    return;
+  }
+  const sel = query.get('class') || classes[0].id;
+  const roster = await rpc('class_roster', targs({ p_class_id: sel }));
+  const books = await rpc('class_writings', targs({ p_class_id: sel }));
+
+  const bookMap = {};
+  books.forEach((w) => { if (w.book_title) bookMap[w.book_title] = (bookMap[w.book_title] || 0) + 1; });
+
+  $('#view').innerHTML = `
+    <h1 style="margin-bottom:4px">연간 문집</h1>
+    <p class="small muted" style="margin-bottom:16px">반·기간·책·학생을 골라 한 해의 글을 책으로 묶습니다.</p>
+    <div class="card">
+      <div class="formline">
+        <label class="field"><span>반</span>
+          <select id="a-class">${classes.map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        </label>
+        <label class="field"><span>학생 (선택)</span>
+          <select id="a-student"><option value="">전체 학생</option>
+            ${roster.map((r) => `<option>${esc(r.name)}</option>`).join('')}</select>
+        </label>
+        <label class="field"><span>시작일</span><input type="date" id="a-from"></label>
+        <label class="field"><span>끝일</span><input type="date" id="a-to"></label>
+        <label class="field"><span>책 (선택)</span>
+          <select id="a-book"><option value="">전체 책</option>
+            ${Object.keys(bookMap).sort().map((b) => `<option>${esc(b)}</option>`).join('')}</select>
+        </label>
+        <label class="field"><span>문집 제목</span><input id="a-title" placeholder="예: 2026 대방 북클럽 문집"></label>
+      </div>
+      <div class="row wrap" style="margin-top:6px">
+        <button class="btn primary" id="a-preview">미리보기</button>
+        <button class="btn" id="a-print">🖨️ 인쇄용 PDF</button>
+        <button class="btn gold" id="a-epub">📗 이북(EPUB) 내려받기</button>
+      </div>
+      <p class="tiny muted" style="margin-top:10px">인쇄용 PDF는 인쇄 창에서 “PDF로 저장”을 고르면 됩니다. (A5 책 크기)</p>
+    </div>
+    <div id="a-preview-box" style="margin-top:18px"></div>`;
+
+  const opts = () => ({
+    p_class_id: $('#a-class').value,
+    p_student: $('#a-student').value || null,
+    p_from: $('#a-from').value || null,
+    p_to: $('#a-to').value || null,
+    p_book_id: null,
+    p_student_book: $('#a-book').value || '',
+    p_title: $('#a-title').value.trim(),
+  });
+
+  const load = async () => {
+    const o = opts();
+    const data = await rpc('anthology', targs({
+      p_class_id: o.p_class_id, p_student: o.p_student, p_from: o.p_from, p_to: o.p_to, p_book_id: null,
+    }));
+    // 책 제목 필터는 화면에서 처리
+    if (o.p_student_book) {
+      data.entries = data.entries.filter((e) => e.book_title === o.p_student_book);
+      const names = {};
+      data.entries.forEach((e) => { names[e.student_name] = (names[e.student_name] || 0) + 1; });
+      data.students = Object.keys(names).sort().map((n) => ({ name: n, n: names[n] }));
+      data.count = data.entries.length;
+    }
+    data.title = o.p_title || `${data.class.name} 문집`;
+    return data;
+  };
+
+  $('#a-class').addEventListener('change', () => { location.hash = `#/teacher/anthology?class=${$('#a-class').value}`; });
+
+  $('#a-preview').addEventListener('click', async () => {
+    const data = await load();
+    $('#a-preview-box').innerHTML = previewHtml(data);
+  });
+  $('#a-print').addEventListener('click', async () => {
+    const data = await load();
+    if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); return; }
+    renderPrint(data);
+    window.print();
+  });
+  $('#a-epub').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try {
+      const data = await load();
+      if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); busy(btn, false); return; }
+      const blob = await buildEpub(data);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(data.title || '문집').replace(/[\\/:*?"<>|]/g, '_')}.epub`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('이북 파일을 만들었어요');
+    } catch (err) { console.error(err); toast('이북을 만드는 중 문제가 생겼어요: ' + err.message, 'err'); }
+    busy(btn, false);
+  });
+}
+
+function groupEntries(data) {
+  const byStudent = new Map();
+  data.entries.forEach((e) => {
+    if (!byStudent.has(e.student_name)) byStudent.set(e.student_name, []);
+    byStudent.get(e.student_name).push(e);
+  });
+  const arr = Array.from(byStudent.entries()).map(([name, entries]) => ({
+    name,
+    entries: entries.slice().sort((a, b) => String(a.d).localeCompare(String(b.d))),
+  }));
+  arr.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  return arr;
+}
+
+function previewHtml(data) {
+  const groups = groupEntries(data);
+  return `
+    <div class="card">
+      <div class="spread" style="margin-bottom:10px">
+        <h3>${esc(data.title || data.class.name + ' 문집')}</h3>
+        <span class="tag gold">${data.count}편 · ${groups.length}명</span>
+      </div>
+      <div class="small muted" style="margin-bottom:14px">
+        ${esc(data.class.name)} · ${esc(data.teacher)} 선생님
+        ${data.from || data.to ? ` · ${data.from ? fmtDate(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtDate(data.to) : ''}` : ''}
+      </div>
+      ${groups.map((g) => `
+        <div style="margin-bottom:18px">
+          <h4 style="border-bottom:1px solid var(--line);padding-bottom:6px">${esc(g.name)} <span class="tiny muted">${g.entries.length}편</span></h4>
+          ${g.entries.slice(0, 3).map((e) => `
+            <div style="margin:10px 0">
+              <div class="tiny muted">${e.book_title ? esc(e.book_title) + ' · ' : ''}${e.kind}${e.d ? ' · ' + fmtDate(e.d) : ''}</div>
+              <div class="small" style="white-space:pre-wrap">${esc(e.content).slice(0, 200)}${e.content.length > 200 ? '…' : ''}</div>
+            </div>`).join('')}
+          ${g.entries.length > 3 ? `<div class="tiny muted">… 외 ${g.entries.length - 3}편</div>` : ''}
+        </div>`).join('')}
+    </div>`;
+}
+
+function renderPrint(data) {
+  const groups = groupEntries(data);
+  const area = $('#print-area');
+  const title = data.title || `${data.class.name} 문집`;
+  const period = (data.from || data.to)
+    ? `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`
+    : '한 해 동안';
+  area.innerHTML = `
+    <div class="p-title">
+      <div class="sub">${esc(data.class.name)}</div>
+      <div class="rule"></div>
+      <h1>${esc(title)}</h1>
+      <div class="rule"></div>
+      <div class="sub">${esc(data.teacher)} 선생님과 아이들</div>
+      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>이지인북 · 이지쌤 인문고전 북클럽</div>
+    </div>
+    <div class="toc">
+      <h2>차례</h2>
+      <ol>${groups.map((g) => `<li>${esc(g.name)} — ${g.entries.length}편</li>`).join('')}</ol>
+    </div>
+    ${groups.map((g, gi) => `
+      <section class="student">
+        <h2 class="sec">${esc(g.name)}</h2>
+        ${g.entries.map((e) => `
+          <div class="entry">
+            <div class="eh">${e.book_title ? esc(e.book_title) : '함께 읽은 책'}${e.kind ? ' · ' + esc(e.kind) : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}${e.page ? ' · ' + esc(e.page) : ''}</div>
+            <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
+          </div>`).join('')}
+        ${gi === groups.length - 1 ? '<div class="p-foot">이지인북으로 만든 문집 · 이지쌤 인문고전 북클럽</div>' : ''}
+      </section>`).join('')}`;
+  return area;
+}
+
+/* ---------------- EPUB ---------------- */
+function xesc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+function paraHtml(text, cls) {
+  return String(text || '').split(/\n+/).filter((x) => x.trim()).map((p) => `<p class="${cls || ''}">${xesc(p)}</p>`).join('');
+}
+
+async function buildEpub(data) {
+  if (!window.JSZip) throw new Error('EPUB 라이브러리를 불러오지 못했어요. 새로고침 후 다시 시도해 주세요.');
+  const zip = new JSZip();
+  const groups = groupEntries(data);
+  const title = data.title || `${data.class.name} 문집`;
+  const uuid = 'urn:uuid:' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-ijiinbook');
+
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`);
+
+  const css = `@charset "utf-8";
+body{margin:0;padding:0;font-family:"Gowun Dodum","Apple SD Gothic Neo","Malgun Gothic",serif;color:#28313f;line-height:1.8}
+h1{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.9em;margin:.4em 0 .2em}
+h2{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.4em;border-bottom:1px solid #C59B48;padding-bottom:.25em;margin:1.2em 0 .8em}
+p{margin:.5em 0;text-indent:0}
+.title-page{text-align:center;padding:22% 8% 0}
+.title-page .sub{color:#8A7F68;letter-spacing:.12em;font-size:.95em}
+.title-page .rule{width:38%;height:1px;background:#C59B48;margin:1.6em auto}
+.meta{color:#7A7A72;font-size:.9em;margin-top:2.5em}
+.entry{margin:0 0 1.4em}
+.entry .eh{color:#8A7F68;font-size:.82em;margin-bottom:.15em}
+.q{color:#C59B48;font-weight:bold;margin-right:.25em}
+.toc ol{padding-left:1.4em}
+.toc li{margin:.35em 0}`;
+  zip.file('OEBPS/style.css', css);
+
+  const files = [];
+  // 표지/제목 페이지
+  const period = (data.from || data.to)
+    ? `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`
+    : '한 해 동안';
+  const titleHtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>${xesc(title)}</title>
+<meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>
+<div class="title-page">
+  <div class="sub">${xesc(data.class.name)}</div>
+  <div class="rule"></div>
+  <h1>${xesc(title)}</h1>
+  <div class="rule"></div>
+  <div class="sub">${xesc(data.teacher)} 선생님과 아이들</div>
+  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>이지인북 · 이지쌤 인문고전 북클럽</div>
+</div></body></html>`;
+  zip.file('OEBPS/title.xhtml', titleHtml);
+  files.push({ id: 'title', href: 'title.xhtml', title: title });
+
+  // 목차 페이지
+  const tocHtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>차례</title>
+<meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>
+<div class="toc"><h2>차례</h2><ol>
+${groups.map((g, gi) => `<li><a href="chap-${gi + 1}.xhtml">${xesc(g.name)}</a> — ${g.entries.length}편</li>`).join('')}
+</ol></div></body></html>`;
+  zip.file('OEBPS/toc.xhtml', tocHtml);
+  files.push({ id: 'toc', href: 'toc.xhtml', title: '차례' });
+
+  // 학생별 장
+  groups.forEach((g, idx) => {
+    const name = `chap-${idx + 1}`;
+    const html = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko" lang="ko"><head><title>${xesc(g.name)}</title>
+<meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>
+<h2>${xesc(g.name)}</h2>
+${g.entries.map((e) => `<div class="entry">
+  <div class="eh">${xesc(e.book_title || '함께 읽은 책')}${e.kind ? ' · ' + xesc(e.kind) : ''}${e.d ? ' · ' + xesc(fmtDate(e.d)) : ''}${e.page ? ' · ' + xesc(e.page) : ''}</div>
+  ${String(e.content || '').split(/\n+/).filter((x) => x.trim()).map((par, pi) => `<p>${pi === 0 ? `<span class="q">${e.kind === '질문' ? 'Q.' : '✎'}</span>` : ''}${xesc(par)}</p>`).join('')}
+</div>`).join('')}
+</body></html>`;
+    zip.file(`OEBPS/${name}.xhtml`, html);
+    files.push({ id: name, href: `${name}.xhtml`, title: g.name });
+  });
+
+  const today = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const opf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="ko">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">${uuid}</dc:identifier>
+    <dc:title>${xesc(title)}</dc:title>
+    <dc:creator>${xesc(data.teacher)} 선생님과 ${xesc(data.class.name)} 아이들</dc:creator>
+    <dc:language>ko</dc:language>
+    <dc:publisher>이지인북</dc:publisher>
+    <dc:date>${today.slice(0, 10)}</dc:date>
+    <dc:description>${xesc(data.class.name)} 아이들의 질문과 글을 모은 문집</dc:description>
+    <meta property="dcterms:modified">${today}</meta>
+  </metadata>
+  <manifest>
+    <item id="css" href="style.css" media-type="text/css"/>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    ${files.map((f) => `<item id="${xesc(f.id)}" href="${xesc(f.href)}" media-type="application/xhtml+xml"/>`).join('\n    ')}
+  </manifest>
+  <spine>
+    ${files.map((f) => `<itemref idref="${xesc(f.id)}"/>`).join('\n    ')}
+  </spine>
+</package>`;
+  zip.file('OEBPS/content.opf', opf);
+
+  const nav = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ko" lang="ko">
+<head><title>차례</title><meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head>
+<body><nav epub:type="toc" id="toc"><h2>차례</h2><ol>
+${files.map((f) => `<li><a href="${xesc(f.href)}">${xesc(f.title)}</a></li>`).join('')}
+</ol></nav></body></html>`;
+  zip.file('OEBPS/nav.xhtml', nav);
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/epub+zip',
+    compression: 'DEFLATE',
+  });
+  return blob;
+}
+
+
+/* ============================================================
+   STUDENT
+   ============================================================ */
+function viewStudentLogin(query) {
+  renderTopbar();
+  const pre = query.get('code') || '';
+  $('#view').innerHTML = `
+    <div style="max-width:440px;margin:16px auto">
+      <h1 style="margin-bottom:4px">반 들어가기</h1>
+      <p class="small muted" style="margin-bottom:16px">선생님께 받은 <b>반 코드</b>와 내 이름만 넣으면 돼요. 가입은 없습니다.</p>
+      <form class="card" id="s-login">
+        <label class="field"><span>반 코드</span>
+          <input name="code" required maxlength="6" placeholder="예: DB7H2K" value="${esc(pre)}"
+            style="text-transform:uppercase;letter-spacing:.18em;font-family:'Jua',sans-serif;font-size:20px;text-align:center">
+        </label>
+        <label class="field"><span>내 이름</span><input name="name" required placeholder="예: 서우"></label>
+        <button class="btn primary wide" type="submit">들어가기</button>
+      </form>
+      <p class="center small muted" style="margin-top:14px"><a href="#/teacher/login">선생님이신가요?</a></p>
+    </div>`;
+
+  $('#s-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector('button[type=submit]');
+    busy(btn, true);
+    try {
+      const code = f.code.value.trim().toUpperCase();
+      const info = await rpc('student_join', { p_code: code, p_name: f.name.value.trim() });
+      saveStudent({ code, name: f.name.value.trim(), info });
+      toast(`${info.class_name}에 들어왔어요`);
+      location.hash = '#/student';
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
+  });
+}
+
+async function viewStudentHome() {
+  renderTopbar();
+  const st = store.student;
+  const [info, feed, lookup] = await Promise.all([
+    rpc('student_join', { p_code: st.code, p_name: st.name }),
+    rpc('student_feed', sargs({ p_limit: 60 })),
+    rpc('quiz_lookup', { p_code: st.code }),
+  ]);
+  saveStudent(Object.assign({}, st, { info }));
+  const mine = feed.filter((w) => w.mine);
+  const active = lookup && lookup.active;
+
+  $('#view').innerHTML = `
+    <div class="spread" style="margin-bottom:6px">
+      <div>
+        <span class="small muted">${esc(info.class_name)} · ${esc(info.teacher_name)} 선생님</span>
+        <h1 style="margin-top:2px">안녕, ${esc(st.name)}!</h1>
+      </div>
+      <button class="btn sm ghost" id="s-out">나가기</button>
+    </div>
+
+    ${active ? `<a class="card" href="#/student/quiz/${active.id}" style="display:block;border-color:var(--gold);background:#FFF9EC;margin:14px 0">
+      <div class="spread">
+        <div><span class="tag gold">지금 하는 중</span> <b>${esc(active.title)}</b>
+          <div class="small muted">${active.joined}명 참여 · 문제 ${active.question_count}개 · 눌러서 참여!</div></div>
+        <span class="btn sm gold">참여하기 →</span>
+      </div></a>` : ''}
+
+    <div class="grid c2" style="margin:14px 0">
+      <a class="card" href="#/student/write">
+        <h3>✍️ 오늘의 질문·글쓰기</h3>
+        <p class="small muted" style="margin:0">읽은 책에 대해 궁금한 것과 생각을 남겨요.</p>
+      </a>
+      <div class="card">
+        <h3>📚 우리 반 책</h3>
+        <p class="small muted" style="margin:0">${feed.length}편의 글이 모였어요. 내 글 ${mine.length}편.</p>
+      </div>
+    </div>
+
+    <div class="spread" style="margin:22px 0 10px">
+      <h2>우리 반 이야기</h2>
+      <span class="small muted">최근 ${feed.length}편</span>
+    </div>
+    <div class="stack">
+      ${feed.map((w) => `
+        <article class="wcard">
+          <div class="who">
+            <span class="avatar">${esc((w.student_name || '?').slice(0, 1))}</span>
+            <span class="name">${esc(w.student_name)}${w.mine ? ' (나)' : ''}</span>
+            <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+            ${w.round ? `<span>${esc(w.round)}</span>` : ''}
+            ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : ''}
+            ${w.mine ? `<button class="btn sm ghost" data-mydel="${w.id}" style="margin-left:auto;color:var(--rose)">지우기</button>` : ''}
+          </div>
+          <div class="body">${nl2br(w.content)}</div>
+          ${w.book_title ? `<div class="bookline">${w.cover_url ? `<img src="${esc(w.cover_url)}" alt="" loading="lazy">` : '📕'}<span>${esc(w.book_title)}</span>${w.page ? `<span>· ${esc(w.page)}</span>` : ''}</div>` : ''}
+        </article>`).join('') || `<div class="card empty"><span class="ico">🕊️</span>아직 글이 없어요. 첫 글을 남겨 볼까요?</div>`}
+    </div>`;
+
+  $('#s-out').addEventListener('click', () => {
+    if (!confirm('나갈까요? 다시 들어오려면 반 코드와 이름을 넣으면 됩니다.')) return;
+    saveStudent(null); location.hash = '#/';
+  });
+  $$('[data-mydel]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('내 글을 지울까요?')) return;
+    try { await rpc('student_delete', sargs({ p_writing_id: b.dataset.mydel })); toast('지웠어요'); render(); }
+    catch (e) { toast(e.message, 'err'); }
+  }));
+}
+
+async function viewStudentWrite(query) {
+  renderTopbar();
+  const st = store.student;
+  const books = await rpc('student_books', sargs());
+  const withWritings = books.filter((b) => b.class_count > 0).slice(0, 12);
+  const rest = books.filter((b) => b.class_count === 0);
+  let picked = null;
+
+  $('#view').innerHTML = `
+    <a href="#/student" class="small muted">← 우리 반</a>
+    <h1 style="margin:8px 0 4px">질문·글쓰기</h1>
+    <p class="small muted" style="margin-bottom:16px">책을 고르고, 궁금한 것(질문)이나 생각(글쓰기)을 남겨요.</p>
+    <form class="card" id="w-form">
+      <label class="field"><span>어떤 책을 읽었나요?</span>
+        <div class="searchbox"><input id="b-search" placeholder="책 제목으로 찾기 (예: 앨리스)"></div>
+      </label>
+      <div id="b-pick" class="grid books" style="grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:280px;overflow:auto;margin-bottom:14px"></div>
+      <div id="b-selected" class="small" style="margin:-6px 0 14px"></div>
+      <div class="formline">
+        <label class="field"><span>종류</span>
+          <select name="kind"><option>질문</option><option>글쓰기</option></select>
+        </label>
+        <label class="field"><span>날짜</span><input type="date" name="date" value="${todayISO()}"></label>
+        <label class="field"><span>회차 (선택)</span><input name="round" placeholder="예: 3회차 / 3/12"></label>
+        <label class="field"><span>쪽 (선택)</span><input name="page" placeholder="예: 48쪽"></label>
+      </div>
+      <label class="field"><span>내용</span>
+        <textarea name="content" required placeholder="질문이면 '왜 ~일까요?', 글쓰기면 오늘의 생각을 자유롭게 적어 주세요."></textarea>
+      </label>
+      <button class="btn primary wide" type="submit">남기기</button>
+    </form>`;
+
+  const drawPick = (q) => {
+    const list = (q ? books.filter((b) => (b.title || '').toLowerCase().includes(q.toLowerCase())) : withWritings).slice(0, 30);
+    $('#b-pick').innerHTML = list.map((b) => `
+      <button type="button" class="bookcard" data-book="${b.id}" data-title="${esc(b.title)}" style="${picked === b.id ? 'outline:2px solid var(--gold)' : ''}">
+        <div class="cover" style="aspect-ratio:3/4">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
+        <div class="meta"><span class="t" style="font-size:13px">${esc(b.title)}</span></div>
+      </button>`).join('') || `<div class="small muted">찾는 책이 없어요. 검색어를 바꿔 보세요.</div>`;
+    $$('[data-book]').forEach((card) => card.addEventListener('click', () => {
+      picked = card.dataset.book;
+      $('#b-selected').innerHTML = `선택한 책: <b>${esc(card.dataset.title)}</b>`;
+      drawPick($('#b-search').value.trim());
+    }));
+  };
+  drawPick('');
+  $('#b-search').addEventListener('input', debounce((e) => drawPick(e.target.value.trim()), 150));
+
+  $('#w-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!picked) { toast('먼저 책을 골라 주세요.', 'err'); return; }
+    const btn = f.querySelector('button[type=submit]');
+    busy(btn, true);
+    try {
+      await rpc('student_submit', sargs({
+        p_book_id: picked, p_kind: f.kind.value, p_content: f.content.value.trim(),
+        p_round: f.round.value.trim(), p_page: f.page.value.trim(),
+        p_session_date: f.date.value || null, p_book_title: '',
+      }));
+      toast('남겼어요!');
+      location.hash = '#/student';
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
+  });
+}
+
+async function viewStudentQuiz(sessionId) {
+  renderTopbar();
+  const st = store.student;
+  const root = $('#view');
+  let joined = false;
+
+  const start = async () => {
+    try {
+      const r = await rpc('quiz_join', { p_session_id: sessionId, p_code: st.code, p_name: st.name });
+      if (r.ended) { root.innerHTML = endedHtml(r.title); return; }
+      joined = true;
+      await tick();
+      store.timers.push(setInterval(tick, 1200));
+    } catch (e) {
+      root.innerHTML = `<div class="card"><h3>참여할 수 없어요</h3><p class="muted">${esc(e.message)}</p><a class="btn" href="#/student">돌아가기</a></div>`;
+    }
+  };
+
+  const endedHtml = (title) => `<div class="card center"><span class="ico">🏁</span>
+      <h2>${esc(title || '퀴즈')}</h2><p class="muted">이미 끝난 퀴즈예요.</p>
+      <a class="btn" href="#/student">우리 반으로</a></div>`;
+
+  const tick = async () => {
+    if (!joined) return;
+    let s;
+    try { s = await rpc('quiz_my_state', { p_session_id: sessionId, p_code: st.code, p_name: st.name }); }
+    catch (e) { return; }
+    if (!s.joined) { start(); return; }
+    if (s.status === 'ended') {
+      root.innerHTML = `
+        <div class="card center">
+          <span class="ico">🏁</span>
+          <h2>${esc(s.title)} 끝!</h2>
+          <p class="muted">내 점수</p>
+          <div class="display" style="font-size:44px;color:var(--gold)">${s.my_score} <span style="font-size:20px">/ ${s.question_count}</span></div>
+          <hr>
+          <h3 style="margin-bottom:8px">순위</h3>
+          ${(s.leaders || []).map((l, i) => `<div class="playerrow"><span class="rank">${i + 1}</span><span>${esc(l.name)}</span><span class="sc">${l.score}점</span></div>`).join('')}
+          <a class="btn primary" href="#/student" style="margin-top:16px">우리 반으로</a>
+        </div>`;
+      return;
+    }
+    const q = s.question || { q: '', choices: [] };
+    const answered = s.my_answer !== null && s.my_answer !== undefined;
+    const reveal = s.reveal;
+    const canAnswer = s.status === 'running' && !answered;
+    root.innerHTML = `
+      <div class="spread" style="margin-bottom:10px">
+        <a href="#/student" class="small muted">← 나가기</a>
+        <span class="tag ${s.status === 'waiting' ? 'gold' : 'green'}">${s.status === 'waiting' ? '곧 시작해요' : '진행 중'}</span>
+      </div>
+      <div class="card">
+        <div class="quizbar"><span>문제 ${s.current_index + 1} / ${s.question_count}</span><span>${s.answered_count}명 답함</span></div>
+        ${s.status === 'waiting' ? `<div class="empty"><span class="ico">⏳</span>선생님이 시작하면 문제가 떠요.<br><span class="small muted">이 화면을 그대로 두세요.</span></div>`
+          : `
+          <h2 style="margin-bottom:16px">${esc(q.q || '')}</h2>
+          <div id="choices">
+            ${(q.choices || []).map((c, i) => {
+              const mine = answered && Number(s.my_answer) === i;
+              const correct = reveal && Number(q.answer) === i;
+              const wrong = reveal && mine && Number(q.answer) !== i;
+              return `<button class="choice ${correct ? 'correct' : wrong ? 'wrong' : mine ? 'picked' : ''}" data-c="${i}" ${canAnswer ? '' : 'disabled'}>
+                <span class="idx">${i + 1}</span><span class="lbl">${esc(c)}</span></button>`;
+            }).join('')}
+          </div>
+          ${answered ? `<p class="center small ${reveal ? (Number(s.my_answer) === Number(q.answer) ? '' : '') : 'muted'}">
+              ${reveal ? (Number(s.my_answer) === Number(q.answer) ? '✅ 정답이에요!' : '아쉬워요, 다음 문제!') : '내 답을 보냈어요. 다른 친구들을 기다려요…'}</p>` : ''}
+          ${canAnswer ? '<p class="tiny muted center">보기를 누르면 바로 제출됩니다.</p>' : ''}
+        `}
+        <hr>
+        <div class="spread"><span class="small muted">내 점수</span><span class="display" style="font-size:20px;color:var(--gold)">${s.my_score}점</span></div>
+      </div>
+      ${(s.leaders || []).length ? `<div class="card" style="margin-top:14px"><h3 style="margin-bottom:8px">앞선 친구들</h3>
+        ${s.leaders.map((l, i) => `<div class="playerrow"><span class="rank">${i + 1}</span><span>${esc(l.name)}</span><span class="sc">${l.score}점</span></div>`).join('')}</div>` : ''}`;
+
+    $$('[data-c]', root).forEach((b) => b.addEventListener('click', async () => {
+      if (!canAnswer) return;
+      try {
+        await rpc('quiz_answer', {
+          p_session_id: sessionId, p_code: st.code, p_name: st.name,
+          p_q_index: s.current_index, p_choice: Number(b.dataset.c),
+        });
+        if (channel) channel.send({ type: 'broadcast', event: 'tick', payload: { q: s.current_index } }).catch(() => {});
+        await tick();
+      } catch (e) { toast(e.message, 'err'); }
+    }));
+  };
+
+  let channel = null;
+  try {
+    channel = sb.channel('quiz-' + sessionId, { config: { broadcast: { self: true } } });
+    channel.on('broadcast', { event: 'tick' }, () => { tick(); });
+    channel.subscribe();
+  } catch (e) {}
+
+  await start();
+  store.timers.push(setInterval(() => { if (!joined) start(); }, 3000));
+}
+
+/* ============================================================
+   boot
+   ============================================================ */
+window.addEventListener('DOMContentLoaded', () => {
+  if (!location.hash) location.hash = '#/';
+  render();
+});
