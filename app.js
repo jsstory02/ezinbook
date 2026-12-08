@@ -659,6 +659,37 @@ function commentBlockHTML(w, o) {
     </div>`;
 }
 
+/* ---------- 도서 목록: 한눈에 보기(표) ---------- */
+function bookTableCells(b) {
+  return `
+    <td style="width:40px"><span class="bt-thumb">${b.cover_url
+      ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">`
+      : `<span class="ph mini">📕</span>`}</span></td>
+    <td><b>${esc(b.title)}</b></td>
+    <td class="small muted">${esc(b.author || '-')}</td>
+    <td class="small muted">${esc(b.publisher || '-')}</td>
+    <td>${b.stage ? `<span class="tag">${esc(b.stage)}</span>` : '-'}</td>
+    <td class="small muted" style="white-space:nowrap">${b.pages ? `${b.pages}쪽` : '-'}</td>`;
+}
+function bookTableHTML(list, rowFn) {
+  if (!list.length) return '';
+  return `<div class="card tight" style="overflow-x:auto">
+    <table class="table bt-table">
+      <thead><tr><th>표지</th><th>제목</th><th>지은이</th><th>출판사</th><th>단계</th><th>쪽수</th></tr></thead>
+      <tbody>${list.map(rowFn).join('')}</tbody>
+    </table></div>`;
+}
+function bindBookTable(root) {
+  $$('[data-href]', root).forEach((tr) => {
+    tr.style.cursor = 'pointer';
+    tr.addEventListener('click', () => { location.hash = tr.dataset.href; });
+  });
+  $$('[data-book-open]', root).forEach((tr) => {
+    tr.style.cursor = 'pointer';
+    tr.addEventListener('click', () => openStudentBook(tr.dataset.bookOpen));
+  });
+}
+
 function bookGroupHTML(b, bi, isCol, opts) {
   const o = opts || {};
   const groups = groupByStudent(b.items);
@@ -856,7 +887,10 @@ async function classWritings(body, cls, query) {
   const startBook = qBook ? writings.find((w) => String(w.book_id) === qBook) : null;
   if (startBook) { filterState.bookId = qBook; filterState.book = startBook.book_title || ''; }
   if (qStudent) filterState.student = qStudent;
-  const collapsed = new Set();
+  // 기본은 책 묶음이 모두 접힌 상태입니다. 펼친 책만 기억합니다.
+  const expanded = new Set();
+  const autoOpen = new Set();
+  let autoOpenDone = false;
 
   body.innerHTML = `
     <div class="card tight" style="margin-bottom:14px">
@@ -897,6 +931,7 @@ async function classWritings(body, cls, query) {
         const sel = $('#f-student', body); if (sel) sel.value = '';
       } else {
         filterState.book = ''; filterState.bookId = '';
+        expanded.clear(); autoOpen.clear(); autoOpenDone = false;
         const sel = $('#f-book', body); if (sel) sel.value = '';
       }
       draw();
@@ -1078,21 +1113,33 @@ async function classWritings(body, cls, query) {
     const books = groupByBook(list);
     $('#f-count', body).textContent = `${list.length}편 · 책 ${books.length}권`;
     showOnfilter();
+    // 책 한 권만 보고 있을 때는 그 책을 펼쳐서 바로 보여 줍니다(처음 한 번만).
+    if (books.length === 1 && (filterState.book || filterState.bookId) && !autoOpenDone) {
+      autoOpen.add(books[0].key);
+      autoOpenDone = true;
+    }
     const foldBtn = $('#f-fold', body);
     if (foldBtn) {
-      const allFolded = books.length > 0 && books.every((b) => collapsed.has(b.key));
+      const openCount = books.filter((b) => expanded.has(b.key) || autoOpen.has(b.key)).length;
+      const allFolded = books.length > 0 && openCount === 0;
       foldBtn.textContent = allFolded ? '모두 펼치기' : '모두 접기';
       foldBtn.onclick = () => {
-        if (allFolded) collapsed.clear(); else books.forEach((b) => collapsed.add(b.key));
+        if (allFolded) {
+          autoOpen.forEach((k) => expanded.add(k));
+          autoOpen.clear();
+          books.forEach((b) => expanded.add(b.key));
+        } else { expanded.clear(); autoOpen.clear(); }
         draw();
       };
     }
+    const isCollapsed = (b) => !expanded.has(b.key) && !autoOpen.has(b.key);
     const wl = $('#wlist', body);
     if (!list.length) { wl.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>해당하는 글이 없어요.</div>`; return; }
-    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, collapsed.has(b.key), { deletable: true, teach: true })).join('');
+    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, isCollapsed(b), { deletable: true, teach: true })).join('');
     $$('[data-bk]', wl).forEach((btn) => btn.addEventListener('click', () => {
       const key = books[Number(btn.dataset.bk)].key;
-      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      if (expanded.has(key) || autoOpen.has(key)) { expanded.delete(key); autoOpen.delete(key); }
+      else expanded.add(key);
       draw();
     }));
     $$('[data-bkview]', wl).forEach((btn) => btn.addEventListener('click', () => {
@@ -1100,6 +1147,8 @@ async function classWritings(body, cls, query) {
       const first = b.items[0] || {};
       filterState.book = b.title === '책 미지정' ? '' : b.title;
       filterState.bookId = first.book_id || '';
+      autoOpen.clear(); expanded.clear(); expanded.add(b.key);
+      autoOpenDone = true;
       const sel = $('#f-book', body); if (sel) sel.value = filterState.book;
       draw();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1125,7 +1174,7 @@ async function classWritings(body, cls, query) {
   $('#f-q', body).addEventListener('input', debounce((e) => { filterState.q = e.target.value.trim(); draw(); }, 180));
   $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; draw(); });
   $('#f-kind', body).addEventListener('change', (e) => { filterState.kind = e.target.value; draw(); });
-  $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; draw(); });
+  $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
   draw();
 }
 
@@ -1265,7 +1314,7 @@ async function viewCatalog() {
   books.forEach((b) => { if (!found.includes(b.stage)) found.push(b.stage); });
   const stages = STAGE_ORDER.filter((s) => found.includes(s))
     .concat(found.filter((s) => !STAGE_ORDER.includes(s)));
-  const state = { stage: '', q: '' };
+  const state = { stage: '', q: '', view: 'card' };
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:8px">
@@ -1278,7 +1327,15 @@ async function viewCatalog() {
       ${stages.map((s) => `<button class="chip" data-stage="${esc(s)}">${esc(s)} <span class="tiny muted">${books.filter((b) => b.stage === s).length}</span></button>`).join('')}
     </div>
     <div class="small muted" id="cat-count" style="margin-bottom:10px"></div>
-    <div class="grid books" id="book-grid"></div>`;
+    <div class="spread" style="margin:-4px 0 10px">
+      <span></span>
+      <div class="chips" id="view-toggle">
+        <button type="button" class="chip on" data-vmode="card">카드 보기</button>
+        <button type="button" class="chip" data-vmode="list">한눈에 보기</button>
+      </div>
+    </div>
+    <div class="grid books" id="book-grid"></div>
+    <div id="book-table" class="hide"></div>`;
 
   const draw = () => {
     const list = books.filter((b) => {
@@ -1291,6 +1348,8 @@ async function viewCatalog() {
       return true;
     });
     $('#cat-count').textContent = `${list.length}권`;
+    $('#book-grid').classList.toggle('hide', state.view === 'list');
+    $('#book-table').classList.toggle('hide', state.view !== 'list');
     $('#book-grid').innerHTML = list.map((b) => `
       <a class="bookcard" href="#/teacher/catalog/${b.id}">
         <div class="cover">${b.cover_url
@@ -1303,11 +1362,21 @@ async function viewCatalog() {
           ${b.material_count ? `<span class="tag gold" style="align-self:flex-start">자료 ${b.material_count}</span>` : ''}
         </div>
       </a>`).join('') || `<div class="card empty" style="grid-column:1/-1"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+    $('#book-table').innerHTML = bookTableHTML(list, (b) => `
+      <tr class="bt-row" data-href="#/teacher/catalog/${b.id}">
+        ${bookTableCells(b)}
+      </tr>`) || `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+    bindBookTable($('#book-table'));
   };
 
   $$('#stage-chips [data-stage]').forEach((c) => c.addEventListener('click', () => {
     state.stage = c.dataset.stage;
     $$('#stage-chips .chip').forEach((x) => x.classList.toggle('on', x === c));
+    draw();
+  }));
+  $$('#view-toggle [data-vmode]').forEach((c) => c.addEventListener('click', () => {
+    state.view = c.dataset.vmode;
+    $$('#view-toggle .chip').forEach((x) => x.classList.toggle('on', x === c));
     draw();
   }));
   $('#book-q').addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); draw(); }, 160));
@@ -2181,7 +2250,7 @@ async function viewStudentHome() {
 
   const grid = $('#rb-grid');
   grid.innerHTML = read.length ? read.map((b) => `
-    <button type="button" class="bookcard" data-book="${b.id}">
+    <button type="button" class="bookcard" data-book="${b.book_id || b.id}">
       <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
       <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
         <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span></div>
@@ -2201,6 +2270,7 @@ async function viewStudentCatalog(query) {
     });
   let stage = query.get('stage') || '';
   let q = '';
+  let view = 'card';
 
   $('#view').innerHTML = `
     <h1 style="margin-bottom:4px">도서 목록</h1>
@@ -2210,12 +2280,19 @@ async function viewStudentCatalog(query) {
         <div class="searchbox" style="flex:2"><input id="sc-q" placeholder="제목·지은이·출판사로 찾기"></div>
         <span class="small muted" id="sc-count"></span>
       </div>
-      <div class="chips" style="margin-top:10px">
-        <button type="button" class="chip ${stage === '' ? 'on' : ''}" data-stage="">전체</button>
-        ${stages.map((s) => `<button type="button" class="chip ${stage === s ? 'on' : ''}" data-stage="${esc(s)}">${esc(s)}</button>`).join('')}
+      <div class="spread" style="margin-top:10px;gap:10px">
+        <div class="chips" id="sc-stages">
+          <button type="button" class="chip ${stage === '' ? 'on' : ''}" data-stage="">전체</button>
+          ${stages.map((s) => `<button type="button" class="chip ${stage === s ? 'on' : ''}" data-stage="${esc(s)}">${esc(s)}</button>`).join('')}
+        </div>
+        <div class="chips" id="sc-view">
+          <button type="button" class="chip on" data-vmode="card">카드 보기</button>
+          <button type="button" class="chip" data-vmode="list">한눈에 보기</button>
+        </div>
       </div>
     </div>
-    <div class="grid books" id="sc-grid"></div>`;
+    <div class="grid books" id="sc-grid"></div>
+    <div id="sc-table" class="hide"></div>`;
 
   const draw = () => {
     const list = books.filter((b) => {
@@ -2228,6 +2305,8 @@ async function viewStudentCatalog(query) {
       return true;
     });
     $('#sc-count').textContent = `${list.length}권`;
+    $('#sc-grid').classList.toggle('hide', view === 'list');
+    $('#sc-table').classList.toggle('hide', view !== 'list');
     const grid = $('#sc-grid');
     grid.innerHTML = list.map((b) => `
       <button type="button" class="bookcard" data-book="${b.id}">
@@ -2236,12 +2315,23 @@ async function viewStudentCatalog(query) {
           ${b.class_count ? `<span class="tiny muted">우리 반 ${b.class_count}편</span>` : ''}</div>
       </button>`).join('') || `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
     $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
+    const tbl = $('#sc-table');
+    tbl.innerHTML = bookTableHTML(list, (b) => `
+      <tr data-book-open="${b.id}">
+        ${bookTableCells(b)}
+      </tr>`) || `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+    bindBookTable(tbl);
   };
 
   $('#sc-q').addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 160));
-  $$('[data-stage]').forEach((b) => b.addEventListener('click', () => {
+  $$('#sc-stages [data-stage]').forEach((b) => b.addEventListener('click', () => {
     stage = b.dataset.stage;
-    $$('[data-stage]').forEach((x) => x.classList.toggle('on', x === b));
+    $$('#sc-stages [data-stage]').forEach((x) => x.classList.toggle('on', x === b));
+    draw();
+  }));
+  $$('#sc-view [data-vmode]').forEach((b) => b.addEventListener('click', () => {
+    view = b.dataset.vmode;
+    $$('#sc-view [data-vmode]').forEach((x) => x.classList.toggle('on', x === b));
     draw();
   }));
   draw();
@@ -2423,17 +2513,17 @@ async function viewStudentAnthology() {
     </div>
     <div id="sa-preview-box" style="margin-top:18px"></div>`;
 
-  const collapsed = new Set();
+  const expanded = new Set();  // 기본은 접힘
   const drawList = () => {
     const root = $('#sa-list');
     if (!list.length) {
       root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>아직 남긴 질문·글이 없어요. 첫 글을 남겨 볼까요?</div>`;
       return;
     }
-    root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, collapsed.has(b.key), { deletable: true, onlyMine: true, editable: true })).join('');
+    root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, !expanded.has(b.key), { deletable: true, onlyMine: true, editable: true })).join('');
     $$('[data-bk]', root).forEach((btn) => btn.addEventListener('click', () => {
       const key = myBooks[Number(btn.dataset.bk)].key;
-      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      if (expanded.has(key)) expanded.delete(key); else expanded.add(key);
       drawList();
     }));
     $$('[data-edit]', root).forEach((b) => b.addEventListener('click', () => {
@@ -2502,11 +2592,13 @@ async function viewStudentWrite(query) {
     <h1 style="margin:8px 0 4px">질문 · 글쓰기</h1>
     <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 여러 개를 한 번에 써도 돼요.</p>
     <form class="card" id="w-form">
-      <label class="field"><span>어떤 책을 읽었나요?</span>
-        <div class="searchbox"><input id="b-search" placeholder="책 제목으로 찾기 (예: 앨리스)"></div>
-      </label>
-      <div id="b-pick" class="grid books" style="grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:280px;overflow:auto;margin-bottom:14px"></div>
-      <div id="b-selected" class="small" style="margin:-6px 0 14px"></div>
+      <div id="b-chosen" class="hide" style="margin-bottom:16px"></div>
+      <div id="b-chooser">
+        <label class="field"><span>어떤 책을 읽었나요?</span>
+          <div class="searchbox"><input id="b-search" placeholder="책 제목으로 찾기 (예: 앨리스)"></div>
+        </label>
+        <div id="b-pick" class="grid books" style="grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:280px;overflow:auto;margin-bottom:14px"></div>
+      </div>
 
       <div class="chips" id="mode-tabs" style="margin-bottom:8px">
         <button type="button" class="chip on" data-mode="질문">오늘의 질문</button>
@@ -2575,6 +2667,32 @@ async function viewStudentWrite(query) {
   }));
   syncMode();
 
+  const renderPicked = () => {
+    const pb = books.find((b) => b.id === picked);
+    const chosen = $('#b-chosen');
+    const chooser = $('#b-chooser');
+    if (!chosen || !chooser) return;
+    if (!pb) { chosen.classList.add('hide'); chosen.innerHTML = ''; chooser.classList.remove('hide'); return; }
+    chooser.classList.add('hide');
+    chosen.classList.remove('hide');
+    chosen.innerHTML = `
+      <div class="row" style="gap:14px;align-items:center;border:1px solid var(--line,#E6DFD0);border-radius:12px;padding:12px">
+        <span class="bt-thumb" style="width:64px;height:88px;flex:none">${pb.cover_url
+          ? `<img src="${esc(pb.cover_url)}" alt="">` : `<span class="ph mini">📕</span>`}</span>
+        <div style="flex:1;min-width:0">
+          <div class="tiny muted">오늘 읽은 책</div>
+          <b style="font-size:18px">${esc(pb.title)}</b>
+          <div class="small muted">${esc(pb.author || '지은이 미상')}${pb.publisher ? ' · ' + esc(pb.publisher) : ''}${pb.pages ? ' · ' + pb.pages + '쪽' : ''}</div>
+        </div>
+        <button type="button" class="btn sm ghost" id="b-change">다른 책 고르기</button>
+      </div>`;
+    $('#b-change').addEventListener('click', () => {
+      picked = null;
+      renderPicked();
+      const s = $('#b-search'); if (s) s.focus();
+    });
+  };
+
   const drawPick = (q) => {
     const list = (q ? books.filter((b) => (b.title || '').toLowerCase().includes(q.toLowerCase())) : withWritings).slice(0, 30);
     $('#b-pick').innerHTML = list.map((b) => `
@@ -2582,22 +2700,19 @@ async function viewStudentWrite(query) {
         <div class="cover" style="aspect-ratio:3/4">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
         <div class="meta"><span class="t" style="font-size:13px">${esc(b.title)}</span></div>
       </button>`).join('') || `<div class="small muted">찾는 책이 없어요. 검색어를 바꿔 보세요.</div>`;
-    $$('[data-book]').forEach((card) => card.addEventListener('click', () => {
+    $$('[data-book]', $('#b-pick')).forEach((card) => card.addEventListener('click', () => {
       picked = card.dataset.book;
-      $('#b-selected').innerHTML = `선택한 책: <b>${esc(card.dataset.title)}</b>`;
       drawPick($('#b-search').value.trim());
+      renderPicked();
     }));
   };
   drawPick('');
   const preBook = query && query.get('book');
   if (preBook) {
     const pb = books.find((b) => b.id === preBook);
-    if (pb) {
-      picked = pb.id;
-      $('#b-selected').innerHTML = `선택한 책: <b>${esc(pb.title)}</b>`;
-      drawPick('');
-    }
+    if (pb) picked = pb.id;
   }
+  renderPicked();
   $('#b-search').addEventListener('input', debounce((e) => drawPick(e.target.value.trim()), 150));
   $('#add-entry').addEventListener('click', () => addEntry(mode, true));
 

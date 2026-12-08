@@ -336,3 +336,15 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .print-area .entry .eq{font-family:'Jua',sans-serif;font-size:10pt;color:#C59B48;margin-right:3px}
   .print-area .p-foot{text-align:center;font-size:8.5pt;color:#9a917f;margin-top:10mm}
 }
+
+/* ---------- 도서 목록: 한눈에 보기(표) + 작은 표지 썸네일 ---------- */
+.bt-table td{vertical-align:middle}
+.bt-table tbody tr{cursor:pointer}
+.bt-table tbody tr:hover{background:#FBF7EE}
+.bt-thumb{display:inline-flex;align-items:center;justify-content:center;width:36px;height:48px;
+  border-radius:5px;overflow:hidden;background:#EFE8DA;flex:none}
+.bt-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.bt-thumb .ph.mini{font-size:16px;color:#B9AE97}
+@media (max-width:560px){
+  .bt-table th:nth-child(4),.bt-table td:nth-child(4){display:none}
+}
