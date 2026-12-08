@@ -1681,9 +1681,10 @@ async function viewStudentHome() {
     </div>
 
     <div class="spread" style="margin:24px 0 10px">
-      <h2>우리 반이 읽은 책</h2>
+      <h2>우리 반 책</h2>
       <span class="small muted">${read.length}권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
+    <p class="small muted" style="margin:-4px 0 12px">이 반에서 그동안 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.</p>
     <div class="grid books" id="rb-grid"></div>`;
 
   const grid = $('#rb-grid');
@@ -1691,7 +1692,7 @@ async function viewStudentHome() {
     <button type="button" class="bookcard" data-book="${b.id}">
       <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
       <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
-        ${b.publisher ? `<span class="tiny muted">${esc(b.publisher)}</span>` : ''}</div>
+        <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span></div>
     </button>`).join('')
     : `<div class="card empty"><span class="ico">📚</span>아직 우리 반이 함께 읽은 책이 없어요.</div>`;
   $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));

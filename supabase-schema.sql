@@ -675,6 +675,7 @@ begin
   return coalesce((
     select json_agg(json_build_object(
       'id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre,
       'cover_url', b.cover_url, 'stage', b.stage,
       'class_count', (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id)
     ) order by (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id) desc, b.title)
