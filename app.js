@@ -1083,9 +1083,13 @@ async function viewQuizRun(sessionId) {
     });
   };
 
+  let lastKey = '';
   const tick = async () => {
     try {
       const st = await rpc('quiz_state', targs({ p_session_id: sessionId }));
+      const key = JSON.stringify(st);
+      if (key === lastKey) return;   // 바뀐 게 없으면 다시 그리지 않음
+      lastKey = key;
       draw(st);
       if (st.session.status === 'ended' && channel) { /* keep polling to show results */ }
     } catch (e) {
@@ -1609,12 +1613,16 @@ async function viewStudentQuiz(sessionId) {
       <h2>${esc(title || '퀴즈')}</h2><p class="muted">이미 끝난 퀴즈예요.</p>
       <a class="btn" href="#/student">우리 반으로</a></div>`;
 
+  let lastKey = '';
   const tick = async () => {
     if (!joined) return;
     let s;
     try { s = await rpc('quiz_my_state', { p_session_id: sessionId, p_code: st.code, p_name: st.name }); }
     catch (e) { return; }
     if (!s.joined) { start(); return; }
+    const key = JSON.stringify(s);
+    if (key === lastKey) return;
+    lastKey = key;
     if (s.status === 'ended') {
       root.innerHTML = `
         <div class="card center">
