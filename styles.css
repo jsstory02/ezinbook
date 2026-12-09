@@ -372,3 +372,147 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .roundscore{font-family:'Jua',sans-serif;font-size:17px;color:var(--gold)}
 .small-choice{padding:9px 12px;font-size:14px;margin-bottom:6px}
 .small-choice:last-child{margin-bottom:0}
+
+/* ============================================================
+   v30 · 반 그룹 설명 · 읽은 책 목록/연도 필터 · 서점 검색 · 문집 책장
+   ============================================================ */
+
+/* 그룹 설명 */
+.class-desc{
+  margin:0; font-size:13.5px; color:#6B6355; background:#FBF5E8;
+  border-left:3px solid var(--gold-2); border-radius:0 10px 10px 0; padding:6px 10px;
+  word-break:keep-all; overflow-wrap:anywhere;
+}
+.class-desc-lg{font-size:14.5px; max-width:620px}
+.class-meta{word-break:keep-all}
+
+/* 읽은 책 목록: 제목이 한 글자씩 세로로 꺾이던 문제 수정 */
+.rb-row{
+  display:flex; gap:12px; align-items:center;
+  background:var(--paper); border:1px solid var(--line); border-radius:16px;
+  padding:9px 12px; box-shadow:var(--shadow-sm)
+}
+.rb-row .wnum{flex:none}
+.rb-cover{width:36px; height:50px; border-radius:5px; flex:none}
+.rb-main{flex:1 1 220px; min-width:0; color:inherit; text-decoration:none; display:flex; flex-direction:column; gap:1px}
+.rb-title{
+  font-family:'Jua',sans-serif; font-weight:400; font-size:16.5px; color:var(--navy);
+  line-height:1.35; word-break:keep-all; overflow-wrap:anywhere; display:block
+}
+.rb-sub{font-size:12.5px; color:var(--muted); word-break:keep-all; overflow-wrap:anywhere; display:block}
+.rb-topic{font-size:12.5px; color:var(--gold); word-break:keep-all; display:block}
+.rb-date{white-space:nowrap; flex:none}
+.rb-actions{display:flex; gap:4px; flex:none}
+@media(max-width:640px){
+  .rb-row{flex-wrap:wrap; align-items:flex-start; gap:8px; padding:10px 11px}
+  .rb-main{flex:1 1 calc(100% - 62px)}
+  .rb-date{margin-left:32px; font-size:12px}
+  .rb-actions{width:100%; justify-content:flex-end; flex-wrap:wrap; margin-top:2px}
+  .rb-actions .btn{padding:4px 8px; font-size:12.5px}
+}
+.bookcard .t{word-break:keep-all; overflow-wrap:anywhere}
+
+/* 인터넷 서점에서 표지·정보 찾기 */
+.booksearch{margin-bottom:4px}
+.booksearch [data-bs-open]{width:100%}
+.bs-body{margin-top:8px; background:var(--ivory-2); border:1px solid var(--line); border-radius:14px; padding:10px 11px}
+.bs-results{display:flex; flex-direction:column; gap:6px; margin-top:8px; max-height:300px; overflow-y:auto}
+.bs-item{
+  display:flex; gap:10px; align-items:center; text-align:left; width:100%;
+  background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:7px 9px; cursor:pointer
+}
+.bs-item:hover{border-color:var(--gold); background:#FFFCF4}
+.bs-cover{width:38px; height:52px; flex:none; border-radius:4px; overflow:hidden; background:#EFE7D6; display:grid; place-items:center}
+.bs-cover img{width:100%; height:100%; object-fit:cover}
+.bs-cover .ph{font-size:16px}
+.bs-info{flex:1; min-width:0; display:flex; flex-direction:column}
+.bs-info b{font-family:'Jua',sans-serif; font-weight:400; font-size:14.5px; color:var(--navy); line-height:1.3; word-break:keep-all}
+.bs-info .small{white-space:normal; word-break:keep-all}
+
+/* 문집 미리보기: 책장 + 도서별 차례 */
+.preview-paper{background:#FFFDF8; border:1px solid var(--line); border-radius:18px; padding:16px; margin-bottom:18px}
+.p-shelf{
+  background:linear-gradient(180deg,#FDF7EA,#F5E8CE);
+  border-radius:16px; padding:18px 14px 20px; margin-bottom:18px;
+  box-shadow:inset 0 0 0 1px #EFE2C6
+}
+.shelf-head{text-align:center; margin-bottom:16px}
+.shelf-kicker{font-size:12px; letter-spacing:.18em; color:#8A7F68}
+.shelf-head h2{font-family:'Jua',sans-serif; font-size:clamp(20px,3vw,25px); color:var(--navy); margin:2px 0 0}
+.shelf-rule{width:80px; height:1px; background:var(--gold); margin:10px auto}
+.shelf-note{font-size:12.5px; color:#7A7A72}
+.shelves{display:flex; flex-direction:column; gap:16px}
+.shelf-items{display:flex; justify-content:center; align-items:flex-end; gap:14px; flex-wrap:wrap; padding:0 4px}
+.shelf-book{width:94px; text-align:center}
+.sb-cover{
+  width:94px; height:130px; border-radius:4px; overflow:hidden; background:#EFE7D6;
+  display:grid; place-items:center; box-shadow:0 6px 14px rgba(60,40,10,.24)
+}
+.sb-cover img{width:100%; height:100%; object-fit:cover}
+.sb-spine{
+  display:block; width:100%; height:100%; padding:8px 5px;
+  background:linear-gradient(120deg,#8C6631,#B08547); color:#FFF7E6;
+  font-family:'Jua',sans-serif; font-size:11.5px; line-height:1.3; text-align:center;
+  writing-mode:vertical-rl; text-orientation:mixed; letter-spacing:.04em
+}
+.shelf-board{
+  height:10px; border-radius:3px; margin-top:6px;
+  background:linear-gradient(180deg,#C8A268,#9A7134);
+  box-shadow:0 4px 9px rgba(90,60,20,.28)
+}
+.sb-title{font-family:'Jua',sans-serif; font-size:12.5px; color:var(--navy); line-height:1.3; margin-top:7px; word-break:keep-all; overflow-wrap:anywhere}
+.sb-author{font-size:10.5px; color:#8A7F68; word-break:keep-all}
+.shelf-foot{text-align:center; font-size:11px; color:#9A917F; margin-top:16px}
+@media(max-width:520px){
+  .shelf-items{gap:9px}
+  .shelf-book{width:70px}
+  .sb-cover{width:70px; height:97px}
+  .sb-title{font-size:11px}
+}
+
+.toc-sub{text-align:center; font-size:12.5px; color:var(--muted); margin:-4px 0 10px}
+.toc-books{list-style:none; margin:0; padding:0}
+.toc-book{padding:10px 0; border-bottom:1px dashed var(--line)}
+.toc-book:last-child{border-bottom:0}
+.tb-t{font-family:'Jua',sans-serif; font-size:15.5px; color:var(--navy); word-break:keep-all}
+.tb-n{font-family:'Gowun Dodum',sans-serif; font-size:12px; color:var(--muted); margin-left:5px}
+.tb-list{list-style:none; margin:5px 0 0; padding:0 0 0 2px; display:flex; flex-direction:column; gap:2px}
+.tb-list li{font-size:13px; color:var(--ink); word-break:keep-all; overflow-wrap:anywhere}
+.tb-who{color:var(--navy); font-weight:600}
+.tb-kind{color:var(--gold); margin-left:6px; font-size:12px}
+.tb-date{color:var(--muted); margin-left:6px; font-size:12px}
+.tb-topic{color:#7A6A4A; font-size:12px; margin-left:6px}
+
+/* 인쇄용 문집: 책장 페이지 + 도서별 차례 */
+@media print{
+  @page{ size:A5; margin:14mm 15mm; }
+  .print-area .p-shelf{
+    page-break-after:always; background:#FFFDF7; border-radius:0;
+    padding:6mm 0 0; box-shadow:none
+  }
+  .print-area .shelf-head{text-align:center; margin:0 0 7mm}
+  .print-area .shelf-kicker{font-size:9pt; letter-spacing:.2em; color:#8A7F68}
+  .print-area .shelf-head h2{font-size:21pt; margin:1mm 0 0}
+  .print-area .shelf-rule{width:40mm; height:1px; background:#C59B48; margin:5mm auto}
+  .print-area .shelf-note{font-size:9pt; color:#7A7A72}
+  .print-area .shelves{gap:7mm}
+  .print-area .shelf-items{gap:5mm; justify-content:center; align-items:flex-end}
+  .print-area .shelf-book{width:27mm}
+  .print-area .sb-cover{width:27mm; height:37mm; border-radius:1mm; box-shadow:0 1mm 2.5mm rgba(60,40,10,.3)}
+  .print-area .sb-spine{font-size:7.5pt; padding:2mm 1.2mm; background:#9A7134}
+  .print-area .shelf-board{height:2.6mm; border-radius:.6mm; margin-top:1.4mm; background:#A87C3C; box-shadow:0 1mm 2mm rgba(90,60,20,.3)}
+  .print-area .sb-title{font-size:8pt; margin-top:1.6mm; line-height:1.25}
+  .print-area .sb-author{font-size:6.6pt}
+  .print-area .shelf-foot{font-size:7.5pt; margin-top:6mm}
+
+  .print-area .toc .toc-sub{font-size:8.5pt; margin:-3mm 0 4mm; text-align:center; color:#7A7364}
+  .print-area .toc-books{list-style:none; padding:0; margin:0}
+  .print-area .toc-book{page-break-inside:avoid; margin-bottom:3.6mm; border-bottom:.2mm dashed #DED2B8; padding-bottom:2mm}
+  .print-area .tb-t{font-size:11pt; color:#1B2A4A}
+  .print-area .tb-n{font-size:8pt; color:#7A7364; margin-left:2mm}
+  .print-area .tb-list{margin:1mm 0 0; padding-left:3mm; font-size:8.6pt; line-height:1.5}
+  .print-area .tb-list li{margin-bottom:.6mm}
+  .print-area .tb-who{color:#1B2A4A; font-weight:bold}
+  .print-area .tb-kind, .print-area .tb-date{color:#8A7F68; margin-left:2mm; font-size:8pt}
+  .print-area .tb-topic{display:block; margin-left:3mm; color:#5C5445; font-size:8.2pt}
+}

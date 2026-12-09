@@ -2579,3 +2579,112 @@ begin
 end $$;
 
 grant execute on function public.student_withdraw(text, text, boolean) to anon;
+
+-- ============================================================
+-- 2026-12-09 (5) 반(그룹) 설명 · 반 정보 수정 · 지난 퀴즈 기록 삭제
+--  1) classes.description: not null default ''
+--  2) class_list / class_create / class_update: description 함께 반환·수정
+--  3) quiz_session_delete: 선생님 소유 퀴즈 진행 기록 삭제
+-- ============================================================
+
+-- 1) 반 설명 칸 -------------------------------------------------
+alter table public.classes add column if not exists description text default '';
+update public.classes set description = '' where description is null;
+alter table public.classes alter column description set default '';
+alter table public.classes alter column description set not null;
+
+-- 2) 반 목록: 그룹 설명(description)과 수업 요일·시간(schedule) 함께 --------
+create or replace function public.class_list(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(x order by x.created_at)
+    from (
+      select c.id, c.name, c.join_code, coalesce(c.description,'') as description,
+             coalesce(c.schedule,'') as schedule, c.created_at,
+             (select count(*) from public.students s where s.class_id = c.id) as student_count,
+             (select count(*) from public.writings w where w.class_id = c.id) as writing_count,
+             (select count(*) from public.quiz_sessions q where q.class_id = c.id) as quiz_count
+        from public.classes c
+       where c.teacher_id = t.id
+    ) x), '[]'::json);
+end $$;
+
+-- 반 만들기: 반 이름 · 수업 요일/시간 · 그룹 설명 -------------------------
+-- (인자 순서를 요일·시간 → 설명 순으로 바꾸므로 기존 함수를 먼저 지웁니다. 데이터는 그대로)
+drop function if exists public.class_create(text, text, text, text, text);
+create or replace function public.class_create(p_name text, p_code text, p_class_name text,
+                                               p_schedule text default '', p_description text default '')
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; c public.classes; code text; i int := 0;
+begin
+  t := public.t_check(p_name, p_code);
+  if length(trim(coalesce(p_class_name,''))) < 1 then
+    raise exception '반 이름을 입력해 주세요.' using errcode = 'P0001';
+  end if;
+  loop
+    code := public._new_code();
+    exit when not exists (select 1 from public.classes where join_code = code);
+    i := i + 1;
+    if i > 30 then raise exception '반 코드를 만들 수 없습니다. 다시 시도해 주세요.'; end if;
+  end loop;
+  insert into public.classes (teacher_id, name, join_code, schedule, description)
+  values (t.id, trim(p_class_name), code, coalesce(p_schedule,''), coalesce(p_description,''))
+  returning * into c;
+  return json_build_object('id', c.id, 'name', c.name, 'join_code', c.join_code,
+    'schedule', c.schedule, 'description', c.description);
+end $$;
+
+-- 반 정보 수정: 반 이름 · 수업 요일/시간 · 그룹 설명 (선생님 소유 검증) -----
+drop function if exists public.class_update(text, text, uuid, text, text, text);
+create or replace function public.class_update(p_name text, p_code text, p_class_id uuid,
+                                               p_class_name text default null,
+                                               p_schedule text default null,
+                                               p_description text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; c public.classes;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  update public.classes
+     set name = coalesce(nullif(trim(p_class_name),''), name),
+         schedule = coalesce(p_schedule, schedule),
+         description = coalesce(p_description, description)
+   where id = p_class_id and teacher_id = t.id
+  returning * into c;
+  return json_build_object('id', c.id, 'name', c.name, 'join_code', c.join_code,
+    'schedule', c.schedule, 'description', c.description);
+end $$;
+
+-- 3) 지난 퀴즈 기록 삭제 (선생님이 만든 퀴즈의 진행 기록만) -----------------
+create or replace function public.quiz_session_delete(p_name text, p_code text, p_session_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; s public.quiz_sessions; n_a int; n_p int;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into s from public.quiz_sessions
+   where id = p_session_id
+     and exists (select 1 from public.classes c where c.id = quiz_sessions.class_id and c.teacher_id = t.id);
+  if s.id is null then
+    raise exception '지울 수 있는 퀴즈 기록이 아니에요.' using errcode='P0001';
+  end if;
+  select count(*) into n_a from public.quiz_answers where session_id = s.id;
+  select count(*) into n_p from public.quiz_players where session_id = s.id;
+  delete from public.quiz_answers where session_id = s.id;
+  delete from public.quiz_players where session_id = s.id;
+  delete from public.quiz_sessions where id = s.id;
+  return json_build_object('ok', true, 'answers_deleted', n_a, 'players_deleted', n_p);
+end $$;
+
+grant execute on function public.class_list(text, text) to anon;
+grant execute on function public.class_create(text, text, text, text, text) to anon;
+grant execute on function public.class_update(text, text, uuid, text, text, text) to anon;
+grant execute on function public.quiz_session_delete(text, text, uuid) to anon;
