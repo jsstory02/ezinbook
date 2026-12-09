@@ -37,6 +37,19 @@ function saveStudent(s) {
   store.student = s;
   if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY);
 }
+/* 도서 목록 캐시는 선생님마다 따로 — 다른 선생님 계정으로 바꾸면 앞사람 목록이 보이지 않게 */
+function catKey() {
+  const t = store.teacher;
+  return 'ijiin.catalog.v5.' + ((t && (t.id || t.name)) || 'none');
+}
+function clearCatalogCache() {
+  store.catalog = null;
+  try {
+    Object.keys(sessionStorage).forEach((k) => {
+      if (k.indexOf('ijiin.catalog.') === 0) sessionStorage.removeItem(k);
+    });
+  } catch (e) {}
+}
 function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -178,7 +191,7 @@ function renderTopbar(active) {
   const lo = $('#btn-logout');
   if (lo) lo.addEventListener('click', () => {
     if (!confirm('로그아웃할까요? (저장된 반·글은 그대로 남아 있어요)')) return;
-    saveTeacher(null); location.hash = '#/'; render();
+    clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
   });
   const slo = $('#btn-slogout');
   if (slo) slo.addEventListener('click', () => {
@@ -351,6 +364,7 @@ function viewTeacherLogin() {
     busy(btn, true);
     try {
       const info = await rpc('teacher_login', { p_name: f.name.value.trim(), p_code: f.code.value });
+      clearCatalogCache();
       saveTeacher({ name: info.name, code: f.code.value, id: info.id });
       toast(`${info.name} 선생님, 반가워요!`);
       location.hash = '#/teacher';
@@ -366,6 +380,7 @@ function viewTeacherLogin() {
     busy(btn, true);
     try {
       const info = await rpc('teacher_register', { p_name: f.name.value.trim(), p_code: f.code.value });
+      clearCatalogCache();
       saveTeacher({ name: info.name, code: f.code.value, id: info.id });
       toast('등록됐어요. 시작해 볼까요?');
       location.hash = '#/teacher';
@@ -449,7 +464,7 @@ function openTeacherSettings() {
       <div class="tiny muted">탈퇴하면 반·학생·글·퀴즈·자료·개인 목록이 모두 지워져요.</div>
     </div>`, {
     onMount(wrap, close) {
-      $('#t-logout', wrap).addEventListener('click', () => { close(); saveTeacher(null); location.hash = '#/'; render(); });
+      $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
       $('#t-delete', wrap).addEventListener('click', () => { close(); openTeacherDelete(); });
       $('#t-save', wrap).addEventListener('click', async () => {
         const name = $('#t-name', wrap).value.trim();
@@ -502,9 +517,8 @@ function openTeacherDelete() {
         try {
           const r = await rpc('teacher_delete_account', targs());
           saveTeacher(null);
-          store.catalog = null;
+          clearCatalogCache();
           store.classes = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
           close();
           toast(`탈퇴했어요 · 반 ${r.classes}개 · 글 ${r.writings}편 · 개인 책 ${r.books}권 정리`);
           location.hash = '#/'; render();
@@ -1344,11 +1358,11 @@ function classAnthologyTab(body, cls) {
    ============================================================ */
 async function loadCatalog() {
   if (store.catalog) return store.catalog;
-  const cached = readJSON(sessionStorage.getItem('ijiin.catalog.v5'));
+  const cached = readJSON(sessionStorage.getItem(catKey()));
   if (cached && cached.length) { store.catalog = cached; return cached; }
   const data = await rpc('catalog', targs());
   store.catalog = data;
-  try { sessionStorage.setItem('ijiin.catalog.v5', JSON.stringify(data)); } catch (e) {}
+  try { sessionStorage.setItem(catKey(), JSON.stringify(data)); } catch (e) {}
   return data;
 }
 
@@ -1670,8 +1684,7 @@ function openListCreate() {
         busy(btn, true);
         try {
           await rpc('list_create', targs({ p_list_name: nm, p_is_shared: share.shared }));
-          store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          clearCatalogCache();
           close(); toast(`'${nm}' 목록을 만들었어요${share.shared ? ' · 다른 선생님과 공유' : ''}`); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -1699,8 +1712,7 @@ function openListRename(lst) {
         busy(btn, true);
         try {
           await rpc('list_rename', targs({ p_list_id: lst.id, p_new_name: nm, p_is_shared: share.shared }));
-          store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          clearCatalogCache();
           close(); toast('저장했어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -1713,8 +1725,7 @@ function openListDelete(lst) {
   if (!confirm(`'${lst.name}' 목록을 지울까요? 이 목록에 넣은 책 ${lst.book_count || 0}권도 함께 지워집니다.`)) return;
   rpc('list_delete', targs({ p_list_id: lst.id }))
     .then(() => {
-      store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e) {}
+      clearCatalogCache();
       toast('목록을 지웠어요'); render();
     })
     .catch((e) => toast(e.message, 'err'));
@@ -1756,8 +1767,7 @@ function openBookAdd(stageName) {
             p_link: '', p_note: $('#ab-note', wrap).value.trim(),
             p_genre: $('#ab-genre', wrap).value.trim(),
           }));
-          store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          clearCatalogCache();
           close(); toast('책을 넣었어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -1876,8 +1886,7 @@ async function viewBook(bookId) {
               p_note: f.note.value.trim(),
               p_link: f.link.value.trim(),
             }));
-            store.catalog = null;
-            try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+            clearCatalogCache();
             close(); toast('저장했어요'); render();
           } catch (err) { toast(err.message, 'err'); busy(btn, false); }
         });
@@ -1889,8 +1898,7 @@ async function viewBook(bookId) {
     if (!confirm('이 책을 내 목록에서 지울까요? (아이들이 남긴 글은 그대로 남습니다)')) return;
     try {
       await rpc('book_delete', targs({ p_book_id: b.id }));
-      store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+      clearCatalogCache();
       toast('지웠어요'); location.hash = '#/teacher/catalog';
     } catch (e) { toast(e.message, 'err'); }
   });
@@ -1903,8 +1911,7 @@ async function viewBook(bookId) {
     if (!confirm('이 자료를 지울까요?')) return;
     try {
       await rpc('material_delete', targs({ p_material_id: x.dataset.delmat }));
-      store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+      clearCatalogCache();
       toast('지웠어요'); render();
     } catch (e) { toast(e.message, 'err'); }
   }));
@@ -2000,8 +2007,7 @@ function openMaterialModal(bookId, material) {
           await rpc(m ? 'material_update' : 'material_add', m
             ? targs({ p_material_id: m.id, p_title: form.title.value.trim(), p_kind: sel.value, p_url: url, p_body: form.body.value.trim() })
             : targs({ p_book_id: bookId, p_title: form.title.value.trim(), p_kind: sel.value, p_url: url, p_body: form.body.value.trim() }));
-          store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e3) {}
+          clearCatalogCache();
           close(); toast(m ? '자료를 고쳤어요' : '자료를 붙였어요'); render();
         } catch (err) { toast(err.message || String(err), 'err'); }
         busy(btn, false);
