@@ -3039,7 +3039,7 @@ function bookTocHTML(data, opts) {
   return books.map((b) => {
     const href = typeof o.links === 'function' ? o.links(b) : '';
     const line = `<span class="tb-t">${esc(b.title)}</span><span class="tb-n">${b.entries.length}편</span>`
-      + (b.author ? `<span class="tb-author">${esc(b.author)}</span>` : '');
+      + (b.author ? `<span class="tb-author">· ${esc(b.author)}</span>` : '');
     return `<li class="toc-book">${href ? `<a href="${esc(href)}">${line}</a>` : line}</li>`;
   }).join('');
 }
@@ -3272,7 +3272,7 @@ p{margin:.5em 0;text-indent:0}
     const first = es.find((e) => e.id && entryHref[e.id]);
     const href = first ? entryHref[first.id] : '';
     const line = `<span class="tb-t">${xesc(b.title)}</span> <span class="tb-n">${es.length}편</span>`
-      + (b.author ? ` <span class="tb-author">${xesc(b.author)}</span>` : '');
+      + (b.author ? ` <span class="tb-author">· ${xesc(b.author)}</span>` : '');
     return `  <li class="toc-book">${href ? `<a href="${xesc(href)}">${line}</a>` : line}</li>`;
   }).join('\n');
   const tocHtml = xhead('차례') + `
