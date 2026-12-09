@@ -2809,7 +2809,7 @@ function shelfHTML(data, opts) {
 /* 도서별 차례 — 책 제목 아래에 그 책으로 쓴 아이들 글을 모아 보여 줍니다. */
 function bookTocHTML(data, opts) {
   const o = opts || {};
-  const books = anthologyBooks(data);
+  const books = anthologyBooks(data).filter((b) => b.entries.length);
   if (!books.length) return '';
   return books.map((b) => {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
