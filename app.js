@@ -1680,8 +1680,12 @@ async function viewCatalog() {
           <div><span class="tag gold">내 자료</span> <b>${esc(u.stage)}</b>
             <span class="tag navy">🔒 나만 보기</span>
             <div class="small muted">${n}권 · 이 단계는 다른 선생님께 보이지 않아요. 내 반 학생에게는 우리 반 책으로 넣은 것만 보여요.</div></div>
+          <div class="row wrap">
+            <button class="btn sm gold" id="pl-add">＋ 이 단계에 책 추가</button>
+          </div>
         </div>
       </div>`;
+      const a = $('#pl-add'); if (a) a.addEventListener('click', () => openBookAdd(u.stage));
       return;
     }
     if (u.mine) {
