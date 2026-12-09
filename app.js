@@ -119,10 +119,10 @@ function modal(html, opts) {
 }
 
 /* ---------------- rpc ---------------- */
-const RPC_TIMEOUT_MS = 12000;
+const RPC_TIMEOUT_MS = 8000;
 
 async function rpc(fn, args) {
-  // 서버나 통신이 멈춰도 화면이 '불러오는 중…'에 갇히지 않게 12초에서 끊습니다.
+  // 서버나 통신이 멈춰도 화면이 '불러오는 중…'에 갇히지 않게 8초에서 끊습니다.
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('서버 응답이 늦어요. 다시 시도해 주세요.')), RPC_TIMEOUT_MS);
@@ -303,7 +303,7 @@ function viewHome() {
   $('#view').innerHTML = `
     <section class="hero">
       <span class="spark">📚</span>
-      <span class="kicker">이지쌤의 인문고전 북클럽</span>
+      <span class="kicker">공동탐구토론을 통해 함께 성장하는</span>
       <h1>인문고전 북클럽</h1>
       <p>도서 목록과 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기,
       그리고 한 해의 글을 책으로 묶는 문집까지 — 한 곳에서.</p>

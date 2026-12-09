@@ -1,43 +1,27 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커
-   새로 받아오기를 먼저 시도하고, 인터넷이 없을 때만 저장해 둔 화면을 씁니다.
-   app.js·index.html 같은 같은 출처 정적 파일은 브라우저 HTTP 캐시까지 건너뛰고
-   항상 최신본을 받아 옵니다(구버전 캐시·서비스워커 충돌 방지). */
-const CACHE = 'munhwa-bookclub-v2';
-const PRECACHE = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icons/icon-192.png'];
-const ALWAYS_FRESH = /^\/(index\.html|app\.js|styles\.css|sw\.js|manifest\.json)$/;
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v3)
+   v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
+   삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
+   '불러오는 중…' 에서 멈출 수 있었습니다.
+   v3부터는 캐시를 전혀 가로채지 않습니다. 모든 파일은 항상 네트워크에서
+   직접 받아 오고, 이 서비스 워커는 홈 화면 추가(PWA) 등록용으로만 남깁니다.
+   예전에 쌓인 캐시(munhwa-bookclub-v1, v2 …)는 activate에서 모두 지웁니다. */
+
+const CACHE = 'munhwa-bookclub-v3';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((c) => Promise.allSettled(PRECACHE.map((u) => c.add(u)))).then(() => self.skipWaiting())
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+      .catch(() => {})
       .then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.indexOf('/rest/') === 0 || url.pathname.indexOf('/rpc') === 0) return;
-  // 화면 이동과 정적 파일은 HTTP 캐시를 건너뛰고 새로 받습니다.
-  const fresh = req.mode === 'navigate' || ALWAYS_FRESH.test(url.pathname);
-  const target = fresh ? new Request(req, { cache: 'reload' }) : req;
-  event.respondWith(
-    fetch(target)
-      .then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match('/index.html')))
-  );
-});
+/* fetch는 가로채지 않습니다. 리스너만 두어 PWA 설치 조건을 만족시키고,
+   실제 요청은 브라우저가 네트워크로 그대로 보냅니다(항상 최신 파일). */
+self.addEventListener('fetch', () => {});
