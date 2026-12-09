@@ -154,7 +154,7 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .formline{display:grid; grid-template-columns:1fr 1fr; gap:12px}
 @media(max-width:560px){ .formline{grid-template-columns:1fr} }
 .searchbox{position:relative; flex:1; min-width:180px}
-.searchbox input{padding-left:38px}
+.searchbox input{width:100%; padding-left:38px}
 .searchbox::before{content:"🔍"; position:absolute; left:13px; top:10px; font-size:15px; opacity:.55}
 
 /* ---------- class cards ---------- */
