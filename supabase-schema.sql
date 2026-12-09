@@ -2733,3 +2733,43 @@ begin
 end $$;
 
 grant execute on function public.teacher_book_update(text, text, uuid, text, date, text, boolean, uuid) to anon;
+
+-- ============================================================
+-- 2026-12-09 (7) 개인 단계(목록외도서·우리고전)에 책 넣기 — book_create
+--   내가 이미 책을 가진 단계에는 넣을 수 있게, 공용 단계는 그대로 막음
+-- ============================================================
+
+
+create or replace function public.book_create(p_name text, p_code text, p_stage text,
+    p_title text, p_author text default '', p_publisher text default '', p_pages int default null,
+    p_cover_url text default '', p_link text default '', p_note text default '', p_genre text default '')
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nm text; sh boolean; own_stage boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  nm := trim(coalesce(p_stage, ''));
+  if length(trim(coalesce(p_title,''))) < 1 then raise exception '책 제목을 입력해 주세요.' using errcode='P0001'; end if;
+
+  -- 이 단계가 내 개인 단계인가 (내가 만든 책이 하나라도 있는 단계)
+  own_stage := exists (select 1 from public.books x where x.owner_teacher_id = t.id and x.stage = nm);
+
+  select is_shared into sh from public.teacher_lists where teacher_id = t.id and name = nm;
+  if not found then
+    if own_stage then
+      sh := false;   -- 목록외도서·우리고전처럼 이미 내 책이 들어 있는 단계
+    else
+      raise exception '내 목록을 먼저 만들어 주세요.' using errcode='P0001';
+    end if;
+  end if;
+
+  insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+  values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+          trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+          coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+          'personal', t.id, coalesce(sh, false), t.id)
+  returning * into b;
+  return json_build_object('id', b.id, 'title', b.title);
+end $$;
+
+grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text) to anon;
