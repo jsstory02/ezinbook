@@ -461,7 +461,7 @@ function openTeacherSettings() {
     </div>
     <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
       <button type="button" class="linkbtn small" id="t-delete" style="color:#9A5A52">계정 탈퇴</button>
-      <div class="tiny muted">탈퇴하면 반·학생·글·퀴즈·자료·개인 목록이 모두 지워져요.</div>
+      <div class="tiny muted">탈퇴해도 아이들의 질문·글은 보관돼요. 선생님 개인 자료(퀴즈·수업 자료·개인 목록)만 정리됩니다.</div>
     </div>`, {
     onMount(wrap, close) {
       $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
@@ -496,12 +496,19 @@ function openTeacherDelete() {
     <div class="card flat" style="background:#FBF1EF;border:1px solid #EEDBD7">
       <b class="small">함께 지워지는 것</b>
       <ul class="small" style="margin:6px 0 0 18px;padding:0">
-        <li>내가 만든 반과 반 코드</li>
-        <li>반 학생 명단, 아이들이 쓴 질문·글</li>
         <li>퀴즈와 퀴즈 결과</li>
         <li>수업 자료, 내가 만든 개인 목록과 그 안의 책</li>
+        <li>선생님 계정(로그인)</li>
       </ul>
-      <div class="small muted" style="margin-top:6px">공용 커리큘럼(새싹·나무·열매·한국사)은 그대로 남습니다.</div>
+    </div>
+    <div class="card flat" style="background:#EFF5EF;border:1px solid #D9E6D9;margin-top:10px">
+      <b class="small">그대로 보관되는 것</b>
+      <ul class="small" style="margin:6px 0 0 18px;padding:0">
+        <li>반과 반 코드, 학생 명단</li>
+        <li>아이들이 쓴 질문·글</li>
+        <li>반에서 함께 읽은 책 목록</li>
+      </ul>
+      <div class="small muted" style="margin-top:6px">보관된 글은 다시 로그인해서 볼 수 없어요. 계정을 되살리려면 관리자에게 알려 주세요.</div>
     </div>
     <label class="field" style="margin-top:12px"><span>확인을 위해 <b>탈퇴</b>라고 적어 주세요</span>
       <input id="del-word" placeholder="탈퇴" autocomplete="off"></label>
@@ -520,7 +527,7 @@ function openTeacherDelete() {
           clearCatalogCache();
           store.classes = null;
           close();
-          toast(`탈퇴했어요 · 반 ${r.classes}개 · 글 ${r.writings}편 · 개인 책 ${r.books}권 정리`);
+          toast(`탈퇴했어요 · 반 ${r.classes_kept ?? r.classes}개 · 아이들 글 ${r.writings_kept ?? r.writings}편 보관`);
           location.hash = '#/'; render();
         } catch (e) { toast(e.message, 'err'); busy(go, false); }
       });
@@ -2816,9 +2823,9 @@ function openStudentWithdraw() {
     <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 로그아웃됩니다.</p>
     <div class="card flat" style="background:#FBF1EF;border:1px solid #EEDBD7">
       <label class="row" style="gap:8px;align-items:flex-start;cursor:pointer">
-        <input type="checkbox" id="wd-wr" checked style="margin-top:4px">
+        <input type="checkbox" id="wd-wr" style="margin-top:4px">
         <span><b class="small">내가 쓴 질문·글도 함께 지우기</b>
-          <span class="small muted" style="display:block">체크를 풀면 글은 반에 남고 내 이름만 빠집니다. 퀴즈 참여 기록은 항상 지워져요.</span></span>
+          <span class="small muted" style="display:block">체크하지 않으면 내 질문·글은 반에 그대로 남아요. 이름만 명단에서 빠지고, 퀴즈 참여 기록은 지워집니다.</span></span>
       </label>
     </div>
     <p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>
@@ -2836,7 +2843,9 @@ function openStudentWithdraw() {
           });
           saveStudent(null);
           close();
-          toast(r.writings_deleted ? `반에서 나갔어요 · 글 ${r.writings_deleted}편 정리` : '반에서 나갔어요');
+          toast(r.writings_deleted
+            ? `반에서 나갔어요 · 글 ${r.writings_deleted}편 정리`
+            : (r.writings_kept ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요` : '반에서 나갔어요'));
           location.hash = '#/'; render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });

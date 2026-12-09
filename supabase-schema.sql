@@ -2415,3 +2415,122 @@ grant execute on function public.list_rename(text, text, uuid, text, boolean) to
 grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text) to anon;
 grant execute on function public.teacher_delete_account(text, text) to anon;
 grant execute on function public.student_withdraw(text, text, boolean) to anon;
+
+
+-- ============================================================
+-- 2026-12-09 (3) 탈퇴해도 아이들 질문·글은 보관 (work/ijiinbook/migration-2026-12-09-3.sql)
+--  teachers.withdrawn_at, t_check 탈퇴 차단, teacher_delete_account 보관형,
+--  student_withdraw 기본값 false
+-- ============================================================
+-- ============================================================
+-- 2026-12-09 (3) 탈퇴해도 아이들 질문·글은 보관
+--  1) teachers.withdrawn_at 추가 + 탈퇴 계정 로그인 차단
+--  2) teacher_delete_account: 반·학생·글·반 책은 보관, 계정만 탈퇴 처리
+--  3) student_withdraw: 기본값을 '글 남기기'로
+-- ============================================================
+
+-- ---------- 0. 컬럼 ----------
+alter table public.teachers add column if not exists withdrawn_at timestamptz;
+
+-- ---------- 1. 탈퇴 계정은 로그인 불가 ----------
+create or replace function public.t_check(p_name text, p_code text)
+returns public.teachers language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  if coalesce(trim(p_name),'') = '' or coalesce(p_code,'') = '' then
+    raise exception '선생님 이름과 코드를 입력해 주세요.' using errcode = 'P0001';
+  end if;
+  select * into t from public.teachers where lower(name) = lower(trim(p_name));
+  if t.id is null then
+    raise exception '등록된 선생님을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  if t.withdrawn_at is not null then
+    raise exception '탈퇴한 계정입니다. 다시 쓰려면 관리자에게 문의해 주세요.' using errcode = 'P0001';
+  end if;
+  if t.code_hash <> public._hash(t.salt, p_code) then
+    raise exception '선생님 코드가 맞지 않습니다.' using errcode = 'P0001';
+  end if;
+  return t;
+end $$;
+
+-- ---------- 2. 선생님 탈퇴: 아이들 질문·글은 보관 ----------
+create or replace function public.teacher_delete_account(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+  n_classes int; n_students int; n_writings int; n_books int; n_materials int; n_quizzes int; n_sessions int; n_lists int;
+  new_name text;
+begin
+  t := public.t_check(p_name, p_code);
+
+  select count(*) into n_classes from public.classes where teacher_id = t.id;
+  select count(*) into n_students from public.students s join public.classes c on c.id = s.class_id where c.teacher_id = t.id;
+  select count(*) into n_writings from public.writings w join public.classes c on c.id = w.class_id where c.teacher_id = t.id;
+  select count(*) into n_books from public.books where owner_teacher_id = t.id;
+  select count(*) into n_materials from public.materials where teacher_id = t.id;
+  select count(*) into n_quizzes from public.quizzes where teacher_id = t.id;
+  select count(*) into n_sessions from public.quiz_sessions where teacher_id = t.id;
+  select count(*) into n_lists from public.teacher_lists where teacher_id = t.id;
+
+  -- 선생님 개인 자료만 정리
+  delete from public.materials where teacher_id = t.id;
+  delete from public.quizzes where teacher_id = t.id;
+  delete from public.books where owner_teacher_id = t.id;
+  delete from public.teacher_lists where teacher_id = t.id;
+
+  -- 반·학생 명단·아이들 질문·글·반 책은 그대로 둔다.
+  -- 계정은 탈퇴 상태로 돌리고 코드를 무작위로 바꿔 로그인을 막는다.
+  new_name := t.name || ' (탈퇴 ' || to_char(now() at time zone 'Asia/Seoul', 'YYYYMMDD') || ' ' || substr(t.id::text, 1, 4) || ')';
+  update public.teachers
+     set name = new_name,
+         withdrawn_at = now(),
+         code_hash = md5(random()::text || clock_timestamp()::text),
+         salt = md5(random()::text || clock_timestamp()::text),
+         bio = null,
+         updated_at = now()
+   where id = t.id;
+
+  return json_build_object('ok', true,
+    'classes_kept', n_classes, 'students_kept', n_students, 'writings_kept', n_writings,
+    'books', n_books, 'materials', n_materials, 'quizzes', n_quizzes,
+    'quiz_sessions', n_sessions, 'lists', n_lists);
+end $$;
+
+-- ---------- 3. 학생 반 나가기: 글·질문은 기본으로 남김 ----------
+create or replace function public.student_withdraw(p_code text, p_name text, p_delete_writings boolean default false)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes; nm text; n_writings int; n_quizzes int;
+begin
+  c := public._class_by_code(p_code);
+  nm := trim(coalesce(p_name, ''));
+  if length(nm) < 1 then raise exception '이름을 입력해 주세요.' using errcode='P0001'; end if;
+  if not exists (select 1 from public.students where class_id = c.id and name = nm) then
+    raise exception '이 반 명단에서 내 이름을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  select count(*) into n_writings from public.writings where class_id = c.id and student_name = nm;
+  select count(*) into n_quizzes from public.quiz_players p
+    join public.quiz_sessions s on s.id = p.session_id
+   where s.class_id = c.id and p.name = nm;
+
+  if coalesce(p_delete_writings, false) then
+    delete from public.writings where class_id = c.id and student_name = nm;
+  end if;
+  delete from public.quiz_answers a
+    using public.quiz_players p, public.quiz_sessions s
+   where a.player_id = p.id and p.session_id = s.id and s.class_id = c.id and p.name = nm;
+  delete from public.quiz_players p
+    using public.quiz_sessions s
+   where p.session_id = s.id and s.class_id = c.id and p.name = nm;
+  delete from public.students where class_id = c.id and name = nm;
+
+  return json_build_object('ok', true,
+    'writings_deleted', case when coalesce(p_delete_writings, false) then n_writings else 0 end,
+    'writings_kept', case when coalesce(p_delete_writings, false) then 0 else n_writings end,
+    'quiz_plays', n_quizzes);
+end $$;
+
+grant execute on function public.t_check(text, text) to anon;
+grant execute on function public.teacher_delete_account(text, text) to anon;
+grant execute on function public.student_withdraw(text, text, boolean) to anon;
