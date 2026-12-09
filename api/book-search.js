@@ -37,8 +37,10 @@ function parseAladin(html) {
     const title = /class="bo3">([^<]*)<\/a>/.exec(blk);
     if (!title) continue;
 
-    let cover = /<img[^>]*class="front_cover"[^>]*src="([^"]+)"/.exec(blk);
-    if (!cover) cover = /<img[^>]*src="([^"]+)"[^>]*class="front_cover"/.exec(blk);
+    let cover = /<img[^>]*class="front_cover[^"]*"[^>]*src="([^"]+)"/.exec(blk);
+    if (!cover) cover = /<img[^>]*src="([^"]+)"[^>]*class="front_cover[^"]*"/.exec(blk);
+    // 표지 이미지 태그 모양이 달라도 알라딘 표지 주소는 찾아냅니다(예: class="front_cover i_cover")
+    if (!cover) cover = /(https?:\/\/image\.aladin\.co\.kr\/[^"'\s]+?\.(?:jpg|jpeg|png|gif|webp))/.exec(blk);
 
     // <li> … (지은이) … | 출판사 | 출간일 </li> 형태에서 지은이·출판사·출간일을 뽑습니다.
     let info = '';
