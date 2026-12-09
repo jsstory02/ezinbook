@@ -511,13 +511,13 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .print-area .toc .toc-sub{font-size:8.5pt; margin:-3mm 0 4mm; text-align:center; color:#7A7364}
   .print-area .toc-books{list-style:none; padding:0; margin:0}
   .print-area .toc-book{margin-bottom:3.6mm; border-bottom:.2mm dashed #DED2B8; padding-bottom:2mm}
-  .print-area .tb-t{page-break-after:avoid}
   .print-area .tb-t{font-size:11pt; color:#1B2A4A}
   .print-area .tb-n{font-size:8pt; color:#7A7364; margin-left:2mm}
   .print-area .tb-list{margin:1mm 0 0; padding-left:3mm; font-size:8.6pt; line-height:1.45}
-  .print-area .tb-list li{margin-bottom:.5mm; display:flex; align-items:baseline; gap:1.6mm; page-break-inside:avoid}
+  .print-area .tb-list li{margin-bottom:.5mm; display:flex; align-items:baseline; gap:2mm; page-break-inside:avoid}
   .print-area .tb-ex{flex:1; min-width:0; color:#5C5445; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .print-area .tb-who{color:#1B2A4A; font-weight:bold}
-  .print-area .tb-kind{color:#C59B48; font-size:8pt; flex:none}
-  .print-area .tb-date{color:#8A7F68; font-size:8pt; flex:none}
+  .print-area .tb-who{flex:none; min-width:8mm}
+  .print-area .tb-kind{color:#C59B48; font-size:8pt; flex:none; min-width:6mm}
+  .print-area .tb-date{color:#8A7F68; font-size:8pt; flex:none; min-width:13mm; text-align:right}
 }
