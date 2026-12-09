@@ -1356,13 +1356,18 @@ function classAnthologyTab(body, cls) {
 /* ============================================================
    CATALOG
    ============================================================ */
+const CAT_TTL = 10 * 60 * 1000; /* 남이 공유한 목록이 오래 남지 않게 10분 */
 async function loadCatalog() {
   if (store.catalog) return store.catalog;
   const cached = readJSON(sessionStorage.getItem(catKey()));
-  if (cached && cached.length) { store.catalog = cached; return cached; }
+  if (cached && Array.isArray(cached.rows) && cached.rows.length
+      && Date.now() - (cached.t || 0) < CAT_TTL) {
+    store.catalog = cached.rows;
+    return cached.rows;
+  }
   const data = await rpc('catalog', targs());
   store.catalog = data;
-  try { sessionStorage.setItem(catKey(), JSON.stringify(data)); } catch (e) {}
+  try { sessionStorage.setItem(catKey(), JSON.stringify({ t: Date.now(), rows: data })); } catch (e) {}
   return data;
 }
 
