@@ -2,7 +2,7 @@
 
 아이들과 함께 읽는 책, 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기, 그리고 한 해의 글을 책으로 묶는 문집까지 한 곳에서 쓰는 웹앱입니다.
 
-- **앱 주소**: https://ezinbook.vercel.app
+- **앱 주소**: https://inbookclub.vercel.app (같은 앱: https://ezinbook.vercel.app)
 - **저장소**: https://github.com/jsstory02/ezinbook
 - **미러(백업) 주소**: https://jsstory02.github.io/ezinbook/ — 같은 코드가 GitHub Pages에도 올라가 있습니다.
 - 설치 없음 · 폰 브라우저(사파리·크롬)에서 링크만 열면 됩니다. 빌드 도구 없는 순수 HTML/CSS/JS.
@@ -48,12 +48,13 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 앱 | https://ezinbook.vercel.app |
+| 앱 | https://inbookclub.vercel.app · https://ezinbook.vercel.app |
 | GitHub | https://github.com/jsstory02/ezinbook |
 | Supabase 프로젝트 | `ezinbook` · ref `lijwolhwjbbsokodzrzm` · 리전 ap-northeast-2(서울) |
 | API URL | https://lijwolhwjbbsokodzrzm.supabase.co |
 | Vercel | 프로젝트 `ezinbook` (무료 Hobby) |
 
+- 인터넷 서점(알라딘) 표지 검색은 Vercel 서버 함수(`api/book-search.js`)로 동작합니다. GitHub Pages 미러에는 서버 함수가 없어 그 버튼만 동작하지 않습니다.
 - Supabase **anon(public) 키만** `app.js`의 `CFG`에 들어 있습니다. `service_role` 키는 어디에도 없습니다.
 - 반 코드: 대방 `DB7H2K` · 온라인 `ON4M9P` · 사기꾼 `SG6T3R` (반 화면에서 새 코드로 바꿀 수 있습니다)
 
