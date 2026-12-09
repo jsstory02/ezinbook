@@ -1611,11 +1611,15 @@ async function classRoster(body, cls) {
 }
 
 async function classQuiz(body, cls) {
-  const [quizzes, lookup] = await Promise.all([
+  const [quizzes, lookup, allHistory] = await Promise.all([
     rpc('quiz_list', targs()),
     rpc('quiz_lookup', { p_code: cls.join_code }),
+    rpc('quiz_history', targs()).catch(() => []),
   ]);
   const active = lookup && lookup.active;
+  const history = (allHistory || []).filter((h) => String(h.class_id) === String(cls.id));
+  const openBooks = {};          /* 책별 접힘 상태 (기본: 접힘) */
+
   body.innerHTML = `
     <div class="card tight" style="margin-bottom:14px">
       <div class="spread">
@@ -1632,27 +1636,75 @@ async function classQuiz(body, cls) {
         <span class="small muted">· ${active.status === 'waiting' ? '대기 중' : '진행 중'} · ${active.joined}명 참여</span></div>
         <a class="btn primary" href="#/teacher/quiz/${active.id}">이어서 진행 →</a>
       </div></div>` : ''}
-    <div class="stack">
-      ${quizzes.map((q) => `
-        <div class="card tight">
-          <div class="spread">
-            <div>
-              <b>${esc(q.title)}</b>
-              <div class="small muted">${q.book_title ? esc(q.book_title) + ' · ' : ''}문제 ${q.question_count}개 ${q.mine ? '· 내가 만든 퀴즈' : '· 함께 쓰는 퀴즈'}</div>
-            </div>
-            <button class="btn sm gold" data-start="${q.id}">이 반에서 시작</button>
-          </div>
-        </div>`).join('') || `<div class="empty"><span class="ico">⚡</span>퀴즈가 없어요. <a href="#/teacher/quizzes">하나 만들어 보세요.</a></div>`}
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="row wrap" style="gap:8px;align-items:center">
+        <div class="searchbox" style="flex:1;min-width:200px;max-width:420px"><input id="cq-q" placeholder="책 제목·퀴즈 제목으로 검색" autocomplete="off"></div>
+        <button type="button" class="btn sm ghost hide" id="cq-toggle-all">모두 펼치기</button>
+      </div>
+      <div class="small muted" id="cq-count" style="margin-top:8px"></div>
+    </div>
+    <div class="stack" id="cq-list"></div>
+    <div class="card flat" style="margin-top:16px">
+      <div class="spread" style="margin-bottom:8px"><h3 style="margin:0">🏁 이 반의 지난 퀴즈</h3>
+        <span class="small muted" id="cq-hcount">끝난 퀴즈 ${history.length}개</span></div>
+      <div class="stack" id="cq-history"></div>
     </div>`;
 
-  $$('[data-start]', body).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('지금 이 반에서 퀴즈를 시작할까요? (이전 진행 중인 퀴즈는 종료됩니다)')) return;
-    busy(b, true);
-    try {
-      const s = await rpc('quiz_start', targs({ p_class_id: cls.id, p_quiz_id: b.dataset.start }));
-      location.hash = `#/teacher/quiz/${s.id}`;
-    } catch (e) { toast(e.message, 'err'); busy(b, false); }
-  }));
+  const drawQuizzes = (term) => {
+    const q = String(term || '').trim();
+    const box = $('#cq-list', body);
+    const btnAll = $('#cq-toggle-all', body);
+    const cnt = $('#cq-count', body);
+    if (q) {
+      const list = quizzes.filter((x) => quizHit(x, q));
+      box.innerHTML = list.map((x) => quizRowHTML(x, {
+        classes: [{ id: cls.id, name: cls.name }], showSelect: false, classId: cls.id, startLabel: '이 반에서 시작',
+      })).join('')
+        || `<div class="card empty"><span class="ico">🔍</span>‘${esc(q)}’에 맞는 퀴즈가 없어요. <a href="#/teacher/quizzes">퀴즈 만들기</a></div>`;
+      if (cnt) cnt.textContent = `${list.length}개 찾았어요 (전체 ${quizzes.length}개)`;
+      if (btnAll) btnAll.classList.add('hide');
+      bindQuizRows(box, { onDeleted: () => render() });
+      return;
+    }
+    const groups = quizBookGroups(quizzes);
+    const anyClosed = groups.some((g) => !openBooks[g.key]);
+    box.innerHTML = groups.length
+      ? quizBookListHTML(groups, openBooks, null, { classId: cls.id, showSelect: false, startLabel: '이 반에서 시작' })
+      : `<div class="card empty"><span class="ico">⚡</span>퀴즈가 없어요. <a href="#/teacher/quizzes">하나 만들어 보세요.</a></div>`;
+    if (cnt) cnt.textContent = `퀴즈 ${quizzes.length}개 · 책 ${groups.length}권 — 책을 눌러 펼친 뒤 이 반에서 시작하세요.`;
+    if (btnAll) {
+      btnAll.classList.toggle('hide', !groups.length);
+      btnAll.textContent = anyClosed ? '모두 펼치기' : '모두 접기';
+    }
+    bindQuizRows(box, { onDeleted: () => render() });
+    $$('[data-qbook]', box).forEach((n) => n.addEventListener('click', () => {
+      const k = n.dataset.qbook;
+      openBooks[k] = !openBooks[k];
+      drawQuizzes('');
+    }));
+  };
+
+  const drawHistory = () => {
+    const box = $('#cq-history', body);
+    box.innerHTML = history.map(quizHistoryRowHTML).join('')
+      || '<div class="small muted">이 반에서 끝난 퀴즈가 아직 없어요.</div>';
+    const cnt = $('#cq-hcount', body);
+    if (cnt) cnt.textContent = `끝난 퀴즈 ${history.length}개`;
+    bindQuizHistory(box, history, drawHistory);
+  };
+
+  drawQuizzes('');
+  drawHistory();
+
+  const qInput = $('#cq-q', body);
+  if (qInput) qInput.addEventListener('input', debounce((e) => drawQuizzes(e.target.value), 140));
+  const btnAll = $('#cq-toggle-all', body);
+  if (btnAll) btnAll.addEventListener('click', () => {
+    const groups = quizBookGroups(quizzes);
+    const anyClosed = groups.some((g) => !openBooks[g.key]);
+    groups.forEach((g) => { openBooks[g.key] = anyClosed; });
+    drawQuizzes('');
+  });
 }
 
 function classAnthologyTab(body, cls) {
@@ -2176,6 +2228,15 @@ async function viewBook(bookId) {
   const b = detail.book;
   const mats = detail.materials || [];
 
+  /* 이 책에 연결된 퀴즈 — 반을 골라 바로 시작 */
+  let bookQuizzes = [];
+  let quizClasses = [];
+  try {
+    const [allQuizzes, clsList] = await Promise.all([rpc('quiz_list', targs()), rpc('class_list', targs())]);
+    bookQuizzes = (allQuizzes || []).filter((x) => String(x.book_id || '') === String(b.id));
+    quizClasses = clsList || [];
+  } catch (e) { bookQuizzes = []; }
+
   const matHtml = mats.map((m) => `
     <div class="card tight" style="margin-bottom:10px">
       <div class="spread" style="align-items:flex-start">
@@ -2231,7 +2292,21 @@ async function viewBook(bookId) {
       ${matHtml || `<div class="empty"><span class="ico">📎</span>아직 자료가 없어요. 수업 PPT·활동지 링크나 파일을 붙여 두세요.</div>`}
     </div>
 
+    <div class="card" style="margin-top:16px">
+      <div class="spread" style="margin-bottom:12px">
+        <h3 style="margin:0">⚡ 이 책의 퀴즈</h3>
+        <a class="btn sm ghost" href="#/teacher/quizzes">퀴즈 전체 보기</a>
+      </div>
+      <div class="stack" id="book-quiz">
+        ${bookQuizzes.length
+          ? bookQuizzes.map((x) => quizRowHTML(x, { classes: quizClasses, thumb: false, showBook: false, startLabel: '이 반에서 퀴즈 시작' })).join('')
+          : `<div class="empty"><span class="ico">⚡</span>이 책에 연결된 퀴즈가 아직 없어요. <a href="#/teacher/quizzes">퀴즈 만들기</a>에서 이 책을 골라 만들 수 있어요.</div>`}
+      </div>
+    </div>
+
     ${bookWritingsHTML(b.id, bookWritings)}`;
+
+  bindQuizRows($('#book-quiz'), { onDeleted: () => render() });
 
   const editBookBtn = $('#edit-book');
   if (editBookBtn) editBookBtn.addEventListener('click', () => {
@@ -2415,6 +2490,127 @@ function openMaterialModal(bookId, material) {
 /* ============================================================
    QUIZZES (list + create)
    ============================================================ */
+/* ---------- 퀴즈 목록 공통: 검색 · 책별 묶기 · 결과 기록 ---------- */
+function quizHit(x, term) {
+  const q = String(term || '').trim().toLowerCase();
+  if (!q) return true;
+  return String(x.title || '').toLowerCase().includes(q)
+    || String(x.book_title || '').toLowerCase().includes(q);
+}
+function quizBookGroups(quizzes) {
+  const map = new Map();
+  (quizzes || []).forEach((x) => {
+    const key = x.book_id ? String(x.book_id) : '__none';
+    if (!map.has(key)) map.set(key, { key, title: x.book_title || '책 미지정', cover: x.cover_url || '', items: [] });
+    const g = map.get(key);
+    if (!g.cover && x.cover_url) g.cover = x.cover_url;
+    g.items.push(x);
+  });
+  return Array.from(map.values()).sort((a, b) => (b.items.length - a.items.length) || a.title.localeCompare(b.title, 'ko'));
+}
+function quizRowHTML(x, opts) {
+  const o = opts || {};
+  const showBook = o.showBook !== false;
+  return `
+    <div class="card tight">
+      <div class="spread wrap" style="gap:10px">
+        <div style="display:flex;gap:12px;align-items:center;min-width:0">
+          ${o.thumb === false ? '' : (x.cover_url
+            ? `<img src="${esc(x.cover_url)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:5px;flex:none">`
+            : `<div style="width:44px;height:58px;border-radius:5px;background:var(--ivory-2);display:grid;place-items:center;flex:none">⚡</div>`)}
+          <div style="min-width:0">
+            <b style="word-break:keep-all">${esc(x.title)}</b>
+            <div class="small muted">${showBook && x.book_title ? esc(x.book_title) + ' · ' : ''}문제 ${x.question_count}개 · ${x.mine ? '내 퀴즈' : '함께 쓰는 퀴즈'}</div>
+          </div>
+        </div>
+        <div class="row wrap" style="gap:8px">
+          ${o.showSelect === false
+            ? `<input type="hidden" data-class-for="${x.id}" value="${esc(o.classId || '')}">`
+            : `<select data-class-for="${x.id}" style="width:auto;min-width:130px">
+            ${(o.classes || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+          </select>`}
+          <button class="btn sm gold" data-run="${x.id}">${o.startLabel || '시작'}</button>
+          ${x.mine ? `<button class="btn sm ghost" data-delq="${x.id}" data-title="${esc(x.title)}" style="color:var(--rose)">삭제</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+function bindQuizRows(root, opts) {
+  const o = opts || {};
+  if (!root) return;
+  $$('[data-run]', root).forEach((b) => b.addEventListener('click', async () => {
+    const qid = b.dataset.run;
+    const sel = root.querySelector(`[data-class-for="${qid}"]`);
+    if (!sel || !sel.value) { toast('먼저 반을 골라 주세요.', 'err'); return; }
+    if (!confirm('지금 이 반에서 퀴즈를 시작할까요? (이전 진행 중인 퀴즈는 종료됩니다)')) return;
+    busy(b, true);
+    try {
+      const s = await rpc('quiz_start', targs({ p_class_id: sel.value, p_quiz_id: qid }));
+      location.hash = `#/teacher/quiz/${s.id}`;
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+  $$('[data-delq]', root).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`'${b.dataset.title || '퀴즈'}'를 지울까요? (진행했던 결과 기록은 그대로 남습니다)`)) return;
+    busy(b, true);
+    try {
+      await rpc('quiz_delete', targs({ p_quiz_id: b.dataset.delq }));
+      toast('지웠어요');
+      if (o.onDeleted) o.onDeleted(b.dataset.delq); else render();
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+}
+function quizHistoryRowHTML(h) {
+  return `
+    <div class="card tight">
+      <div class="spread wrap" style="gap:8px">
+        <div style="min-width:0">
+          <b style="word-break:keep-all">${esc(h.title)}</b>
+          <div class="small muted">${esc(h.class_name || '')} · ${fmtDate(h.ended_at || h.created_at)} · ${h.question_count}문항 · ${h.players}명</div>
+        </div>
+        <div class="row wrap" style="gap:8px">
+          <span class="tag gold">최고 ${h.top_score}점</span>
+          <span class="tag">평균 ${h.avg_score}점</span>
+          <a class="btn sm ghost" href="#/teacher/quiz/${h.id}">결과 보기 →</a>
+          <button class="btn sm ghost" data-delsess="${h.id}" data-title="${esc(h.title)}" style="color:var(--rose)">삭제</button>
+        </div>
+      </div>
+    </div>`;
+}
+function bindQuizHistory(root, rows, onChange) {
+  if (!root) return;
+  $$('[data-delsess]', root).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`'${b.dataset.title}' 퀴즈 기록을 지울까요?\n참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)`)) return;
+    busy(b, true);
+    try {
+      await rpc('quiz_session_delete', targs({ p_session_id: b.dataset.delsess }));
+      toast('퀴즈 기록을 지웠어요');
+      const i = rows.findIndex((x) => String(x.id) === String(b.dataset.delsess));
+      if (i >= 0) rows.splice(i, 1);
+      onChange();
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+}
+/* 책별로 접힌 퀴즈 목록을 그린다. term이 있으면 맞는 퀴즈만 펼쳐 보여 준다. */
+function quizBookListHTML(groups, openBooks, classes, opts) {
+  const o = opts || {};
+  return groups.map((g) => {
+    const isOpen = !!openBooks[g.key];
+    const nQ = g.items.reduce((a, x) => a + (Number(x.question_count) || 0), 0);
+    return `
+      <section class="bookgroup">
+        <header class="bg-head" data-qbook="${esc(g.key)}" style="cursor:pointer">
+          <span class="bg-cover">${g.cover ? `<img src="${esc(g.cover)}" alt="" loading="lazy">` : `<span class="ph">📕</span>`}</span>
+          <div class="bg-info">
+            <h3 style="margin:0">${esc(g.title)}</h3>
+            <div class="small muted">퀴즈 ${g.items.length < 10 ? '0' : ''}${g.items.length}개 · 문제 ${nQ}개</div>
+          </div>
+          <button type="button" class="btn sm ghost">${isOpen ? '접기 ▴' : '펼치기 ▾'}</button>
+        </header>
+        ${isOpen ? `<div class="bg-body" data-qbookbody="${esc(g.key)}">${g.items.map((x) => quizRowHTML(x, { classes, showBook: false, thumb: false, startLabel: o.startLabel, showSelect: o.showSelect, classId: o.classId })).join('')}</div>` : ''}
+      </section>`;
+  }).join('');
+}
+
 async function viewQuizzes(query) {
   renderTopbar('quizzes');
   const [quizzes, classes, books, history] = await Promise.all([
@@ -2427,7 +2623,10 @@ async function viewQuizzes(query) {
       <button class="btn primary" id="new-quiz">+ 새 퀴즈 만들기</button>
     </div>
     <div class="card tight" style="margin-bottom:14px">
-      <div class="searchbox" style="max-width:420px"><input id="quiz-q" placeholder="책 제목·퀴즈 제목으로 검색" autocomplete="off"></div>
+      <div class="row wrap" style="gap:8px;align-items:center">
+        <div class="searchbox" style="max-width:420px;flex:1;min-width:200px"><input id="quiz-q" placeholder="책 제목·퀴즈 제목으로 검색" autocomplete="off"></div>
+        <button class="btn sm ghost hide" id="quiz-toggle-all">모두 펼치기</button>
+      </div>
       <div class="small muted" id="quiz-qcount" style="margin-top:8px"></div>
     </div>
     <div class="stack" id="quiz-list"></div>
@@ -2446,87 +2645,47 @@ async function viewQuizzes(query) {
       </ol>
     </div>`;
 
-  /* --- 퀴즈 목록: 책 제목·퀴즈 제목으로 실시간 거르기 --- */
-  const drawQuizzes = (term) => {
-    const q = String(term || '').trim().toLowerCase();
-    const list = quizzes.filter((x) => !q
-      || String(x.title || '').toLowerCase().includes(q)
-      || String(x.book_title || '').toLowerCase().includes(q));
-    const box = $('#quiz-list');
-    box.innerHTML = list.map((x) => `
-        <div class="card tight">
-          <div class="spread">
-            <div style="display:flex;gap:12px;align-items:center;min-width:0">
-              ${x.cover_url ? `<img src="${esc(x.cover_url)}" alt="" style="width:44px;height:58px;object-fit:cover;border-radius:5px;flex:none">` : `<div style="width:44px;height:58px;border-radius:5px;background:var(--ivory-2);display:grid;place-items:center;flex:none">⚡</div>`}
-              <div style="min-width:0">
-                <b style="word-break:keep-all">${esc(x.title)}</b>
-                <div class="small muted">${x.book_title ? esc(x.book_title) + ' · ' : ''}문제 ${x.question_count}개 · ${x.mine ? '내 퀴즈' : '함께 쓰는 퀴즈'}</div>
-              </div>
-            </div>
-            <div class="row wrap">
-              <select data-class-for="${x.id}" style="width:auto;min-width:130px">
-                ${classes.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-              </select>
-              <button class="btn sm gold" data-run="${x.id}">시작</button>
-              ${x.mine ? `<button class="btn sm ghost" data-delq="${x.id}" style="color:var(--rose)">삭제</button>` : ''}
-            </div>
-          </div>
-        </div>`).join('')
-      || `<div class="card empty"><span class="ico">${q ? '🔍' : '⚡'}</span>${q ? '찾는 퀴즈가 없어요.' : '아직 퀴즈가 없어요. <b>새 퀴즈 만들기</b>로 하나 만들어 보세요.'}</div>`;
-    const cnt = $('#quiz-qcount');
-    if (cnt) cnt.textContent = q ? `${list.length}개 찾았어요 (전체 ${quizzes.length}개)` : `퀴즈 ${quizzes.length}개`;
-    bindQuizList(box);
-  };
+  const openBooks = {};          /* 책별 접힘 상태 (기본: 접힘) */
 
-  const bindQuizList = (root) => {
-    $$('[data-run]', root).forEach((b) => b.addEventListener('click', async () => {
-      const qid = b.dataset.run;
-      const sel = document.querySelector(`[data-class-for="${qid}"]`);
-      if (!sel || !sel.value) { toast('먼저 반을 골라 주세요.', 'err'); return; }
-      busy(b, true);
-      try {
-        const s = await rpc('quiz_start', targs({ p_class_id: sel.value, p_quiz_id: qid }));
-        location.hash = `#/teacher/quiz/${s.id}`;
-      } catch (e) { toast(e.message, 'err'); busy(b, false); }
-    }));
-    $$('[data-delq]', root).forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('이 퀴즈를 지울까요?')) return;
-      try { await rpc('quiz_delete', targs({ p_quiz_id: b.dataset.delq })); toast('지웠어요'); render(); }
-      catch (e) { toast(e.message, 'err'); }
+  const drawQuizzes = (term) => {
+    const q = String(term || '').trim();
+    const box = $('#quiz-list');
+    const btnAll = $('#quiz-toggle-all');
+    const cnt = $('#quiz-qcount');
+    if (q) {
+      const list = quizzes.filter((x) => quizHit(x, q));
+      box.innerHTML = list.map((x) => quizRowHTML(x, { classes })).join('')
+        || `<div class="card empty"><span class="ico">🔍</span>‘${esc(q)}’에 맞는 퀴즈가 없어요.</div>`;
+      if (cnt) cnt.textContent = `${list.length}개 찾았어요 (전체 ${quizzes.length}개)`;
+      if (btnAll) btnAll.classList.add('hide');
+      bindQuizRows(box, { onDeleted: () => render() });
+      return;
+    }
+    const groups = quizBookGroups(quizzes);
+    const anyClosed = groups.some((g) => !openBooks[g.key]);
+    box.innerHTML = groups.length
+      ? quizBookListHTML(groups, openBooks, classes)
+      : `<div class="card empty"><span class="ico">⚡</span>아직 퀴즈가 없어요. <b>새 퀴즈 만들기</b>로 하나 만들어 보세요.</div>`;
+    if (cnt) cnt.textContent = `퀴즈 ${quizzes.length}개 · 책 ${groups.length}권 — 책을 눌러 펼쳐 보세요.`;
+    if (btnAll) {
+      btnAll.classList.toggle('hide', !groups.length);
+      btnAll.textContent = anyClosed ? '모두 펼치기' : '모두 접기';
+    }
+    bindQuizRows(box, { onDeleted: () => render() });
+    $$('[data-qbook]', box).forEach((n) => n.addEventListener('click', () => {
+      const k = n.dataset.qbook;
+      openBooks[k] = !openBooks[k];
+      drawQuizzes('');
     }));
   };
 
   /* --- 지난 퀴즈 결과: 회차별 삭제 --- */
-  const drawHistory = (rows) => {
+  const drawHistory = () => {
     const box = $('#quiz-history');
-    box.innerHTML = rows.map((h) => `
-        <div class="card tight">
-          <div class="spread wrap" style="gap:8px">
-            <div style="min-width:0">
-              <b style="word-break:keep-all">${esc(h.title)}</b>
-              <div class="small muted">${esc(h.class_name || '')} · ${fmtDate(h.ended_at || h.created_at)} · ${h.question_count}문항 · ${h.players}명</div>
-            </div>
-            <div class="row wrap" style="gap:8px">
-              <span class="tag gold">최고 ${h.top_score}점</span>
-              <span class="tag">평균 ${h.avg_score}점</span>
-              <a class="btn sm ghost" href="#/teacher/quiz/${h.id}">결과 보기 →</a>
-              <button class="btn sm ghost" data-delsess="${h.id}" data-title="${esc(h.title)}" style="color:var(--rose)">삭제</button>
-            </div>
-          </div>
-        </div>`).join('') || '<div class="small muted">아직 끝난 퀴즈가 없어요.</div>';
+    box.innerHTML = history.map(quizHistoryRowHTML).join('') || '<div class="small muted">아직 끝난 퀴즈가 없어요.</div>';
     const cnt = $('#quiz-hcount');
-    if (cnt) cnt.textContent = `끝난 퀴즈 ${rows.length}개`;
-    $$('[data-delsess]', box).forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm(`'${b.dataset.title}' 퀴즈 기록을 지울까요?\n참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)`)) return;
-      busy(b, true);
-      try {
-        await rpc('quiz_session_delete', targs({ p_session_id: b.dataset.delsess }));
-        toast('퀴즈 기록을 지웠어요');
-        const i = history.findIndex((x) => String(x.id) === String(b.dataset.delsess));
-        if (i >= 0) history.splice(i, 1);
-        drawHistory(history);
-      } catch (e) { toast(e.message, 'err'); busy(b, false); }
-    }));
+    if (cnt) cnt.textContent = `끝난 퀴즈 ${history.length}개`;
+    bindQuizHistory(box, history, drawHistory);
   };
 
   drawQuizzes('');
@@ -2534,6 +2693,13 @@ async function viewQuizzes(query) {
 
   const qInput = $('#quiz-q');
   if (qInput) qInput.addEventListener('input', debounce((e) => drawQuizzes(e.target.value), 140));
+  const btnAll = $('#quiz-toggle-all');
+  if (btnAll) btnAll.addEventListener('click', () => {
+    const groups = quizBookGroups(quizzes);
+    const anyClosed = groups.some((g) => !openBooks[g.key]);
+    groups.forEach((g) => { openBooks[g.key] = anyClosed; });
+    drawQuizzes('');
+  });
   $('#new-quiz').addEventListener('click', () => openQuizBuilder(books, classes, query));
 }
 
@@ -2711,8 +2877,10 @@ async function viewQuizRun(sessionId) {
   renderTopbar('quizzes');
   const root = $('#view');
   let lastState = null;
+  let gone = false;   /* 기록을 지운 뒤에는 폴링으로 다시 그리지 않는다 */
 
   const draw = (st) => {
+    if (gone) return;
     lastState = st;
     const s = st.session;
     const q = st.question || { q: '', choices: [] };
@@ -2762,7 +2930,8 @@ async function viewQuizRun(sessionId) {
             <div class="row wrap" style="margin-top:16px">
               ${s.status === 'running' && !s.reveal ? `<button class="btn gold" id="q-reveal">정답 공개</button>` : ''}
               ${s.status === 'running' ? `<button class="btn primary" id="q-next">${s.current_index + 1 >= s.question_count ? '퀴즈 끝내기' : '다음 문제 →'}</button>` : ''}
-              ${s.status === 'ended' ? `<a class="btn" href="#/teacher/quizzes">퀴즈 목록으로</a>` : `<button class="btn ghost" id="q-end" style="color:var(--rose)">종료</button>`}
+              ${s.status === 'ended' ? `<a class="btn" href="#/teacher/quizzes">퀴즈 목록으로</a>
+                <button class="btn ghost" id="q-delsess" style="color:var(--rose)">이 기록 삭제</button>` : `<button class="btn ghost" id="q-end" style="color:var(--rose)">종료</button>`}
             </div>
           `}
         </div>
@@ -2793,10 +2962,20 @@ async function viewQuizRun(sessionId) {
       if (!confirm('퀴즈를 지금 끝낼까요?')) return;
       await advance(sessionId, 'end'); await tick();
     });
+    bind('q-delsess', async () => {
+      if (!confirm(`'${s.title}' 퀴즈 기록을 지울까요?\n참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)`)) return;
+      try {
+        await rpc('quiz_session_delete', targs({ p_session_id: sessionId }));
+        gone = true;
+        toast('퀴즈 기록을 지웠어요');
+        location.hash = '#/teacher/quizzes';
+      } catch (e) { toast(e.message, 'err'); }
+    });
   };
 
   let lastKey = '';
   const tick = async () => {
+    if (gone) return;
     try {
       const st = await rpc('quiz_state', targs({ p_session_id: sessionId }));
       const key = JSON.stringify(st, (k, v) => (k === 'last_seen' ? undefined : v));
