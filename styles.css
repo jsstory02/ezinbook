@@ -495,10 +495,11 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .print-area .shelf-head h2{font-size:21pt; margin:1mm 0 0}
   .print-area .shelf-rule{width:40mm; height:1px; background:#C59B48; margin:5mm auto}
   .print-area .shelf-note{font-size:9pt; color:#7A7A72}
-  .print-area .shelves{gap:7mm}
-  .print-area .shelf-items{gap:5mm; justify-content:center; align-items:flex-end}
-  .print-area .shelf-book{width:27mm}
-  .print-area .sb-cover{width:27mm; height:37mm; border-radius:1mm; box-shadow:0 1mm 2.5mm rgba(60,40,10,.3)}
+  .print-area .shelves{gap:6mm}
+  .print-area .shelf-items{gap:4mm; justify-content:center; align-items:flex-end}
+  .print-area .shelf-row{page-break-inside:avoid; margin-bottom:2mm}
+  .print-area .shelf-book{width:24mm}
+  .print-area .sb-cover{width:24mm; height:33mm; border-radius:1mm; box-shadow:0 1mm 2.5mm rgba(60,40,10,.3)}
   .print-area .sb-spine{font-size:7.5pt; padding:2mm 1.2mm; background:#9A7134}
   .print-area .shelf-board{height:2.6mm; border-radius:.6mm; margin-top:1.4mm; background:#A87C3C; box-shadow:0 1mm 2mm rgba(90,60,20,.3)}
   .print-area .sb-title{font-size:8pt; margin-top:1.6mm; line-height:1.25}

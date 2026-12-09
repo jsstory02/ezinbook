@@ -2695,11 +2695,17 @@ async function viewAnthology(query) {
     const data = await load();
     $('#a-preview-box').innerHTML = previewHtml(data);
   });
-  $('#a-print').addEventListener('click', async () => {
-    const data = await load();
-    if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); return; }
-    renderPrint(data);
-    window.print();
+  $('#a-print').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try {
+      const data = await load();
+      if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); busy(btn, false); return; }
+      renderPrint(data);
+      await waitForImages($('#print-area'));
+      window.print();
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
   });
   $('#a-epub').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -2856,6 +2862,21 @@ function previewHtml(data) {
     </div>`;
 }
 
+
+/* 인쇄 전에 표지 이미지가 다 그려질 때까지 기다립니다(빈 칸으로 찍히지 않게). */
+function waitForImages(root) {
+  const imgs = Array.from(root.querySelectorAll('img'));
+  const waits = imgs.map((img) => {
+    if (img.complete && img.naturalWidth) return Promise.resolve();
+    return new Promise((resolve) => {
+      img.addEventListener('load', resolve, { once: true });
+      img.addEventListener('error', resolve, { once: true });
+      setTimeout(resolve, 6000);
+    });
+  });
+  return Promise.all(waits).then(() => new Promise((r) => setTimeout(r, 150)));
+}
+
 function renderPrint(data) {
   const groups = groupEntries(data);
   const area = $('#print-area');
@@ -2873,7 +2894,7 @@ function renderPrint(data) {
       <div class="sub">${esc(data.teacher)} 선생님과 아이들</div>
       <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>인문고전 북클럽 · 이지쌤</div>
     </div>
-    ${shelfHTML(data)}
+    ${shelfHTML(data, { perRow: 4 })}
     <div class="toc">
       <h2>차례</h2>
       <div class="toc-sub">책 ${books.length}권 · 글 ${data.count}편</div>
@@ -3547,13 +3568,17 @@ async function viewStudentAnthology() {
       $('#sa-preview-box').innerHTML = previewHtml(data);
     } catch (e) { toast(e.message, 'err'); }
   });
-  $('#sa-print').addEventListener('click', async () => {
+  $('#sa-print').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    busy(btn, true);
     try {
       const data = await load();
-      if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); return; }
+      if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); busy(btn, false); return; }
       renderPrint(data);
+      await waitForImages($('#print-area'));
       window.print();
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (err) { toast(err.message, 'err'); }
+    busy(btn, false);
   });
   $('#sa-epub').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
