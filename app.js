@@ -2829,9 +2829,9 @@ function bookTocHTML(data, opts) {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
     return `<li class="toc-book">
       <div class="tb-t">${esc(b.title)} <span class="tb-n">${es.length}편</span></div>
-      <ul class="tb-list">
-        ${es.map((e) => `<li>${o.links ? `<a href="${esc(o.links(e))}">` : ''}<span class="tb-who">${esc(e.student_name)}</span><span class="tb-kind">${esc(e.kind || '')}</span><span class="tb-ex">${esc(tocExcerpt(e))}</span>${e.d ? `<span class="tb-date">${fmtDate(e.d)}</span>` : ''}${o.links ? '</a>' : ''}</li>`).join('')}
-      </ul>
+      <div class="tb-list">
+        ${es.map((e) => `<div class="tb-row">${o.links ? `<a href="${esc(o.links(e))}">` : ''}<span class="tb-who">${esc(e.student_name)}</span><span class="tb-kind">${esc(e.kind || '')}</span><span class="tb-ex">${esc(tocExcerpt(e))}</span>${e.d ? `<span class="tb-date">${fmtDate(e.d)}</span>` : ''}${o.links ? '</a>' : ''}</div>`).join('')}
+      </div>
     </li>`;
   }).join('');
 }

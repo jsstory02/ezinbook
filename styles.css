@@ -476,8 +476,8 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .toc-book:last-child{border-bottom:0}
 .tb-t{font-family:'Jua',sans-serif; font-size:15.5px; color:var(--navy); word-break:keep-all}
 .tb-n{font-family:'Gowun Dodum',sans-serif; font-size:12px; color:var(--muted); margin-left:5px}
-.tb-list{list-style:none; margin:5px 0 0; padding:0 0 0 2px; display:flex; flex-direction:column; gap:2px}
-.tb-list li{font-size:13px; color:var(--ink); word-break:keep-all; overflow-wrap:anywhere; display:flex; align-items:baseline; gap:6px}
+.tb-list{margin:5px 0 0; padding:0 0 0 2px}
+.tb-row{font-size:13px; color:var(--ink); word-break:keep-all; overflow-wrap:anywhere; display:flex; align-items:baseline; gap:6px; margin:1px 0}
 .tb-ex{flex:1; min-width:0; color:#5C5445; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tb-list a{color:inherit; text-decoration:none; display:flex; align-items:baseline; gap:6px; width:100%}
 .tb-who{color:var(--navy); font-weight:600}
@@ -514,7 +514,7 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .print-area .tb-t{font-size:11pt; color:#1B2A4A}
   .print-area .tb-n{font-size:8pt; color:#7A7364; margin-left:2mm}
   .print-area .tb-list{margin:1mm 0 0; padding-left:3mm; font-size:8.6pt; line-height:1.45}
-  .print-area .tb-list li{margin-bottom:.5mm; display:flex; align-items:baseline; gap:2mm; page-break-inside:avoid}
+  .print-area .tb-row{margin-bottom:.5mm; display:flex; align-items:baseline; gap:2mm}
   .print-area .tb-ex{flex:1; min-width:0; color:#5C5445; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .print-area .tb-who{color:#1B2A4A; font-weight:bold}
   .print-area .tb-who{flex:none; min-width:8mm}
