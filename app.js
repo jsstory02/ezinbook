@@ -2813,6 +2813,14 @@ function shelfHTML(data, opts) {
 }
 
 /* 도서별 차례 — 책 제목 아래에 그 책으로 쓴 아이들 글을 모아 보여 줍니다. */
+function tocExcerpt(e) {
+  const raw = (e.kind === '글쓰기' && (e.topic || '').trim())
+    ? e.topic
+    : String(e.content || '');
+  const s = raw.replace(/\s+/g, ' ').trim();
+  return s.length > 38 ? s.slice(0, 38) + '…' : s;
+}
+
 function bookTocHTML(data, opts) {
   const o = opts || {};
   const books = anthologyBooks(data).filter((b) => b.entries.length);
@@ -2820,10 +2828,10 @@ function bookTocHTML(data, opts) {
   return books.map((b) => {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
     return `<li class="toc-book">
-      <div class="tb-t">${esc(b.title)} <span class="tb-n">${es.length ? es.length + '편' : '글 없음'}</span></div>
-      ${es.length ? `<ul class="tb-list">
-        ${es.map((e) => `<li>${o.links ? `<a href="${esc(o.links(e))}">` : ''}<span class="tb-who">${esc(e.student_name)}</span><span class="tb-kind">${esc(e.kind || '')}</span>${e.d ? `<span class="tb-date">${fmtDate(e.d)}</span>` : ''}${e.kind === '글쓰기' && e.topic ? `<span class="tb-topic">${esc(e.topic)}</span>` : ''}${o.links ? '</a>' : ''}</li>`).join('')}
-      </ul>` : ''}
+      <div class="tb-t">${esc(b.title)} <span class="tb-n">${es.length}편</span></div>
+      <ul class="tb-list">
+        ${es.map((e) => `<li>${o.links ? `<a href="${esc(o.links(e))}">` : ''}<span class="tb-who">${esc(e.student_name)}</span><span class="tb-kind">${esc(e.kind || '')}</span><span class="tb-ex">${esc(tocExcerpt(e))}</span>${e.d ? `<span class="tb-date">${fmtDate(e.d)}</span>` : ''}${o.links ? '</a>' : ''}</li>`).join('')}
+      </ul>
     </li>`;
   }).join('');
 }
@@ -2835,7 +2843,7 @@ function previewHtml(data) {
     <div class="card">
       <div class="spread" style="margin-bottom:10px">
         <h3>${esc(data.title || data.class.name + ' 문집')}</h3>
-        <span class="tag gold">${data.count}편 · ${groups.length}명 · 책 ${books.length}권</span>
+        <span class="tag gold">${data.count}편 · ${groups.length}명 · 책 ${books.filter((b) => b.entries.length).length}권</span>
       </div>
       <div class="small muted" style="margin-bottom:14px">
         ${esc(data.class.name)} · ${esc(data.teacher)} 선생님
@@ -2885,6 +2893,7 @@ function renderPrint(data) {
     ? `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`
     : '한 해 동안';
   const books = anthologyBooks(data);
+  const booksWithWritings = books.filter((b) => b.entries.length);
   area.innerHTML = `
     <div class="p-title">
       <div class="sub">${esc(data.class.name)}</div>
@@ -2897,7 +2906,7 @@ function renderPrint(data) {
     ${shelfHTML(data, { perRow: 4 })}
     <div class="toc">
       <h2>차례</h2>
-      <div class="toc-sub">책 ${books.length}권 · 글 ${data.count}편</div>
+      <div class="toc-sub">책 ${booksWithWritings.length}권 · 글 ${data.count}편</div>
       <ol class="toc-books">${bookTocHTML(data)}</ol>
     </div>
     ${groups.map((g, gi) => `
@@ -3046,14 +3055,14 @@ p{margin:.5em 0;text-indent:0}
   });
   const tocHtml = xhead('차례') + `
 <div class="toc"><h2>차례</h2>
-<div class="note" style="color:#7A7A72;font-size:.88em;margin-bottom:1em">책 ${books.length}권 · 글 ${data.count}편</div>
+<div class="note" style="color:#7A7A72;font-size:.88em;margin-bottom:1em">책 ${books.filter((b) => b.entries.length).length}권 · 글 ${data.count}편</div>
 <ol class="toc-books">
 ${books.map((b) => {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
     return `<li class="toc-book">
   <div class="tb-t">${xesc(b.title)} <span class="tb-n">${es.length ? es.length + '편' : '글 없음'}</span></div>
   ${es.length ? `<ul class="tb-list">
-    ${es.map((e) => `<li><a href="${xesc(entryHref[e.id] || '#')}"><span class="tb-who">${xesc(e.student_name)}</span><span class="tb-kind">${xesc(e.kind || '')}</span>${e.d ? `<span class="tb-date">${xesc(fmtDate(e.d))}</span>` : ''}</a>${e.kind === '글쓰기' && e.topic ? `<span class="tb-topic">${xesc(e.topic)}</span>` : ''}</li>`).join('\n    ')}
+    ${es.map((e) => `<li><a href="${xesc(entryHref[e.id] || '#')}"><span class="tb-who">${xesc(e.student_name)}</span><span class="tb-kind">${xesc(e.kind || '')}</span>${e.d ? `<span class="tb-date">${xesc(fmtDate(e.d))}</span>` : ''}<span class="tb-ex">${xesc(tocExcerpt(e))}</span></a></li>`).join('\n    ')}
   </ul>` : ''}
 </li>`;
   }).join('\n')}
