@@ -2821,12 +2821,9 @@ function openStudentWithdraw() {
   modal(`
     <h2 style="margin-bottom:4px;color:#9A5A52">반에서 나갈까요?</h2>
     <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 로그아웃됩니다.</p>
-    <div class="card flat" style="background:#FBF1EF;border:1px solid #EEDBD7">
-      <label class="row" style="gap:8px;align-items:flex-start;cursor:pointer">
-        <input type="checkbox" id="wd-wr" style="margin-top:4px">
-        <span><b class="small">내가 쓴 질문·글도 함께 지우기</b>
-          <span class="small muted" style="display:block">체크하지 않으면 내 질문·글은 반에 그대로 남아요. 이름만 명단에서 빠지고, 퀴즈 참여 기록은 지워집니다.</span></span>
-      </label>
+    <div class="card flat" style="background:#EFF5EF;border:1px solid #D9E6D9">
+      <b class="small">내가 쓴 질문·글은 반에 그대로 남아요</b>
+      <span class="small muted" style="display:block">반 명단에서 이름이 빠지고 퀴즈 참여 기록만 지워지며, 내가 쓴 질문·글은 반에 그대로 남아요.</span>
     </div>
     <p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
@@ -2839,13 +2836,13 @@ function openStudentWithdraw() {
         busy(btn, true);
         try {
           const r = await rpc('student_withdraw', {
-            p_code: st.code, p_name: st.name, p_delete_writings: $('#wd-wr', wrap).checked,
+            p_code: st.code, p_name: st.name, p_delete_writings: false,
           });
           saveStudent(null);
           close();
-          toast(r.writings_deleted
-            ? `반에서 나갔어요 · 글 ${r.writings_deleted}편 정리`
-            : (r.writings_kept ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요` : '반에서 나갔어요'));
+          toast(r.writings_kept
+            ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요`
+            : '반에서 나갔어요');
           location.hash = '#/'; render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });

@@ -2534,3 +2534,48 @@ end $$;
 grant execute on function public.t_check(text, text) to anon;
 grant execute on function public.teacher_delete_account(text, text) to anon;
 grant execute on function public.student_withdraw(text, text, boolean) to anon;
+
+
+-- ============================================================
+-- 2026-12-09 (4) 학생이 반을 나가도 아이가 쓴 질문·글은 절대 지우지 않음
+--  (work/ijiinbook/migration-2026-12-09-4.sql)
+--  student_withdraw: p_delete_writings 값을 무시하고 항상 글 보관
+-- ============================================================
+-- ============================================================
+-- 2026-12-09 (4) 학생이 반을 나가도 글은 지우지 않음
+--  student_withdraw: p_delete_writings와 관계없이 글은 항상 보관,
+--  이름(명단)과 퀴즈 참여 기록만 정리
+-- ============================================================
+
+create or replace function public.student_withdraw(p_code text, p_name text, p_delete_writings boolean default false)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes; nm text; n_writings int; n_quizzes int;
+begin
+  c := public._class_by_code(p_code);
+  nm := trim(coalesce(p_name, ''));
+  if length(nm) < 1 then raise exception '이름을 입력해 주세요.' using errcode='P0001'; end if;
+  if not exists (select 1 from public.students where class_id = c.id and name = nm) then
+    raise exception '이 반 명단에서 내 이름을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  select count(*) into n_writings from public.writings where class_id = c.id and student_name = nm;
+  select count(*) into n_quizzes from public.quiz_players p
+    join public.quiz_sessions s on s.id = p.session_id
+   where s.class_id = c.id and p.name = nm;
+
+  -- 아이가 쓴 질문·글은 p_delete_writings 값과 관계없이 항상 보관합니다.
+  delete from public.quiz_answers a
+    using public.quiz_players p, public.quiz_sessions s
+   where a.player_id = p.id and p.session_id = s.id and s.class_id = c.id and p.name = nm;
+  delete from public.quiz_players p
+    using public.quiz_sessions s
+   where p.session_id = s.id and s.class_id = c.id and p.name = nm;
+  delete from public.students where class_id = c.id and name = nm;
+
+  return json_build_object('ok', true,
+    'writings_deleted', 0,
+    'writings_kept', n_writings,
+    'quiz_plays', n_quizzes);
+end $$;
+
+grant execute on function public.student_withdraw(text, text, boolean) to anon;
