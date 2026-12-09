@@ -2688,3 +2688,48 @@ grant execute on function public.class_list(text, text) to anon;
 grant execute on function public.class_create(text, text, text, text, text) to anon;
 grant execute on function public.class_update(text, text, uuid, text, text, text) to anon;
 grant execute on function public.quiz_session_delete(text, text, uuid) to anon;
+
+-- ============================================================
+-- 2026-12-09 (6) 읽은 책 수정에서 도서 연결(알라딘 표지 붙이기)
+--   teacher_book_update 에 p_book_id 를 더함 (없으면 지금 연결 유지)
+-- ============================================================
+
+
+drop function if exists public.teacher_book_update(text, text, uuid, text, date, text, boolean);
+
+create or replace function public.teacher_book_update(p_name text, p_code text, p_class_book_id uuid,
+  p_title text, p_read_on date, p_writing_topic text, p_archived boolean,
+  p_book_id uuid default null)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; cur public.class_books; nb uuid;
+begin
+  t := public.t_check(p_name, p_code);
+  select cb.* into cur from public.class_books cb join public.classes c on c.id = cb.class_id
+   where cb.id = p_class_book_id and c.teacher_id = t.id;
+  if cur.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if coalesce(trim(p_title), '') = '' then
+    raise exception '책 제목을 넣어 주세요.' using errcode='P0001';
+  end if;
+  nb := cur.book_id;
+  if p_book_id is not null then
+    if not exists (
+      select 1 from public.books b
+       where b.id = p_book_id
+         and (b.owner_teacher_id is null or b.owner_teacher_id = t.id or b.is_shared)
+    ) then
+      raise exception '연결할 책을 내 목록에서 찾을 수 없어요.' using errcode='P0001';
+    end if;
+    nb := p_book_id;
+  end if;
+  update public.class_books set
+    title = trim(p_title),
+    book_id = nb,
+    read_on = p_read_on,
+    writing_topic = coalesce(p_writing_topic, ''),
+    archived = coalesce(p_archived, false)
+  where id = p_class_book_id;
+  return json_build_object('id', p_class_book_id, 'archived', coalesce(p_archived, false), 'book_id', nb);
+end $$;
+
+grant execute on function public.teacher_book_update(text, text, uuid, text, date, text, boolean, uuid) to anon;

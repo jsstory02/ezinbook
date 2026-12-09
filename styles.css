@@ -429,6 +429,22 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .bs-info b{font-family:'Jua',sans-serif; font-weight:400; font-size:14.5px; color:var(--navy); line-height:1.3; word-break:keep-all}
 .bs-info .small{white-space:normal; word-break:keep-all}
 
+/* 반 읽은 책 추가/수정: 제목 자동 추천 · 표지 미리보기 */
+.bk-sug{margin:-4px 0 10px; display:flex; flex-direction:column; gap:5px; max-height:250px; overflow-y:auto}
+.bk-sug-item{
+  display:flex; gap:9px; align-items:center; text-align:left; width:100%;
+  background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:6px 9px; cursor:pointer
+}
+.bk-sug-item:hover{border-color:var(--gold); background:#FFFCF4}
+.bk-sug-empty{font-size:12.5px; color:var(--muted); background:var(--ivory-2); border:1px dashed var(--line); border-radius:12px; padding:9px 11px; line-height:1.55}
+.bk-bs{margin:0 0 10px; background:var(--ivory-2); border:1px solid var(--line); border-radius:14px; padding:10px 11px}
+.bk-cover-row{display:flex; gap:12px; align-items:flex-start; margin:2px 0 10px}
+.bk-cover{width:58px; height:82px; flex:none; border-radius:6px; overflow:hidden; background:#EFE7D6; display:grid; place-items:center; box-shadow:0 2px 8px rgba(27,42,74,.14)}
+.bk-cover img{width:100%; height:100%; object-fit:cover}
+.bk-cover .ph{font-size:22px}
+#bk-link-state{line-height:1.4}
+@media(max-width:520px){ .bk-cover{width:50px; height:71px} }
+
 /* 문집 미리보기: 책장 + 도서별 차례 */
 .preview-paper{background:#FFFDF8; border:1px solid var(--line); border-radius:18px; padding:16px; margin-bottom:18px}
 .p-shelf{
@@ -472,10 +488,12 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 
 .toc-sub{text-align:center; font-size:12.5px; color:var(--muted); margin:-4px 0 10px}
 .toc-books{list-style:none; margin:0; padding:0}
-.toc-book{padding:10px 0; border-bottom:1px dashed var(--line)}
+.toc-book{padding:9px 0; border-bottom:1px dashed var(--line)}
 .toc-book:last-child{border-bottom:0}
+.toc-book a{display:flex; align-items:baseline; gap:6px; color:inherit; text-decoration:none; width:100%}
 .tb-t{font-family:'Jua',sans-serif; font-size:15.5px; color:var(--navy); word-break:keep-all}
-.tb-n{font-family:'Gowun Dodum',sans-serif; font-size:12px; color:var(--muted); margin-left:5px}
+.tb-n{font-family:'Gowun Dodum',sans-serif; font-size:12px; color:var(--muted); margin-left:5px; flex:none}
+.tb-author{font-family:'Gowun Dodum',sans-serif; font-size:12px; color:#8A7F68; margin-left:2px}
 .tb-list{margin:5px 0 0; padding:0 0 0 2px}
 .tb-row{font-size:13px; color:var(--ink); word-break:keep-all; overflow-wrap:anywhere; display:flex; align-items:baseline; gap:6px; margin:1px 0}
 .tb-ex{flex:1; min-width:0; color:#5C5445; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -510,9 +528,10 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 
   .print-area .toc .toc-sub{font-size:8.5pt; margin:-3mm 0 4mm; text-align:center; color:#7A7364}
   .print-area .toc-books{list-style:none; padding:0; margin:0}
-  .print-area .toc-book{margin-bottom:3.6mm; border-bottom:.2mm dashed #DED2B8; padding-bottom:2mm}
+  .print-area .toc-book{margin-bottom:2.6mm; border-bottom:.2mm dashed #DED2B8; padding-bottom:1.4mm}
   .print-area .tb-t{font-size:11pt; color:#1B2A4A}
   .print-area .tb-n{font-size:8pt; color:#7A7364; margin-left:2mm}
+  .print-area .tb-author{font-size:8pt; color:#8A7F68; margin-left:2mm}
   .print-area .tb-list{margin:1mm 0 0; padding-left:3mm; font-size:8.6pt; line-height:1.45}
   .print-area .tb-row{margin-bottom:.5mm; display:flex; align-items:baseline; gap:2mm}
   .print-area .tb-ex{flex:1; min-width:0; color:#5C5445; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}

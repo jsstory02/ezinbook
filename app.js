@@ -876,16 +876,42 @@ async function classBooks(body, cls) {
   let catalog = [];
   try { catalog = await rpc('catalog', targs()); } catch (e) { catalog = []; }
 
+  /* 읽은 책 추가/수정 — 목록에서 찾아 고르거나, 인터넷 서점(알라딘)에서 표지·정보까지 가져옵니다. */
   const bookModal = (b) => {
     const isNew = !b;
+    const curCover = (!isNew && b.cover_url) ? b.cover_url : '';
     modal(`
       <h2 style="margin-bottom:2px">${isNew ? '읽은 책 추가' : '읽은 책 수정'}</h2>
-      <p class="small muted" style="margin-bottom:10px">${isNew ? '이 반이 읽은 책을 목록에 넣어요.' : '제목·읽은 날짜·글쓰기 주제를 고칠 수 있어요.'}</p>
-      <form id="bk-form">
+      <p class="small muted" style="margin-bottom:10px">${isNew
+        ? '이 반이 읽은 책을 목록에 넣어요. 제목을 치면 도서 목록에서 찾아 드리고, 없는 책은 인터넷 서점에서 표지까지 가져올 수 있어요.'
+        : '제목·읽은 날짜·글쓰기 주제를 고치고, 표지가 없으면 서점에서 찾아 붙일 수 있어요.'}</p>
+      <form id="bk-form" autocomplete="off">
         <label class="field"><span>책 제목</span>
-          <input name="title" required list="bk-titles" value="${isNew ? '' : esc(b.title || '')}" placeholder="도서 목록에 있는 책은 제목을 치면 표지도 함께 붙어요">
+          <input name="title" required autocomplete="off" value="${isNew ? '' : esc(b.title || '')}" placeholder="책 제목을 한 글자라도 치면 목록에서 찾아 드려요">
         </label>
-        <datalist id="bk-titles">${catalog.map((c) => `<option value="${esc(c.title)}"></option>`).join('')}</datalist>
+        <div class="bk-sug hide" id="bk-sug"></div>
+        <div class="row wrap" style="gap:8px;align-items:center;margin:-2px 0 10px">
+          <button type="button" class="btn sm gold" id="bk-bs-open">🔍 인터넷 서점에서 표지·정보 찾기</button>
+          <span class="tiny muted" id="bk-link-state"></span>
+        </div>
+        <div class="bk-bs hide" id="bk-bs">
+          <div class="row wrap" style="gap:6px">
+            <input class="grow" id="bk-bs-q" placeholder="서점에서 찾을 책 제목" autocomplete="off" style="min-width:0">
+            <button type="button" class="btn sm" id="bk-bs-go">찾기</button>
+          </div>
+          <div class="bs-results" id="bk-bs-out"></div>
+          <p class="tiny muted" style="margin:6px 0 0">알라딘 검색 결과예요. 책을 누르면 제목·지은이·출판사·표지가 채워집니다.</p>
+        </div>
+        <div class="bk-cover-row">
+          <div class="bk-cover" id="bk-cover">${curCover ? `<img src="${esc(curCover)}" alt="">` : '<span class="ph">📕</span>'}</div>
+          <div class="grow" style="min-width:0">
+            <div class="row wrap" style="gap:10px">
+              <label class="field" style="flex:1;min-width:110px"><span>지은이</span><input name="author" value="${isNew ? '' : esc(b.author || '')}"></label>
+              <label class="field" style="flex:1;min-width:110px"><span>출판사</span><input name="publisher" value="${isNew ? '' : esc(b.publisher || '')}"></label>
+            </div>
+            <label class="field" style="margin-top:0"><span>표지 이미지 주소</span><input name="cover_url" value="${esc(curCover)}" placeholder="https://..."></label>
+          </div>
+        </div>
         <div class="row wrap" style="gap:10px">
           <label class="field" style="flex:1;min-width:140px"><span>읽은 날짜</span>
             <input type="date" name="read_on" value="${b && b.read_on ? String(b.read_on).slice(0, 10) : ''}">
@@ -901,32 +927,225 @@ async function classBooks(body, cls) {
       </form>`, {
       onMount(wrap, close) {
         const f = $('#bk-form', wrap);
+        const titleEl = f.title;
+        const sug = $('#bk-sug', wrap);
+        const bs = $('#bk-bs', wrap);
+        const bsOut = $('#bk-bs-out', wrap);
+        const linkEl = $('#bk-link-state', wrap);
+        // bookId: 이 반 책에 연결된 도서 목록 책 / picked: 서점에서 고른 책 정보
+        const state = { bookId: (!isNew && b.book_id) ? b.book_id : null, picked: null };
+        const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+
+        const setCover = (url) => {
+          f.cover_url.value = url || '';
+          $('#bk-cover', wrap).innerHTML = url
+            ? `<img src="${esc(url)}" alt="">`
+            : '<span class="ph">📕</span>';
+        };
+        const fillFrom = (o) => {
+          if (o.title != null) titleEl.value = o.title;
+          if (o.author != null) f.author.value = o.author || '';
+          if (o.publisher != null) f.publisher.value = o.publisher || '';
+          if (o.cover != null) setCover(o.cover);
+        };
+        const markLink = () => {
+          if (state.bookId) {
+            const c = catalog.find((x) => String(x.id) === String(state.bookId));
+            linkEl.textContent = (c && c.cover_url) ? '✅ 도서 목록의 책 · 표지 있음' : '✅ 도서 목록의 책';
+          } else if (state.picked) {
+            linkEl.textContent = '저장하면 내 목록(목록외도서)에 이 책도 함께 넣어요';
+          } else {
+            linkEl.textContent = '';
+          }
+        };
+
+        /* 제목을 칠 때만 도서 목록에서 찾아 추천 */
+        const drawSug = () => {
+          const q = titleEl.value.trim();
+          if (!q) { sug.classList.add('hide'); sug.innerHTML = ''; return; }
+          const nq = norm(q);
+          const hits = catalog
+            .filter((c) => norm(c.title).includes(nq))
+            .sort((a, b2) => {
+              const A = norm(a.title).startsWith(nq) ? 0 : 1;
+              const B = norm(b2.title).startsWith(nq) ? 0 : 1;
+              if (A !== B) return A - B;
+              const d = norm(a.title).length - norm(b2.title).length;
+              if (d) return d;
+              return String(a.title).localeCompare(String(b2.title), 'ko');
+            })
+            .slice(0, 6);
+          if (!hits.length) {
+            sug.innerHTML = `<div class="bk-sug-empty">도서 목록에 '${esc(q)}'가 들어간 책이 없어요.<br>없는 책은 위의 <b>🔍 인터넷 서점에서 표지·정보 찾기</b>로 표지까지 가져올 수 있어요.</div>`;
+            sug.classList.remove('hide');
+            return;
+          }
+          sug.innerHTML = hits.map((c, i) => `
+            <button type="button" class="bk-sug-item" data-sug="${i}">
+              <span class="bs-cover">${c.cover_url ? `<img src="${esc(c.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+              <span class="bs-info"><b>${esc(c.title)}</b>
+                <span class="small muted">${esc(c.author || '지은이 미상')}${c.publisher ? ' · ' + esc(c.publisher) : ''}${c.stage ? ' · ' + esc(c.stage) : ''}</span>
+              </span>
+              <span class="tiny muted">${c.cover_url ? '표지 있음' : ''}</span>
+            </button>`).join('');
+          sug.classList.remove('hide');
+          $$('[data-sug]', sug).forEach((el) => el.addEventListener('click', () => {
+            const c = hits[Number(el.dataset.sug)];
+            state.bookId = c.id;
+            state.picked = null;
+            fillFrom({ title: c.title, author: c.author, publisher: c.publisher, cover: c.cover_url || '' });
+            sug.classList.add('hide');
+            markLink();
+            toast('도서 목록의 책을 골랐어요');
+          }));
+        };
+
+        titleEl.addEventListener('input', () => {
+          state.bookId = null;
+          if (state.picked && titleEl.value.trim() !== state.picked.title) state.picked = null;
+          markLink();
+          drawSug();
+        });
+        titleEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') sug.classList.add('hide'); });
+
+        /* 인터넷 서점(알라딘) 검색 */
+        $('#bk-bs-open', wrap).addEventListener('click', () => {
+          bs.classList.toggle('hide');
+          sug.classList.add('hide');
+          if (!bs.classList.contains('hide')) {
+            const q = $('#bk-bs-q', wrap);
+            if (!q.value.trim()) q.value = titleEl.value.trim();
+            setTimeout(() => q.focus(), 40);
+          }
+        });
+
+        const searchBook = async () => {
+          const qEl = $('#bk-bs-q', wrap);
+          const term = qEl.value.trim();
+          if (!term) { qEl.focus(); return; }
+          bsOut.innerHTML = '<div class="small muted" style="padding:8px 2px">서점에서 찾는 중…</div>';
+          try {
+            const r = await fetch('/api/book-search?q=' + encodeURIComponent(term));
+            if (!r.ok) throw new Error('검색 서버 응답 ' + r.status);
+            const data = await r.json();
+            const found = (data && data.results) || [];
+            if (!found.length) {
+              bsOut.innerHTML = '<div class="small muted" style="padding:8px 2px">찾는 책이 없어요. 제목을 짧게 넣어 보세요.</div>';
+              return;
+            }
+            bsOut.innerHTML = found.map((bk, i) => `
+              <button type="button" class="bs-item" data-bspick="${i}">
+                <span class="bs-cover">${bk.cover ? `<img src="${esc(bk.cover)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+                <span class="bs-info"><b>${esc(bk.title)}</b>
+                  <span class="small muted">${esc(bk.author || '')}${bk.publisher ? ' · ' + esc(bk.publisher) : ''}${bk.pubdate ? ' · ' + esc(bk.pubdate) : ''}</span>
+                </span>
+                <span class="btn sm ghost">고르기</span>
+              </button>`).join('');
+            $$('[data-bspick]', bsOut).forEach((btn) => btn.addEventListener('click', () => {
+              const bk = found[Number(btn.dataset.bspick)];
+              state.bookId = null;
+              state.picked = bk;
+              fillFrom({ title: bk.title, author: bk.author, publisher: bk.publisher, cover: bk.cover || '' });
+              bs.classList.add('hide');
+              markLink();
+              toast('서점 정보를 넣었어요');
+            }));
+          } catch (e) {
+            bsOut.innerHTML = `<div class="small muted" style="padding:8px 2px">불러오지 못했어요: ${esc(e.message)}<br>서점 검색은 inbookclub.vercel.app·ezinbook.vercel.app 주소에서 열었을 때만 돼요.</div>`;
+          }
+        };
+        $('#bk-bs-go', wrap).addEventListener('click', searchBook);
+        $('#bk-bs-q', wrap).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchBook(); } });
+        // 표지 주소를 직접 고치면 미리보기도 함께 바뀝니다
+        f.cover_url.addEventListener('input', () => {
+          const url = f.cover_url.value.trim();
+          $('#bk-cover', wrap).innerHTML = url ? `<img src="${esc(url)}" alt="">` : '<span class="ph">📕</span>';
+        });
+
+        markLink();
+
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
           const btn = $('button[type=submit]', f);
+          const title = titleEl.value.trim();
+          if (!title) { toast('책 제목을 넣어 주세요.', 'err'); return; }
+          const author = f.author.value.trim();
+          const publisher = f.publisher.value.trim();
+          const cover = f.cover_url.value.trim();
           busy(btn, true);
-          const title = f.title.value.trim();
-          const hit = catalog.find((c) => c.title === title);
           try {
+            let bookId = state.bookId;
+            if (!bookId && !state.picked) {
+              const hit = catalog.find((c) => c.title === title);
+              if (hit) bookId = hit.id;
+            }
+            const linked = bookId ? catalog.find((c) => String(c.id) === String(bookId)) : null;
+            const linkedCover = (linked && linked.cover_url) || '';
+            const makePayload = () => ({
+              p_stage: '목록외도서', p_title: title,
+              p_author: author, p_publisher: publisher,
+              p_pages: (linked && linked.pages) ? linked.pages : null,
+              p_cover_url: cover, p_link: (state.picked && state.picked.link) || '',
+              p_note: '', p_genre: '',
+            });
+            // 개인 목록(목록외도서)이 없거나 등록이 거절되면 제목만으로 넣습니다
+            const createBookSafe = async (payload) => {
+              try {
+                const made = await rpc('book_create', targs(payload()));
+                return made && made.id;
+              } catch (err2) {
+                console.warn('book_create 실패', err2);
+                toast('표지 연결은 건너뛰었어요 (개인 목록을 먼저 만들어 주세요)', 'err');
+                return null;
+              }
+            };
+
+            if (!bookId && (state.picked || cover)) {
+              // 목록에 없는 책: 내 목록(목록외도서)에 함께 넣어 표지를 연결합니다
+              const made = await createBookSafe(makePayload);
+              if (made) { bookId = made; clearCatalogCache(); }
+            } else if (linked && linked.mine && cover && cover !== linkedCover) {
+              // 이미 내 목록에 있는 책: 서점 정보로 표지·지은이·출판사를 갱신
+              await rpc('book_update', targs({
+                p_book_id: linked.id, p_title: title,
+                p_author: author, p_publisher: publisher,
+                p_pages: linked.pages || null,
+                p_stage: linked.stage || '목록외도서',
+                p_cover_url: cover,
+                p_note: linked.note || '', p_link: linked.link || '',
+              }));
+              clearCatalogCache();
+            } else if (linked && !linked.mine && state.picked) {
+              // 공용 목록의 책은 그대로 두고, 서점 정보로 내 목록에 새 책을 만들어 이 반 책에 답니다
+              const made = await createBookSafe(makePayload);
+              if (made) { bookId = made; clearCatalogCache(); }
+            }
+
             if (isNew) {
               await rpc('teacher_book_add', targs({
                 p_class_id: cls.id, p_title: title,
-                p_book_id: hit ? hit.id : null,
+                p_book_id: bookId || null,
                 p_read_on: f.read_on.value || null,
                 p_writing_topic: f.topic.value.trim(),
               }));
-              toast('책을 넣었어요');
+              toast(bookId ? '책을 넣었어요 · 표지도 함께 붙였어요' : '책을 넣었어요');
             } else {
-              await rpc('teacher_book_update', targs({
+              const upd = {
                 p_class_book_id: b.id, p_title: title,
                 p_read_on: f.read_on.value || null,
                 p_writing_topic: f.topic.value.trim(),
                 p_archived: false,
-              }));
+              };
+              // 표지를 새로 찾았거나 다른 책으로 바꿨을 때만 연결 칸을 보냅니다
+              if (bookId && String(bookId) !== String(b.book_id || '')) upd.p_book_id = bookId;
+              await rpc('teacher_book_update', targs(upd));
               toast('저장했어요');
             }
             close(); render();
-          } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+          } catch (err) {
+            busy(btn, false);
+            toast(String(err.message || err), 'err');
+          }
         });
       }
     });
@@ -2812,27 +3031,16 @@ function shelfHTML(data, opts) {
     </section>`;
 }
 
-/* 도서별 차례 — 책 제목 아래에 그 책으로 쓴 아이들 글을 모아 보여 줍니다. */
-function tocExcerpt(e) {
-  const raw = (e.kind === '글쓰기' && (e.topic || '').trim())
-    ? e.topic
-    : String(e.content || '');
-  const s = raw.replace(/\s+/g, ' ').trim();
-  return s.length > 38 ? s.slice(0, 38) + '…' : s;
-}
-
+/* 차례 — 책 제목만 한 줄씩. 아이들 질문·글은 본문(학생별 장)에 있습니다. */
 function bookTocHTML(data, opts) {
   const o = opts || {};
   const books = anthologyBooks(data).filter((b) => b.entries.length);
   if (!books.length) return '';
   return books.map((b) => {
-    const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
-    return `<li class="toc-book">
-      <div class="tb-t">${esc(b.title)} <span class="tb-n">${es.length}편</span></div>
-      <div class="tb-list">
-        ${es.map((e) => `<div class="tb-row">${o.links ? `<a href="${esc(o.links(e))}">` : ''}<span class="tb-who">${esc(e.student_name)}</span><span class="tb-kind">${esc(e.kind || '')}</span><span class="tb-ex">${esc(tocExcerpt(e))}</span>${e.d ? `<span class="tb-date">${fmtDate(e.d)}</span>` : ''}${o.links ? '</a>' : ''}</div>`).join('')}
-      </div>
-    </li>`;
+    const href = typeof o.links === 'function' ? o.links(b) : '';
+    const line = `<span class="tb-t">${esc(b.title)}</span><span class="tb-n">${b.entries.length}편</span>`
+      + (b.author ? `<span class="tb-author">${esc(b.author)}</span>` : '');
+    return `<li class="toc-book">${href ? `<a href="${esc(href)}">${line}</a>` : line}</li>`;
   }).join('');
 }
 
@@ -2962,6 +3170,12 @@ p{margin:.5em 0;text-indent:0}
 .q{color:#C59B48;font-weight:bold;margin-right:.25em}
 .toc ol{padding-left:1.4em}
 .toc li{margin:.35em 0}
+.toc .toc-books{list-style:none;padding-left:0;margin:0}
+.toc .toc-book{margin:.55em 0;border-bottom:1px dashed #E3D6BC;padding-bottom:.4em}
+.toc .toc-book a{text-decoration:none;color:#1B2A4A}
+.tb-t{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.02em}
+.tb-n{color:#8A7F68;font-size:.85em;margin-left:.35em}
+.tb-author{color:#8A7F68;font-size:.85em;margin-left:.45em}
 .shelf{background:#FBF3E2;padding:6% 5%;border-radius:8px}
 .shelf .kicker{color:#8A7F68;letter-spacing:.12em;font-size:.9em;text-align:center}
 .shelf h2{text-align:center;border:0;margin:.2em 0 .1em}
@@ -3048,24 +3262,24 @@ p{margin:.5em 0;text-indent:0}
     files.push({ id: 'shelf', href: 'shelf.xhtml', title: '함께 읽은 책장' });
   }
 
-  // 3) 도서별 차례 (학생별 장의 문단으로 바로 가는 링크)
+  // 3) 차례 — 책 제목만 깔끔하게 (책을 누르면 그 책 첫 글로 이동)
   const entryHref = {};
   groups.forEach((g, gi) => {
     g.entries.forEach((e) => { if (e.id) entryHref[e.id] = `chap-${gi + 1}.xhtml#w-${e.id}`; });
   });
+  const tocBookLines = books.filter((x) => x.entries.length).map((b) => {
+    const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
+    const first = es.find((e) => e.id && entryHref[e.id]);
+    const href = first ? entryHref[first.id] : '';
+    const line = `<span class="tb-t">${xesc(b.title)}</span> <span class="tb-n">${es.length}편</span>`
+      + (b.author ? ` <span class="tb-author">${xesc(b.author)}</span>` : '');
+    return `  <li class="toc-book">${href ? `<a href="${xesc(href)}">${line}</a>` : line}</li>`;
+  }).join('\n');
   const tocHtml = xhead('차례') + `
 <div class="toc"><h2>차례</h2>
 <div class="note" style="color:#7A7A72;font-size:.88em;margin-bottom:1em">책 ${books.filter((b) => b.entries.length).length}권 · 글 ${data.count}편</div>
 <ol class="toc-books">
-${books.filter((x) => x.entries.length).map((b) => {
-    const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
-    return `<li class="toc-book">
-  <div class="tb-t">${xesc(b.title)} <span class="tb-n">${es.length ? es.length + '편' : '글 없음'}</span></div>
-  ${es.length ? `<ul class="tb-list">
-    ${es.map((e) => `<li><a href="${xesc(entryHref[e.id] || '#')}"><span class="tb-who">${xesc(e.student_name)}</span><span class="tb-kind">${xesc(e.kind || '')}</span>${e.d ? `<span class="tb-date">${xesc(fmtDate(e.d))}</span>` : ''}<span class="tb-ex">${xesc(tocExcerpt(e))}</span></a></li>`).join('\n    ')}
-  </ul>` : ''}
-</li>`;
-  }).join('\n')}
+${tocBookLines}
 </ol></div></body></html>`;
   zip.file('OEBPS/toc.xhtml', tocHtml);
   files.push({ id: 'toc', href: 'toc.xhtml', title: '차례' });
