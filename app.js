@@ -3057,7 +3057,7 @@ p{margin:.5em 0;text-indent:0}
 <div class="toc"><h2>차례</h2>
 <div class="note" style="color:#7A7A72;font-size:.88em;margin-bottom:1em">책 ${books.filter((b) => b.entries.length).length}권 · 글 ${data.count}편</div>
 <ol class="toc-books">
-${books.map((b) => {
+${books.filter((x) => x.entries.length).map((b) => {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
     return `<li class="toc-book">
   <div class="tb-t">${xesc(b.title)} <span class="tb-n">${es.length ? es.length + '편' : '글 없음'}</span></div>
