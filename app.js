@@ -119,13 +119,24 @@ function modal(html, opts) {
 }
 
 /* ---------------- rpc ---------------- */
+const RPC_TIMEOUT_MS = 12000;
+
 async function rpc(fn, args) {
-  const { data, error } = await sb.rpc(fn, args);
-  if (error) {
-    const msg = (error.message || '').replace(/^.*?:\s*/, '') || '문제가 생겼어요.';
-    throw new Error(msg);
+  // 서버나 통신이 멈춰도 화면이 '불러오는 중…'에 갇히지 않게 12초에서 끊습니다.
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('서버 응답이 늦어요. 다시 시도해 주세요.')), RPC_TIMEOUT_MS);
+  });
+  try {
+    const { data, error } = await Promise.race([sb.rpc(fn, args), timeout]);
+    if (error) {
+      const msg = (error.message || '').replace(/^.*?:\s*/, '') || '문제가 생겼어요.';
+      throw new Error(msg);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 function targs(extra) {
   return Object.assign({ p_name: store.teacher.name, p_code: store.teacher.code }, extra || {});
@@ -260,7 +271,24 @@ async function render() {
     renderTopbar();
   } catch (e) {
     console.error(e);
-    view.innerHTML = `<div class="card"><h3>문제가 생겼어요</h3><p class="muted">${esc(e.message || e)}</p><a class="btn" href="#/">처음으로</a></div>`;
+    const isTeacher = parts[0] === 'teacher';
+    view.innerHTML = `<div class="card"><h3>문제가 생겼어요</h3><p class="muted">${esc(e.message || e)}</p>
+      <div class="row" style="gap:8px;margin-top:10px">
+        ${isTeacher ? '<button class="btn" id="err-relogin" type="button">다시 로그인하기</button>' : ''}
+        <a class="btn ghost" href="#/">처음으로</a>
+      </div></div>`;
+    if (isTeacher) {
+      const relogin = $('#err-relogin', view);
+      if (relogin) {
+        relogin.addEventListener('click', () => {
+          clearCatalogCache();
+          saveTeacher(null);
+          store.classes = null;
+          location.hash = '#/teacher/login';
+          render();
+        });
+      }
+    }
     renderTopbar();
   }
 }
