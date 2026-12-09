@@ -1,5 +1,5 @@
 /* ============================================================
-   이지인북 (이지쌤 인문고전 북클럽) · app.js
+   인문고전 북클럽 (이지쌤) · app.js
    - 정적 SPA (빌드 없음)
    - 모든 데이터 접근은 Supabase RPC 함수로만
    ============================================================ */
@@ -165,7 +165,7 @@ function renderTopbar(active) {
   }
   bar.innerHTML = `
     <div class="topbar-in">
-      <a class="logo" href="#/"><span class="mark">북</span><span>이지인북<small>이지쌤 인문고전 북클럽</small></span></a>
+      <a class="logo" href="#/"><span class="mark">북</span><span>인문고전 북클럽<small>이지쌤의 북클럽</small></span></a>
       <nav class="topnav">
         ${nav.join('')}
         ${isTeacher
@@ -262,8 +262,8 @@ function viewHome() {
   $('#view').innerHTML = `
     <section class="hero">
       <span class="spark">📚</span>
-      <span class="kicker">이지쌤 인문고전 북클럽</span>
-      <h1>이지인북</h1>
+      <span class="kicker">이지쌤의 인문고전 북클럽</span>
+      <h1>인문고전 북클럽</h1>
       <p>도서 목록과 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기,
       그리고 한 해의 글을 책으로 묶는 문집까지 — 한 곳에서.</p>
       <div class="rolepick">
@@ -443,9 +443,14 @@ function openTeacherSettings() {
         <button class="btn ghost" data-close>닫기</button>
         <button class="btn primary" id="t-save">저장</button>
       </div>
+    </div>
+    <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+      <button type="button" class="linkbtn small" id="t-delete" style="color:#9A5A52">계정 탈퇴</button>
+      <div class="tiny muted">탈퇴하면 반·학생·글·퀴즈·자료·개인 목록이 모두 지워져요.</div>
     </div>`, {
     onMount(wrap, close) {
       $('#t-logout', wrap).addEventListener('click', () => { close(); saveTeacher(null); location.hash = '#/'; render(); });
+      $('#t-delete', wrap).addEventListener('click', () => { close(); openTeacherDelete(); });
       $('#t-save', wrap).addEventListener('click', async () => {
         const name = $('#t-name', wrap).value.trim();
         const c1 = $('#t-code', wrap).value;
@@ -464,6 +469,46 @@ function openTeacherSettings() {
           saveTeacher(Object.assign({}, store.teacher, { name: nm, code }));
           close(); toast('저장했어요'); render();
         } catch (e) { toast(e.message, 'err'); }
+      });
+    }
+  });
+}
+
+function openTeacherDelete() {
+  modal(`
+    <h2 style="margin-bottom:4px;color:#9A5A52">계정 탈퇴</h2>
+    <p class="small muted"><b>${esc(store.teacher.name)}</b> 선생님 계정을 지웁니다. 되돌릴 수 없어요.</p>
+    <div class="card flat" style="background:#FBF1EF;border:1px solid #EEDBD7">
+      <b class="small">함께 지워지는 것</b>
+      <ul class="small" style="margin:6px 0 0 18px;padding:0">
+        <li>내가 만든 반과 반 코드</li>
+        <li>반 학생 명단, 아이들이 쓴 질문·글</li>
+        <li>퀴즈와 퀴즈 결과</li>
+        <li>수업 자료, 내가 만든 개인 목록과 그 안의 책</li>
+      </ul>
+      <div class="small muted" style="margin-top:6px">공용 커리큘럼(새싹·나무·열매·한국사)은 그대로 남습니다.</div>
+    </div>
+    <label class="field" style="margin-top:12px"><span>확인을 위해 <b>탈퇴</b>라고 적어 주세요</span>
+      <input id="del-word" placeholder="탈퇴" autocomplete="off"></label>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn" id="del-go" style="background:#9A5A52;color:#fff" disabled>계정 탈퇴</button>
+    </div>`, {
+    onMount(wrap, close) {
+      const go = $('#del-go', wrap);
+      $('#del-word', wrap).addEventListener('input', (e) => { go.disabled = e.target.value.trim() !== '탈퇴'; });
+      go.addEventListener('click', async () => {
+        busy(go, true);
+        try {
+          const r = await rpc('teacher_delete_account', targs());
+          saveTeacher(null);
+          store.catalog = null;
+          store.classes = null;
+          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          close();
+          toast(`탈퇴했어요 · 반 ${r.classes}개 · 글 ${r.writings}편 · 개인 책 ${r.books}권 정리`);
+          location.hash = '#/'; render();
+        } catch (e) { toast(e.message, 'err'); busy(go, false); }
       });
     }
   });
@@ -1299,11 +1344,11 @@ function classAnthologyTab(body, cls) {
    ============================================================ */
 async function loadCatalog() {
   if (store.catalog) return store.catalog;
-  const cached = readJSON(sessionStorage.getItem('ijiin.catalog.v4'));
+  const cached = readJSON(sessionStorage.getItem('ijiin.catalog.v5'));
   if (cached && cached.length) { store.catalog = cached; return cached; }
   const data = await rpc('catalog', targs());
   store.catalog = data;
-  try { sessionStorage.setItem('ijiin.catalog.v4', JSON.stringify(data)); } catch (e) {}
+  try { sessionStorage.setItem('ijiin.catalog.v5', JSON.stringify(data)); } catch (e) {}
   return data;
 }
 
@@ -1349,22 +1394,61 @@ async function viewCatalog() {
     loadCatalog(),
     rpc('my_lists', targs()).catch(() => []),
   ]);
-  const personalNames = myLists.map((l) => l.name);
-  const stageIdx = (s) => {
-    const i = STAGE_ORDER.indexOf(s);
-    if (i >= 0) return i;
-    const j = personalNames.indexOf(s);
-    return j >= 0 ? STAGE_ORDER.length + j : 900;
+  const myId = (store.teacher && store.teacher.id)
+    || ((books.find((b) => b.mine) || {}).owner_teacher_id) || null;
+  const listByName = {};
+  myLists.forEach((l) => { listByName[l.name] = l; });
+
+  const keyOf = (b) => `${b.owner_teacher_id || ''}|${b.stage}`;
+  const units = [];
+  const seenKeys = new Set();
+  books.forEach((b) => {
+    const k = keyOf(b);
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    const ownerId = b.owner_teacher_id || null;
+    units.push({
+      key: k, stage: b.stage, ownerId,
+      ownerName: b.owner_name || '',
+      mine: !!ownerId && !!b.mine,
+      common: !ownerId,
+      shared: !!ownerId && !b.mine,
+    });
+  });
+  myLists.forEach((l) => {
+    const k = `${myId}|${l.name}`;
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    units.push({ key: k, stage: l.name, ownerId: myId, ownerName: store.teacher.name,
+      mine: true, common: false, shared: false });
+  });
+  const stageRank = (u) => {
+    const i = STAGE_ORDER.indexOf(u.stage);
+    if (u.common || (u.mine && i >= 0)) return [0, i < 0 ? 900 : i, 0];
+    if (u.mine) {
+      const l = listByName[u.stage];
+      return [1, l && l.seq != null ? l.seq : 900, 0];
+    }
+    return [2, 0, 0];
   };
-  books.sort((a, b) => stageIdx(a.stage) - stageIdx(b.stage)
-    || (a.seq == null ? 1e9 : a.seq) - (b.seq == null ? 1e9 : b.seq)
-    || String(a.title).localeCompare(String(b.title), 'ko'));
-  const found = [];
-  books.forEach((b) => { if (!found.includes(b.stage)) found.push(b.stage); });
-  const stages = STAGE_ORDER.filter((s) => found.includes(s))
-    .concat(personalNames.filter((n) => !STAGE_ORDER.includes(n)))
-    .concat(found.filter((s) => !STAGE_ORDER.includes(s) && !personalNames.includes(s)));
-  const state = { stage: '', q: '', view: 'card', open: {} };
+  units.sort((a, b) => {
+    const ra = stageRank(a), rb = stageRank(b);
+    if (ra[0] !== rb[0]) return ra[0] - rb[0];
+    if (ra[1] !== rb[1]) return ra[1] - rb[1];
+    return String(a.ownerName).localeCompare(String(b.ownerName), 'ko')
+      || String(a.stage).localeCompare(String(b.stage), 'ko');
+  });
+
+  const state = { stageKey: '', q: '', view: 'card', open: {} };
+
+  const chipHtml = (u) => {
+    const n = books.filter((b) => keyOf(b) === u.key).length;
+    const icon = u.shared ? '🌐 ' : (u.mine && listByName[u.stage] ? '🗂 ' : (u.mine ? '🔒 ' : ''));
+    const owner = u.shared ? `<span class="tiny muted">${esc(u.ownerName)} 샘</span>` : '';
+    const sharing = u.mine && listByName[u.stage] && listByName[u.stage].is_shared
+      ? '<span class="tiny" title="다른 선생님과 공유 중">🌐</span>' : '';
+    return `<button class="chip" data-key="${esc(u.key)}">${icon}${esc(u.stage)} ${owner}${sharing} <span class="tiny muted">${n}</span></button>`;
+  };
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:8px">
@@ -1373,8 +1457,8 @@ async function viewCatalog() {
       <div class="searchbox" style="max-width:320px"><input id="book-q" placeholder="책 제목·지은이·출판사로 찾기"></div>
     </div>
     <div class="chips" id="stage-chips" style="margin:16px 0">
-      <button class="chip on" data-stage="">전체</button>
-      ${stages.map((s) => `<button class="chip" data-stage="${esc(s)}">${personalNames.includes(s) ? '🗂 ' : ''}${esc(s)} <span class="tiny muted">${books.filter((b) => b.stage === s).length}</span></button>`).join('')}
+      <button class="chip on" data-key="">전체</button>
+      ${units.map(chipHtml).join('')}
       <button class="chip ghost-chip" id="add-list" title="내 개인 목록 만들기">＋ 내 목록</button>
     </div>
     <div id="list-tools"></div>
@@ -1398,13 +1482,16 @@ async function viewCatalog() {
           <span class="t">${esc(b.title)}</span>
           <span class="a">${esc(b.author || '지은이 미상')}</span>
           <span class="a">${esc(b.publisher || '')}${b.pages ? ` · ${b.pages}쪽` : ''}</span>
-          ${b.material_count ? `<span class="tag gold" style="align-self:flex-start">자료 ${b.material_count}</span>` : ''}
+          <span class="row" style="gap:4px;align-self:flex-start">
+            ${b.shared_by_other ? `<span class="tag green">공유</span>` : ''}
+            ${b.material_count ? `<span class="tag gold">자료 ${b.material_count}</span>` : ''}
+          </span>
         </div>
       </a>`;
 
   const draw = () => {
     const list = books.filter((b) => {
-      if (state.stage && b.stage !== state.stage) return false;
+      if (state.stageKey && keyOf(b) !== state.stageKey) return false;
       if (state.q) {
         const q = state.q.toLowerCase();
         if (!((b.title || '').toLowerCase().includes(q) || (b.author || '').toLowerCase().includes(q)
@@ -1416,8 +1503,8 @@ async function viewCatalog() {
     $('#book-grid').classList.toggle('hide', state.view === 'list');
     $('#book-table').classList.toggle('hide', state.view !== 'list');
 
-    const units = groupSeries(list);
-    $('#book-grid').innerHTML = units.map((u) => {
+    const units2 = groupSeries(list);
+    $('#book-grid').innerHTML = units2.map((u) => {
       if (u.type === 'book') return bookCard(u.book);
       const open = !!state.open[u.def.key];
       return `<div class="card tight series-card" style="grid-column:1/-1">
@@ -1436,8 +1523,8 @@ async function viewCatalog() {
     }).join('') || `<div class="card empty" style="grid-column:1/-1"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
 
     $('#book-table').innerHTML = (() => {
-      if (!units.length) return `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
-      const rows = units.map((u) => {
+      if (!units2.length) return `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+      const rows = units2.map((u) => {
         if (u.type === 'book') {
           return `<tr class="bt-row" data-href="#/teacher/catalog/${u.book.id}">${bookTableCells(u.book)}</tr>`;
         }
@@ -1471,29 +1558,60 @@ async function viewCatalog() {
   };
 
   const drawTools = () => {
-    const isPersonal = !!state.stage && !STAGE_ORDER.includes(state.stage);
-    const lst = myLists.find((l) => l.name === state.stage);
-    $('#list-tools').innerHTML = isPersonal ? `
+    const box = $('#list-tools');
+    const u = units.find((x) => x.key === state.stageKey);
+    if (!u || u.common) { box.innerHTML = ''; return; }
+    if (u.mine && !listByName[u.stage]) {
+      const n = books.filter((b) => keyOf(b) === u.key).length;
+      box.innerHTML = `
       <div class="card tight" style="margin-bottom:12px;border-color:var(--gold)">
         <div class="spread wrap" style="gap:8px">
-          <div><span class="tag gold">내 목록</span> <b>${esc(state.stage)}</b>
-            <span class="small muted">· 나만 보는 목록이에요. 학생에게도 보이지 않아요.</span></div>
+          <div><span class="tag gold">내 자료</span> <b>${esc(u.stage)}</b>
+            <span class="tag navy">🔒 나만 보기</span>
+            <div class="small muted">${n}권 · 이 단계는 다른 선생님께 보이지 않아요. 내 반 학생에게는 우리 반 책으로 넣은 것만 보여요.</div></div>
+        </div>
+      </div>`;
+      return;
+    }
+    if (u.mine) {
+      const lst = listByName[u.stage] || {};
+      const sh = !!lst.is_shared;
+      box.innerHTML = `
+      <div class="card tight" style="margin-bottom:12px;border-color:var(--gold)">
+        <div class="spread wrap" style="gap:8px">
+          <div>
+            <span class="tag gold">내 목록</span> <b>${esc(u.stage)}</b>
+            <span class="tag ${sh ? 'green' : 'navy'}">${sh ? '🌐 다른 선생님과 공유 중' : '🔒 나만 보기'}</span>
+            <div class="small muted">${sh
+              ? '책 정보(제목·지은이·출판사)만 다른 선생님께 보여요. 수업 메모·자료·아이들 글은 나만 봅니다.'
+              : '나와 내 학생에게만 보여요. 필요하면 다른 선생님과 공유할 수 있어요.'}</div>
+          </div>
           <div class="row wrap">
             <button class="btn sm gold" id="pl-add">＋ 이 목록에 책 추가</button>
-            <button class="btn sm ghost" id="pl-rename">이름 바꾸기</button>
+            <button class="btn sm ghost" id="pl-rename">이름·공유 설정</button>
             <button class="btn sm ghost" id="pl-del" style="color:var(--rose)">목록 지우기</button>
           </div>
         </div>
-      </div>` : '';
-    const a = $('#pl-add'); if (a) a.addEventListener('click', () => openBookAdd(state.stage));
-    const r = $('#pl-rename'); if (r) r.addEventListener('click', () => openListRename(lst));
-    const d = $('#pl-del'); if (d) d.addEventListener('click', () => openListDelete(lst));
+      </div>`;
+      const a = $('#pl-add'); if (a) a.addEventListener('click', () => openBookAdd(u.stage));
+      const r = $('#pl-rename'); if (r) r.addEventListener('click', () => openListRename(lst));
+      const d = $('#pl-del'); if (d) d.addEventListener('click', () => openListDelete(lst));
+      return;
+    }
+    box.innerHTML = `
+      <div class="card tight" style="margin-bottom:12px">
+        <div class="spread wrap" style="gap:8px">
+          <div><span class="tag green">공유</span> <b>${esc(u.ownerName)}</b> 선생님이 공유한 <b>${esc(u.stage)}</b> 목록
+            <div class="small muted">책 정보만 보여요. 수업 메모·자료·아이들 글은 볼 수 없고, 고칠 수도 없어요.</div></div>
+          <span class="tag">읽기 전용</span>
+        </div>
+      </div>`;
   };
 
-  $$('#stage-chips [data-stage]').forEach((c) => c.addEventListener('click', () => {
-    state.stage = c.dataset.stage;
+  $$('#stage-chips [data-key]').forEach((c) => c.addEventListener('click', () => {
+    state.stageKey = c.dataset.key;
     state.open = {};
-    $$('#stage-chips .chip').forEach((x) => x.classList.toggle('on', x === c));
+    $$('#stage-chips [data-key]').forEach((x) => x.classList.toggle('on', x === c));
     drawTools();
     draw();
   }));
@@ -1509,25 +1627,52 @@ async function viewCatalog() {
 }
 
 /* ---------- 내 목록 만들기 · 고치기 ---------- */
+const SHARE_NOTE = '책 정보(제목·지은이·출판사·표지·쪽수)만 다른 선생님께 보여요. 수업 메모·수업 자료·아이들 글은 그대로 나만 봅니다.';
+const PRIVATE_NOTE = '나만 볼 수 있어요. 내 반 학생에게는 우리 반 책으로 넣은 것만 보여요.';
+function sharePicker(prefix, on) {
+  return `
+    <div class="field"><span>공개 범위</span>
+      <div class="chips" id="${prefix}-share">
+        <button type="button" class="chip ${on ? '' : 'on'}" data-share="0">🔒 나만 보기 (비공개)</button>
+        <button type="button" class="chip ${on ? 'on' : ''}" data-share="1">🌐 다른 선생님과 공유</button>
+      </div>
+      <div class="small muted" id="${prefix}-share-note" style="margin-top:6px">${on ? SHARE_NOTE : PRIVATE_NOTE}</div>
+    </div>`;
+}
+function bindSharePicker(wrap, prefix, initial) {
+  const st = { shared: !!initial };
+  const btns = $$(`#${prefix}-share [data-share]`, wrap);
+  btns.forEach((b) => b.addEventListener('click', () => {
+    st.shared = b.dataset.share === '1';
+    btns.forEach((x) => x.classList.toggle('on', x === b));
+    $(`#${prefix}-share-note`, wrap).textContent = st.shared ? SHARE_NOTE : PRIVATE_NOTE;
+  }));
+  return st;
+}
+
 function openListCreate() {
   modal(`
     <h2 style="margin-bottom:4px">내 목록 만들기</h2>
-    <p class="small muted">내가 읽히고 싶은 책을 나만의 목록으로 모아 둘 수 있어요. 다른 선생님께는 보이지 않아요.</p>
+    <p class="small muted">내가 읽히고 싶은 책을 나만의 목록으로 모아 둘 수 있어요.</p>
     <label class="field"><span>목록 이름</span><input id="pl-name" placeholder="예: 겨울방학 특별반" maxlength="20"></label>
+    ${sharePicker('pl', false)}
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="pl-save">만들기</button>
     </div>`, {
     onMount(wrap, close) {
       setTimeout(() => $('#pl-name', wrap).focus(), 30);
+      const share = bindSharePicker(wrap, 'pl', false);
       $('#pl-save', wrap).addEventListener('click', async () => {
         const nm = $('#pl-name', wrap).value.trim();
         if (!nm) { toast('목록 이름을 넣어 주세요.', 'err'); return; }
         const btn = $('#pl-save', wrap);
         busy(btn, true);
         try {
-          await rpc('list_create', targs({ p_list_name: nm }));
-          close(); toast(`'${nm}' 목록을 만들었어요`); render();
+          await rpc('list_create', targs({ p_list_name: nm, p_is_shared: share.shared }));
+          store.catalog = null;
+          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          close(); toast(`'${nm}' 목록을 만들었어요${share.shared ? ' · 다른 선생님과 공유' : ''}`); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
     }
@@ -1535,25 +1680,28 @@ function openListCreate() {
 }
 
 function openListRename(lst) {
-  if (!lst) return;
+  if (!lst || !lst.id) return;
   modal(`
-    <h2 style="margin-bottom:4px">목록 이름 바꾸기</h2>
-    <label class="field"><span>새 이름</span><input id="pl-rname" value="${esc(lst.name)}" maxlength="20"></label>
+    <h2 style="margin-bottom:4px">목록 설정</h2>
+    <p class="small muted">이름과 공개 범위를 바꿀 수 있어요.</p>
+    <label class="field"><span>목록 이름</span><input id="pl-rname" value="${esc(lst.name)}" maxlength="20"></label>
+    ${sharePicker('plr', !!lst.is_shared)}
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="pl-rsave">저장</button>
     </div>`, {
     onMount(wrap, close) {
+      const share = bindSharePicker(wrap, 'plr', !!lst.is_shared);
       $('#pl-rsave', wrap).addEventListener('click', async () => {
         const nm = $('#pl-rname', wrap).value.trim();
         if (!nm) { toast('이름을 넣어 주세요.', 'err'); return; }
         const btn = $('#pl-rsave', wrap);
         busy(btn, true);
         try {
-          await rpc('list_rename', targs({ p_list_id: lst.id, p_new_name: nm }));
+          await rpc('list_rename', targs({ p_list_id: lst.id, p_new_name: nm, p_is_shared: share.shared }));
           store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
-          close(); toast('이름을 바꿨어요'); render();
+          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
+          close(); toast('저장했어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
     }
@@ -1566,7 +1714,7 @@ function openListDelete(lst) {
   rpc('list_delete', targs({ p_list_id: lst.id }))
     .then(() => {
       store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e) {}
+      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e) {}
       toast('목록을 지웠어요'); render();
     })
     .catch((e) => toast(e.message, 'err'));
@@ -1609,7 +1757,7 @@ function openBookAdd(stageName) {
             p_genre: $('#ab-genre', wrap).value.trim(),
           }));
           store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
+          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
           close(); toast('책을 넣었어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -1656,7 +1804,9 @@ async function viewBook(bookId) {
         </div>
         <div class="grow" style="min-width:240px">
           <span class="tag navy">${esc(b.stage)}${b.seq ? ' · ' + b.seq + '번' : ''}</span>
-          ${b.owner_teacher_id ? '<span class="tag gold">내 목록</span>' : ''}
+          ${detail.shared_by_other
+            ? `<span class="tag green">🌐 ${esc(detail.owner_name || '다른 선생님')} 선생님 공유</span>`
+            : (b.owner_teacher_id ? '<span class="tag gold">내 목록</span>' : '')}
           <h1 style="margin:8px 0 4px;font-size:clamp(23px,3.6vw,32px)">${esc(b.title)}</h1>
           <p class="muted" style="margin:0 0 8px">${esc(b.author || '지은이 미상')} · ${esc(b.publisher || '출판사 미상')}${b.pages ? ' · ' + b.pages + '쪽' : ''}</p>
           ${b.genre ? `<span class="tag">${esc(b.genre)}</span>` : ''}
@@ -1664,8 +1814,10 @@ async function viewBook(bookId) {
           <div class="row wrap" style="margin-top:12px">
             ${b.link ? `<a class="btn sm" href="${esc(b.link)}" target="_blank" rel="noopener">서점 정보 보기</a>` : ''}
             <span class="small muted">이 책으로 남긴 글 ${bookWritings.length}편</span>
-            <button class="btn sm ghost" id="edit-book">도서 정보 수정</button>
-            ${b.owner_teacher_id ? '<button class="btn sm ghost" id="del-book" style="color:var(--rose)">이 책 지우기</button>' : ''}
+            ${detail.mine
+              ? '<button class="btn sm ghost" id="edit-book">도서 정보 수정</button>'
+              : '<span class="small muted">다른 선생님이 공유한 책이라 읽기만 할 수 있어요.</span>'}
+            ${detail.mine && b.owner_teacher_id ? '<button class="btn sm ghost" id="del-book" style="color:var(--rose)">이 책 지우기</button>' : ''}
           </div>
         </div>
       </div>
@@ -1683,7 +1835,8 @@ async function viewBook(bookId) {
 
     ${bookWritingsHTML(b.id, bookWritings)}`;
 
-  $('#edit-book').addEventListener('click', () => {
+  const editBookBtn = $('#edit-book');
+  if (editBookBtn) editBookBtn.addEventListener('click', () => {
     modal(`
       <h2 style="margin-bottom:2px">도서 정보 수정</h2>
       <p class="small muted" style="margin-bottom:10px">여기서 고친 내용은 도서 목록 전체에 함께 반영돼요.</p>
@@ -1724,7 +1877,7 @@ async function viewBook(bookId) {
               p_link: f.link.value.trim(),
             }));
             store.catalog = null;
-            try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
+            try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
             close(); toast('저장했어요'); render();
           } catch (err) { toast(err.message, 'err'); busy(btn, false); }
         });
@@ -1737,7 +1890,7 @@ async function viewBook(bookId) {
     try {
       await rpc('book_delete', targs({ p_book_id: b.id }));
       store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
+      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
       toast('지웠어요'); location.hash = '#/teacher/catalog';
     } catch (e) { toast(e.message, 'err'); }
   });
@@ -1751,7 +1904,7 @@ async function viewBook(bookId) {
     try {
       await rpc('material_delete', targs({ p_material_id: x.dataset.delmat }));
       store.catalog = null;
-      try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e2) {}
+      try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e2) {}
       toast('지웠어요'); render();
     } catch (e) { toast(e.message, 'err'); }
   }));
@@ -1848,7 +2001,7 @@ function openMaterialModal(bookId, material) {
             ? targs({ p_material_id: m.id, p_title: form.title.value.trim(), p_kind: sel.value, p_url: url, p_body: form.body.value.trim() })
             : targs({ p_book_id: bookId, p_title: form.title.value.trim(), p_kind: sel.value, p_url: url, p_body: form.body.value.trim() }));
           store.catalog = null;
-          try { sessionStorage.removeItem('ijiin.catalog.v4'); } catch (e3) {}
+          try { sessionStorage.removeItem('ijiin.catalog.v5'); } catch (e3) {}
           close(); toast(m ? '자료를 고쳤어요' : '자료를 붙였어요'); render();
         } catch (err) { toast(err.message || String(err), 'err'); }
         busy(btn, false);
@@ -2391,7 +2544,7 @@ function renderPrint(data) {
       <h1>${esc(title)}</h1>
       <div class="rule"></div>
       <div class="sub">${esc(data.teacher)} 선생님과 아이들</div>
-      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>이지인북 · 이지쌤 인문고전 북클럽</div>
+      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>인문고전 북클럽 · 이지쌤</div>
     </div>
     <div class="toc">
       <h2>차례</h2>
@@ -2406,7 +2559,7 @@ function renderPrint(data) {
             ${e.kind === '글쓰기' && e.topic ? `<div class="etopic">${esc(e.topic)}</div>` : ''}
             <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
           </div>`).join('')}
-        ${gi === groups.length - 1 ? '<div class="p-foot">이지인북으로 만든 문집 · 이지쌤 인문고전 북클럽</div>' : ''}
+        ${gi === groups.length - 1 ? '<div class="p-foot">인문고전 북클럽으로 만든 문집 · 이지쌤</div>' : ''}
       </section>`).join('')}`;
   return area;
 }
@@ -2466,7 +2619,7 @@ p{margin:.5em 0;text-indent:0}
   <h1>${xesc(title)}</h1>
   <div class="rule"></div>
   <div class="sub">${xesc(data.teacher)} 선생님과 아이들</div>
-  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>이지인북 · 이지쌤 인문고전 북클럽</div>
+  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>인문고전 북클럽 · 이지쌤</div>
 </div></body></html>`;
   zip.file('OEBPS/title.xhtml', titleHtml);
   files.push({ id: 'title', href: 'title.xhtml', title: title });
@@ -2508,7 +2661,7 @@ ${g.entries.map((e) => `<div class="entry">
     <dc:title>${xesc(title)}</dc:title>
     <dc:creator>${xesc(data.teacher)} 선생님과 ${xesc(data.class.name)} 아이들</dc:creator>
     <dc:language>ko</dc:language>
-    <dc:publisher>이지인북</dc:publisher>
+    <dc:publisher>인문고전 북클럽</dc:publisher>
     <dc:date>${today.slice(0, 10)}</dc:date>
     <dc:description>${xesc(data.class.name)} 아이들의 질문과 글을 모은 문집</dc:description>
     <meta property="dcterms:modified">${today}</meta>
@@ -2626,7 +2779,10 @@ async function viewStudentHome() {
       <span class="small muted">${read.length}권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
     <p class="small muted" style="margin:-4px 0 12px">이 반에서 이번 달(2026년 12월)까지 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.</p>
-    <div class="grid books" id="rb-grid"></div>`;
+    <div class="grid books" id="rb-grid"></div>
+    <div class="center" style="margin:26px 0 4px">
+      <button type="button" class="linkbtn small" id="btn-withdraw" style="color:#9A5A52">반 나가기 (탈퇴)</button>
+    </div>`;
 
   const grid = $('#rb-grid');
   grid.innerHTML = read.length ? read.map((b) => `
@@ -2637,6 +2793,44 @@ async function viewStudentHome() {
     </button>`).join('')
     : `<div class="card empty"><span class="ico">📚</span>아직 우리 반이 함께 읽은 책이 없어요.</div>`;
   $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
+  $('#btn-withdraw').addEventListener('click', openStudentWithdraw);
+}
+
+function openStudentWithdraw() {
+  const st = store.student;
+  if (!st) return;
+  const cls = (st.info && st.info.class_name) || '이 반';
+  modal(`
+    <h2 style="margin-bottom:4px;color:#9A5A52">반에서 나갈까요?</h2>
+    <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 로그아웃됩니다.</p>
+    <div class="card flat" style="background:#FBF1EF;border:1px solid #EEDBD7">
+      <label class="row" style="gap:8px;align-items:flex-start;cursor:pointer">
+        <input type="checkbox" id="wd-wr" checked style="margin-top:4px">
+        <span><b class="small">내가 쓴 질문·글도 함께 지우기</b>
+          <span class="small muted" style="display:block">체크를 풀면 글은 반에 남고 내 이름만 빠집니다. 퀴즈 참여 기록은 항상 지워져요.</span></span>
+      </label>
+    </div>
+    <p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn" id="wd-go" style="background:#9A5A52;color:#fff">반 나가기</button>
+    </div>`, {
+    onMount(wrap, close) {
+      $('#wd-go', wrap).addEventListener('click', async () => {
+        const btn = $('#wd-go', wrap);
+        busy(btn, true);
+        try {
+          const r = await rpc('student_withdraw', {
+            p_code: st.code, p_name: st.name, p_delete_writings: $('#wd-wr', wrap).checked,
+          });
+          saveStudent(null);
+          close();
+          toast(r.writings_deleted ? `반에서 나갔어요 · 글 ${r.writings_deleted}편 정리` : '반에서 나갔어요');
+          location.hash = '#/'; render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
 }
 
 /* ---------- 학생: 도서 목록 ---------- */
@@ -3268,4 +3462,8 @@ async function viewStudentQuiz(sessionId) {
 window.addEventListener('DOMContentLoaded', () => {
   if (!location.hash) location.hash = '#/';
   render();
+  // 홈 화면에 추가(PWA) — 오프라인 첫 화면용 서비스 워커
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
 });
