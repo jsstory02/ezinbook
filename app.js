@@ -4626,10 +4626,51 @@ async function viewStudentCatalog(query) {
 }
 
 async function openStudentBook(id) {
-  let b;
-  try { b = await rpc('student_book', { p_code: store.student.code, p_book_id: id }); }
-  catch (e) { toast(e.message, 'err'); return; }
+  const st = store.student;
+  let b = null;
+  let mine = [];
+  let mineErr = null;
+  try {
+    /* 책 정보와 내 질문·글을 같이 받아 옵니다. 내 글을 못 받아도 책 정보는 보여 줍니다. */
+    const pack = await Promise.all([
+      rpc('student_book', { p_code: st.code, p_book_id: id }),
+      rpc('my_writings', sargs()).catch((e) => { mineErr = e; return []; }),
+    ]);
+    b = pack[0];
+    mine = pack[1] || [];
+  } catch (e) { toast(e.message, 'err'); return; }
   if (!b) { toast('책을 찾을 수 없어요.', 'err'); return; }
+
+  /* 이 책에 내가 남긴 질문·글 — 책 id가 같거나, 책 id 없이 제목만 같은 옛 글도 함께 봅니다. */
+  const rows = mine
+    .filter((w) => w.book_id === b.id || (!w.book_id && w.book_title === b.title))
+    .sort((x, y) => cmpDateText(dateSortValue(x), dateSortValue(y), 'desc')
+      || String(y.created_at || '').localeCompare(String(x.created_at || '')));
+  const nQ = rows.filter((w) => w.kind === '질문').length;
+  const nW = rows.length - nQ;
+  const longText = (t) => String(t || '').replace(/\s/g, '').length > 180
+    || String(t || '').split('\n').length > 5;
+
+  const itemHTML = (w) => {
+    const v = Number(w.version) || 1;
+    const d = dateKeyOf(w);
+    const long = longText(w.content);
+    return `
+      <li class="witem">
+        <div class="wmeta">
+          <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+          ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
+          ${d ? `<span>${fmtDate(d)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
+          ${w.kind === '질문' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}
+          <span class="wacts"><button type="button" class="btn sm ghost" data-editw="${w.id}">${w.kind === '질문' ? '✏️ 고치기' : `✏️ 고쳐서 ${v + 1}차 쓰기`}</button></span>
+        </div>
+        ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
+        <div class="wbody" data-body="${w.id}"${long ? ' style="max-height:9.5em;overflow:hidden"' : ''}>${nl2br(w.content)}</div>
+        ${long ? `<div style="text-align:right"><button type="button" class="linkbtn small" data-more="${w.id}">더 보기</button></div>` : ''}
+        ${commentBlockHTML(w, {})}
+      </li>`;
+  };
+
   modal(`
     <div class="row" style="gap:16px;align-items:flex-start">
       <div class="bg-cover" style="width:92px;height:128px;border-radius:10px;flex:none">
@@ -4647,10 +4688,38 @@ async function openStudentBook(id) {
       <div><div class="tiny muted">쪽수</div><b>${b.pages ? b.pages + '쪽' : '-'}</b></div>
       <div><div class="tiny muted">우리 반</div><b>${b.class_readers || 0}명 · ${b.class_count || 0}편</b></div>
     </div>
-    <div class="row" style="justify-content:space-between;margin-top:18px">
+    <hr>
+    <div class="spread wrap" style="gap:8px;margin-bottom:6px">
+      <h3 style="margin:0">내가 쓴 질문 · 글쓰기 <span class="tag gold" style="margin-left:4px">${rows.length}편</span></h3>
+      ${rows.length ? `<span class="tiny muted">질문 ${nQ} · 글쓰기 ${nW}</span>` : ''}
+    </div>
+    ${mineErr ? '<p class="tiny muted" style="margin:0">내 글을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>' : ''}
+    ${rows.length ? `
+      <p class="tiny muted" style="margin:0 0 2px">고쳐서 저장하면 차수가 올라가요 (초안 → 1차 수정 → 2차 수정).</p>
+      <ol class="witems" id="sbm-list">${rows.map(itemHTML).join('')}</ol>`
+      : '<p class="small muted" style="margin:12px 0 4px">🕊️ 아직 이 책에 남긴 질문·글이 없어요. 아래 버튼으로 첫 질문이나 글쓰기를 남겨 볼까요?</p>'}
+    <div class="row wrap" style="justify-content:space-between;margin-top:18px;gap:8px">
       <button class="btn ghost" data-close>닫기</button>
-      <a class="btn primary" href="#/student/write?book=${b.id}" data-close>이 책으로 질문·글쓰기</a>
-    </div>`);
+      <a class="btn primary" href="#/student/write?book=${b.id}" data-close>+ 새 질문 · 글쓰기 추가</a>
+    </div>`, {
+    onMount(wrap, close) {
+      $$('[data-editw]', wrap).forEach((btn) => btn.addEventListener('click', () => {
+        const w = rows.find((x) => String(x.id) === btn.dataset.editw);
+        if (!w) return;
+        close();
+        openEditWriting(w);
+      }));
+      $$('[data-more]', wrap).forEach((btn) => btn.addEventListener('click', () => {
+        const body = wrap.querySelector(`[data-body="${btn.dataset.more}"]`);
+        if (!body) return;
+        const opened = btn.dataset.open === '1';
+        body.style.maxHeight = opened ? '9.5em' : 'none';
+        body.style.overflow = opened ? 'hidden' : 'visible';
+        btn.dataset.open = opened ? '' : '1';
+        btn.textContent = opened ? '더 보기' : '접기';
+      }));
+    }
+  });
 }
 
 /* ---------- 학생: 내 글 고치기 ---------- */
