@@ -3395,3 +3395,333 @@ end $$;
 -- select count(*) filter (where jsonb_array_length(comment_history) > 0) as with_comment_history,
 --        count(*) filter (where version > 1) as multi_version
 --   from public.writings;
+
+-- ============================================================
+--  아래는 migration-2026-12-10-7.sql 과 같은 내용입니다 (적용본).
+-- ============================================================
+
+-- ============================================================
+--  인문고전 북클럽 · 2026-12-10 (7)
+--  "공용 목록은 나에게만 권한을 줘 / 내가 추가한 책은 전체 보이게 하되
+--   내가 추가했다고 보일지 그대로 목록추가일지 고르게 해줘 / 목록 순서도 수정 가능하게"
+--
+--  바뀌는 것
+--   1) teachers.is_admin — 대표 선생님(이지영)만 true. 공용 목록(새싹·나무·열매의
+--      기본 책)을 직접 넣고·고치고·지우는 권한은 이지영 선생님에게만 있다.
+--      새로 등록하는 선생님은 기본 false → 공용 원본은 건드릴 수 없다.
+--   2) teachers.list_order jsonb + teacher_list_order_save()
+--      — 목록(단계) 순서를 선생님마다 저장한다. viewCatalog 의 칩 순서와
+--        책 수정 창의 단계 목록이 이 순서를 따른다.
+--   3) teacher_login — is_admin, list_order 를 함께 돌려준다.
+--   4) book_create(..., p_share_mode) — 책을 넣을 때 공유 방식 3가지
+--        'teacher' 내 이름으로 공유 (owner=나, is_shared=true)
+--        'common'  이름 없이 기본 공용 목록에 추가 (owner=null, source='common')  ← 대표 선생님만
+--        'private' 나만 보기 (owner=나, is_shared=false)
+--      p_share_mode 를 안 보내는 예전 화면은 p_apply_common 으로 예전처럼 동작한다.
+--   5) book_update(..., p_share_mode) — 고칠 때도 같은 3가지
+--        · 내 책   : 'common' 이면 이름 없는 공용 책으로 바꾼다(대표 선생님만)
+--        · 공용 책 : 'common'(또는 예전 화면) 이면 원본을 함께 고친다(대표 선생님만).
+--                    권한이 없는 선생님이 보내면 원본은 그대로 두고 내 개인 책으로만 저장.
+--        · 남이 공유한 책 : 'teacher'/'common' 은 거절, 내 화면에만 저장.
+--      이름 없이 기본 목록에 넣는 책은 수업 메모를 남기지 않는다(공용 책 메모는
+--      모든 선생님께 보이므로). 메모가 지워지면 note_cleared=true 로 알려 준다.
+--   6) book_delete(..., p_mode) — 'delete' 면 공용 책도 완전히 지운다(대표 선생님만).
+--      권한이 없는 선생님과 기본값(null)은 예전처럼 내 화면에서만 가린다.
+--
+--  되돌리기
+--    alter table public.teachers drop column if exists is_admin;
+--    alter table public.teachers drop column if exists list_order;
+--    drop function if exists public.teacher_list_order_save(text,text,jsonb);
+--    (그 뒤 4)~6) 함수는 migration-2026-12-10-5.sql 의 정의로 되돌린다)
+-- ============================================================
+
+-- ---------- 1. 대표 선생님 표시 ----------
+alter table public.teachers add column if not exists is_admin boolean not null default false;
+
+update public.teachers set is_admin = true  where name = '이지영' and is_admin is not true;
+update public.teachers set is_admin = false where name is distinct from '이지영' and is_admin is true;
+
+-- ---------- 2. 목록 순서 ----------
+alter table public.teachers add column if not exists list_order jsonb;
+
+create or replace function public.teacher_list_order_save(p_name text, p_code text, p_order jsonb)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; arr jsonb;
+begin
+  t := public.t_check(p_name, p_code);
+  if p_order is null or jsonb_typeof(p_order) <> 'array' then
+    raise exception '목록 순서를 다시 확인해 주세요.' using errcode='P0001';
+  end if;
+  -- 문자열만, 빈 이름은 빼고, 같은 이름은 처음 자리만 남긴다
+  select coalesce(jsonb_agg(nm order by first_ord), '[]'::jsonb) into arr
+    from (
+      select trim(e.el) as nm, min(e.ord) as first_ord
+        from jsonb_array_elements_text(p_order) with ordinality as e(el, ord)
+       where length(trim(e.el)) > 0
+       group by trim(e.el)
+    ) g;
+  update public.teachers set list_order = arr, updated_at = now() where id = t.id;
+  return json_build_object('ok', true, 'list_order', arr);
+end $$;
+
+grant execute on function public.teacher_list_order_save(text, text, jsonb) to anon, authenticated;
+
+-- ---------- 3. 로그인하면 권한·목록 순서도 함께 ----------
+create or replace function public.teacher_login(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return json_build_object('id', t.id, 'name', t.name, 'bio', t.bio, 'created_at', t.created_at,
+    'is_admin', coalesce(t.is_admin, false), 'list_order', t.list_order);
+end $$;
+
+-- ---------- 4. 책 넣기: 공유 방식 3가지 ----------
+drop function if exists public.book_create(text, text, text, text, text, text, int, text, text, text, text, boolean);
+drop function if exists public.book_create(text, text, text, text, text, text, int, text, text, text, text);
+
+create function public.book_create(p_name text, p_code text, p_stage text,
+    p_title text, p_author text default '', p_publisher text default '', p_pages int default null,
+    p_cover_url text default '', p_link text default '', p_note text default '', p_genre text default '',
+    p_apply_common boolean default false, p_share_mode text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nm text; md text;
+  own_stage boolean; in_lists boolean; known boolean; admin boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  admin := coalesce(t.is_admin, false);
+  nm := trim(coalesce(p_stage, ''));
+  if length(trim(coalesce(p_title,''))) < 1 then raise exception '책 제목을 입력해 주세요.' using errcode='P0001'; end if;
+
+  -- 이 단계가 내 목록인가 / 내 책이 이미 있는 단계인가 / 공용 단계인가
+  in_lists := exists (select 1 from public.teacher_lists where teacher_id = t.id and name = nm);
+  own_stage := exists (select 1 from public.books x where x.owner_teacher_id = t.id and x.stage = nm);
+  known := in_lists or own_stage
+        or exists (select 1 from public.books x where x.stage = nm);
+  if not known then
+    raise exception '내 목록을 먼저 만들어 주세요.' using errcode='P0001';
+  end if;
+
+  -- 공유 방식: 안 보내면 예전 값(p_apply_common)으로 정한다
+  md := lower(trim(coalesce(p_share_mode, '')));
+  if md = '' then
+    md := case when coalesce(p_apply_common, false)
+                 then (case when in_lists then 'teacher' else 'common' end)
+                 else 'private' end;
+  end if;
+  if md not in ('private', 'teacher', 'common') then
+    raise exception '공유 방식을 다시 골라 주세요.' using errcode='P0001';
+  end if;
+
+  if md = 'common' then
+    if not admin then
+      raise exception '공용 목록을 직접 고치는 건 대표 선생님(이지영)만 할 수 있어요. 내 이름으로 공유하거나 나만 보기로 넣어 주세요.' using errcode='P0001';
+    end if;
+    if in_lists then
+      raise exception '이름 없이 기본 목록에 넣는 건 새싹·나무·열매 같은 공용 단계에서만 할 수 있어요.' using errcode='P0001';
+    end if;
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where stage = nm and owner_teacher_id is null), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), '', coalesce(p_genre,''),
+            'common', null, true, t.id)
+    returning * into b;
+  elsif md = 'teacher' then
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+            'personal', t.id, true, t.id)
+    returning * into b;
+  else
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+            'personal', t.id, false, t.id)
+    returning * into b;
+  end if;
+
+  return json_build_object('id', b.id, 'title', b.title, 'owner_teacher_id', b.owner_teacher_id,
+    'is_shared', b.is_shared, 'share_mode', md,
+    'note_cleared', (md = 'common' and length(trim(coalesce(p_note,''))) > 0));
+end $$;
+
+grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text, boolean, text) to anon, authenticated;
+
+-- ---------- 5. 책 고치기: 공유 방식 3가지 ----------
+drop function if exists public.book_update(text, text, uuid, text, text, text, int, text, text, text, text, boolean);
+drop function if exists public.book_update(text, text, uuid, text, text, text, int, text, text, text, text);
+
+create function public.book_update(p_name text, p_code text, p_book_id uuid,
+    p_title text, p_author text, p_publisher text, p_pages int, p_stage text,
+    p_cover_url text, p_note text, p_link text, p_apply_common boolean default null,
+    p_share_mode text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nb public.books; nm text; md text;
+  admin boolean; note_lost boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  admin := coalesce(t.is_admin, false);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if not (b.owner_teacher_id is null or b.owner_teacher_id = t.id or b.is_shared) then
+    raise exception '이 책은 고칠 수 없어요.' using errcode='P0001';
+  end if;
+  nm := coalesce(nullif(trim(coalesce(p_stage,'')), ''), b.stage);
+  md := lower(trim(coalesce(p_share_mode, '')));
+  note_lost := length(trim(coalesce(p_note,''))) > 0;
+
+  -- (1) 내 책 — 그대로 고친다. 'common' 이면 이름 없는 공용 책으로 넘긴다.
+  if b.owner_teacher_id = t.id then
+    if md = 'common' then
+      if not admin then
+        raise exception '공용 목록을 직접 고치는 건 대표 선생님(이지영)만 할 수 있어요.' using errcode='P0001';
+      end if;
+      if exists (select 1 from public.teacher_lists where teacher_id = t.id and name = nm) then
+        raise exception '이름 없이 기본 목록에 넣는 건 새싹·나무·열매 같은 공용 단계에서만 할 수 있어요.' using errcode='P0001';
+      end if;
+      update public.books
+         set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+             pages = p_pages, stage = nm,
+             cover_url = coalesce(p_cover_url,''), note = '', link = coalesce(p_link,''),
+             owner_teacher_id = null, is_shared = true, source = 'common'
+       where id = b.id
+      returning * into nb;
+      return json_build_object('ok', true, 'id', nb.id, 'changed_copy', false, 'is_shared', true,
+        'share_mode', 'common', 'note_cleared', note_lost);
+    end if;
+
+    update public.books
+       set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+           pages = p_pages, stage = nm,
+           cover_url = coalesce(p_cover_url,''), note = coalesce(p_note,''), link = coalesce(p_link,''),
+           is_shared = case md
+                         when 'teacher' then true
+                         when 'private' then false
+                         else (case when p_apply_common is true then true else is_shared end)
+                       end
+     where id = b.id
+    returning * into nb;
+    return json_build_object('ok', true, 'id', nb.id, 'changed_copy', false, 'is_shared', nb.is_shared,
+      'share_mode', case md when '' then (case when nb.is_shared then 'teacher' else 'private' end) else md end,
+      'note_cleared', false);
+  end if;
+
+  -- (2) 공용 책(주인 없음) — 원본을 함께 고칠지 정한다
+  if b.owner_teacher_id is null then
+    if md = 'common' or (md = '' and p_apply_common is not false) then
+      if not admin then
+        if md = 'common' then
+          raise exception '공용 목록을 직접 고치는 건 대표 선생님(이지영)만 할 수 있어요. 내 화면에서만 고치려면 나만 보기를 골라 주세요.' using errcode='P0001';
+        end if;
+        md := 'private';   -- 예전 화면이 보낸 요청은 원본을 건드리지 않고 내 책으로만
+      else
+        update public.books
+           set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+               pages = p_pages, stage = nm,
+               cover_url = coalesce(p_cover_url,''), note = coalesce(p_note,''), link = coalesce(p_link,''),
+               is_shared = true, source = coalesce(nullif(source,''), 'common')
+         where id = b.id
+        returning * into nb;
+        return json_build_object('ok', true, 'id', nb.id, 'changed_copy', false, 'is_shared', true,
+          'share_mode', 'common', 'note_cleared', false);
+      end if;
+    end if;
+  end if;
+
+  -- (3) 다른 선생님이 공유한 책은 내 이름으로 공유·공용 반영을 할 수 없다
+  if b.owner_teacher_id is not null and b.owner_teacher_id <> t.id and md in ('teacher', 'common') then
+    raise exception '다른 선생님이 공유한 책은 전체 공유 목록에서 직접 고칠 수 없어요. 나만 보기로 고르면 내 화면에만 저장돼요.' using errcode='P0001';
+  end if;
+
+  -- (4) 내 화면에만 보이는 내 책으로 새로 만들고 원본은 가린다
+  insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, isbn,
+                            source, owner_teacher_id, is_shared, created_by)
+  values (nm, b.seq, trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+          coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(b.genre,''), b.isbn,
+          'personal', t.id, (md = 'teacher'), t.id)
+  returning * into nb;
+
+  insert into public.teacher_hidden_books (teacher_id, book_id) values (t.id, b.id)
+  on conflict do nothing;
+
+  -- 내 반·내 자료·내 퀴즈는 새 책을 가리키게 옮긴다 (다른 선생님 것은 그대로)
+  update public.class_books cb set book_id = nb.id
+    from public.classes c
+   where cb.class_id = c.id and c.teacher_id = t.id and cb.book_id = b.id;
+  update public.writings w set book_id = nb.id
+    from public.classes c
+   where w.class_id = c.id and c.teacher_id = t.id and w.book_id = b.id;
+  update public.materials set book_id = nb.id where book_id = b.id and teacher_id = t.id;
+  update public.quizzes set book_id = nb.id where book_id = b.id and teacher_id = t.id;
+
+  return json_build_object('ok', true, 'id', nb.id, 'changed_copy', true,
+    'hidden_book_id', b.id, 'is_shared', nb.is_shared,
+    'share_mode', case when md = 'teacher' then 'teacher' else 'private' end,
+    'note_cleared', false);
+end $$;
+
+grant execute on function public.book_update(text, text, uuid, text, text, text, int, text, text, text, text, boolean, text) to anon, authenticated;
+
+-- ---------- 6. 책 지우기: 대표 선생님은 공용 책도 지울 수 있다 ----------
+drop function if exists public.book_delete(text, text, uuid);
+
+create function public.book_delete(p_name text, p_code text, p_book_id uuid, p_mode text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; admin boolean; md text;
+begin
+  t := public.t_check(p_name, p_code);
+  admin := coalesce(t.is_admin, false);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  md := lower(trim(coalesce(p_mode, '')));
+
+  -- 내 책(내 이름으로 공유한 책 포함) — 지운다. 아이들 글은 책 제목만 남기고 보관.
+  if b.owner_teacher_id = t.id then
+    update public.writings set book_id = null, book_title = coalesce(nullif(book_title,''), b.title) where book_id = b.id;
+    update public.class_books set book_id = null where book_id = b.id;
+    delete from public.books where id = b.id;
+    return json_build_object('ok', true, 'deleted', true, 'hidden', false);
+  end if;
+
+  -- 공용 책 — 대표 선생님만 완전히 지울 수 있고, 기본은 내 화면에서만 가린다
+  if b.owner_teacher_id is null then
+    if md = 'delete' then
+      if not admin then
+        raise exception '공용 목록의 책은 대표 선생님(이지영)만 지울 수 있어요. 내 화면에서 빼기는 누구나 할 수 있어요.' using errcode='P0001';
+      end if;
+      update public.writings set book_id = null, book_title = coalesce(nullif(book_title,''), b.title) where book_id = b.id;
+      update public.class_books set book_id = null where book_id = b.id;
+      delete from public.books where id = b.id;
+      return json_build_object('ok', true, 'deleted', true, 'hidden', false);
+    end if;
+    insert into public.teacher_hidden_books (teacher_id, book_id) values (t.id, b.id)
+    on conflict do nothing;
+    return json_build_object('ok', true, 'deleted', false, 'hidden', true);
+  end if;
+
+  -- 다른 선생님이 공유한 책 — 내 화면에서만 가린다
+  if b.is_shared then
+    insert into public.teacher_hidden_books (teacher_id, book_id) values (t.id, b.id)
+    on conflict do nothing;
+    return json_build_object('ok', true, 'deleted', false, 'hidden', true);
+  end if;
+
+  raise exception '내가 만든 개인 목록의 책만 지울 수 있어요.' using errcode='P0001';
+end $$;
+
+grant execute on function public.book_delete(text, text, uuid, text) to anon, authenticated;
+
+-- ---------- 7. 확인 ----------
+-- select name, is_admin, list_order from public.teachers;                   -- 이지영 true / null
+-- select count(*) from public.books;                                        -- 233
+-- select count(*) from public.books where owner_teacher_id is null;         -- 148 (공용)
+-- select public.teacher_list_order_save('이지영','362020','["새싹","나무","열매","한국사"]'::jsonb);
+
+notify pgrst, 'reload schema';

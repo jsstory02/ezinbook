@@ -33,6 +33,50 @@ const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', 
    칩이 갈라져, 내가 옮긴 책이 새싹 칩에서 안 보이는 일이 있었다. */
 const MERGED_STAGES = ['새싹', '나무', '열매'];
 
+/* 목록(단계) 순서 — 선생님이 '⇅ 목록 순서'에서 바꾼 순서(teachers.list_order).
+   비어 있으면 예전처럼 새싹·나무·열매·우리고전·한국사·목록외도서 순서입니다. */
+function listOrderNames() {
+  const o = store.teacher && store.teacher.list_order;
+  if (!Array.isArray(o)) return [];
+  return o.map((x) => String(x || '').trim()).filter(Boolean);
+}
+/* 공용 목록(새싹·나무·열매의 기본 책)을 직접 고칠 수 있는 대표 선생님인지.
+   서버(teachers.is_admin)가 최종 판단이고, 여기서는 화면에 무엇을 보여 줄지만 정한다. */
+function isListAdmin() {
+  const t = store.teacher;
+  if (!t) return false;
+  if (t.is_admin === true) return true;
+  if (t.is_admin === false) return false;
+  return t.name === '이지영';   // is_admin 을 아직 못 받아 온 예전 로그인 정보
+}
+/* 이름 목록을 지금 목록 순서대로 정렬한다 (순서에 없는 이름은 뒤에 예전 순서대로). */
+function orderStages(names) {
+  const order = listOrderNames();
+  return names.slice().sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    if (ia !== ib) return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+    const sa = STAGE_ORDER.indexOf(a), sb = STAGE_ORDER.indexOf(b);
+    return (sa < 0 ? 99 : sa) - (sb < 0 ? 99 : sb) || String(a).localeCompare(String(b), 'ko');
+  });
+}
+/* 선생님 권한·목록 순서를 서버에서 한 번 받아 옵니다(예전에 로그인한 기기 대비). */
+let teacherFlagsSynced = false;
+async function syncTeacherFlags() {
+  if (!store.teacher || teacherFlagsSynced) return;
+  teacherFlagsSynced = true;
+  try {
+    const info = await rpc('teacher_login', targs());
+    if (info && info.id) {
+      saveTeacher(Object.assign({}, store.teacher, {
+        name: info.name || store.teacher.name,
+        id: info.id,
+        is_admin: !!info.is_admin,
+        list_order: Array.isArray(info.list_order) ? info.list_order : null,
+      }));
+    }
+  } catch (e) { /* 오프라인이거나 코드가 바뀌었으면 지금 값을 그대로 씁니다 */ }
+}
+
 /* 질문·글의 정렬 방향 — 'desc' 최신순(기본) / 'asc' 수업순(오래된 날 먼저).
    화면의 정렬 버튼으로 바꾸고, 책·날짜·학생 묶음이 모두 이 방향을 따릅니다. */
 let dateSortDir = 'desc';
@@ -686,7 +730,9 @@ function viewTeacherLogin() {
     try {
       const info = await rpc('teacher_login', { p_name: f.name.value.trim(), p_code: f.code.value });
       clearCatalogCache();
-      saveTeacher({ name: info.name, code: f.code.value, id: info.id });
+      teacherFlagsSynced = true;
+      saveTeacher({ name: info.name, code: f.code.value, id: info.id,
+        is_admin: !!info.is_admin, list_order: Array.isArray(info.list_order) ? info.list_order : null });
       toast(`${info.name} 선생님, 반가워요!`);
       location.hash = '#/teacher';
     } catch (err) { toast(err.message, 'err'); }
@@ -702,7 +748,8 @@ function viewTeacherLogin() {
     try {
       const info = await rpc('teacher_register', { p_name: f.name.value.trim(), p_code: f.code.value });
       clearCatalogCache();
-      saveTeacher({ name: info.name, code: f.code.value, id: info.id });
+      teacherFlagsSynced = true;
+      saveTeacher({ name: info.name, code: f.code.value, id: info.id, is_admin: false, list_order: null });
       toast('등록됐어요. 시작해 볼까요?');
       location.hash = '#/teacher';
     } catch (err) { toast(err.message, 'err'); }
@@ -2490,6 +2537,7 @@ function seriesCovers(books) {
 
 async function viewCatalog() {
   renderTopbar('catalog');
+  await syncTeacherFlags();
   const [books, myLists] = await Promise.all([
     loadCatalog(),
     rpc('my_lists', targs()).catch(() => []),
@@ -2535,7 +2583,12 @@ async function viewCatalog() {
     }
     return [2, 0, 0];
   };
+  /* '⇅ 목록 순서'에서 정한 순서가 있으면 그 순서를 먼저 따랐다. */
+  const orderNames = listOrderNames();
+  const orderIdx = (nm) => { const i = orderNames.indexOf(nm); return i < 0 ? 9999 : i; };
   units.sort((a, b) => {
+    const oa = orderIdx(a.stage), ob = orderIdx(b.stage);
+    if (oa !== ob) return oa - ob;
     const ra = stageRank(a), rb = stageRank(b);
     if (ra[0] !== rb[0]) return ra[0] - rb[0];
     if (ra[1] !== rb[1]) return ra[1] - rb[1];
@@ -2546,18 +2599,21 @@ async function viewCatalog() {
   const state = {
     stageKey: (units.some((u) => u.key === catalogStageKey) ? catalogStageKey : ''),
     q: '', view: 'card', open: {},
-    sel: false, picked: new Set(), selStage: '', selCommon: false, visible: [],
+    sel: false, picked: new Set(), selStage: '', selMode: '', visible: [],
   };
 
   const chipHtml = (u) => {
     const n = books.filter((b) => keyOf(b) === u.key).length;
     const mineN = u.merged ? books.filter((b) => keyOf(b) === u.key && b.mine).length : 0;
+    const mineShared = u.merged
+      ? books.filter((b) => keyOf(b) === u.key && b.mine && b.is_shared).length : 0;
+    const mineLocked = mineN - mineShared;
     const icon = u.shared ? '🌐 ' : (u.mine && listByName[u.stage] ? '🗂 ' : (u.mine ? '🔒 ' : ''));
     const owner = u.shared ? `<span class="tiny muted">${esc(u.ownerName)} 샘</span>` : '';
     const sharing = u.mine && listByName[u.stage] && listByName[u.stage].is_shared
       ? '<span class="tiny" title="다른 선생님과 공유 중">🌐</span>' : '';
-    const lock = mineN
-      ? `<span class="tiny" title="내가 추가·고친 책 ${mineN}권 (나만 보기)">🔒</span>` : '';
+    const lock = (u.merged && (mineShared || mineLocked))
+      ? `<span class="tiny" title="${mineShared ? `내 이름으로 공유한 책 ${mineShared}권` : ''}${mineShared && mineLocked ? ' · ' : ''}${mineLocked ? `나만 보는 책 ${mineLocked}권` : ''}">${mineShared ? '🌐' : ''}${mineLocked ? '🔒' : ''}</span>` : '';
     return `<button class="chip${u.key === state.stageKey ? ' on' : ''}" data-key="${esc(u.key)}">${icon}${esc(u.stage)} ${owner}${sharing}${lock} <span class="tiny muted">${n}</span></button>`;
   };
 
@@ -2571,6 +2627,7 @@ async function viewCatalog() {
       <button class="chip${state.stageKey ? '' : ' on'}" data-key="">전체</button>
       ${units.map(chipHtml).join('')}
       <button class="chip ghost-chip" id="add-list" title="내 개인 목록 만들기">＋ 내 목록</button>
+      <button class="chip ghost-chip" id="list-order" title="목록 순서를 내 마음대로 바꾸기">⇅ 목록 순서</button>
     </div>
     <div id="list-tools"></div>
     <div class="small muted" id="cat-count" style="margin-bottom:10px"></div>
@@ -2600,10 +2657,7 @@ async function viewCatalog() {
     units.forEach((u) => { if (u.stage) set.add(u.stage); });
     myLists.forEach((l) => { if (l.name) set.add(l.name); });
     STAGE_ORDER.forEach((s) => set.add(s));
-    return Array.from(set).filter(Boolean).sort((a, b) => {
-      const ia = STAGE_ORDER.indexOf(a), ib = STAGE_ORDER.indexOf(b);
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), 'ko');
-    });
+    return orderStages(Array.from(set).filter(Boolean));
   })();
 
   const bookCard = (b) => `
@@ -2742,10 +2796,12 @@ async function viewCatalog() {
         ${outside ? `<span class="tiny muted">다른 단계 ${outside}권 포함</span>` : ''}
         <button type="button" class="btn sm ghost" id="sel-all">${allOn ? '보이는 책 선택 해제' : '보이는 책 모두 선택'}</button>
         <span class="grow"></span>
-        <label class="tiny muted" style="display:flex;gap:5px;align-items:center;cursor:pointer;white-space:nowrap" title="공용 책을 옮길 때 모든 선생님 화면에도 함께 바꿀지 고릅니다">
-          <input type="checkbox" id="sel-common" ${state.selCommon ? 'checked' : ''} style="width:auto;margin:0;flex:none">
-          전체 공유 목록에도 반영
-        </label>
+        <select id="sel-mode" title="옮기면서 공유 방식을 바꿀 때 고릅니다" style="width:auto;min-width:132px;max-width:46vw">
+          <option value=""${state.selMode === '' ? ' selected' : ''}>공유 방식 그대로</option>
+          <option value="teacher"${state.selMode === 'teacher' ? ' selected' : ''}>🌐 내 이름으로 공유</option>
+          ${isListAdmin() ? `<option value="common"${state.selMode === 'common' ? ' selected' : ''}>📚 이름 없이 기본 목록에</option>` : ''}
+          <option value="private"${state.selMode === 'private' ? ' selected' : ''}>🔒 나만 보기</option>
+        </select>
         <select id="sel-stage" title="옮길 단계(목록)" style="width:auto;min-width:132px;max-width:46vw">
           <option value="">옮길 단계…</option>
           ${stageOptions.map((s) => `<option value="${esc(s)}"${state.selStage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
@@ -2765,11 +2821,11 @@ async function viewCatalog() {
       paintPick();
     });
     $('#sel-stage').addEventListener('change', (e) => { state.selStage = e.target.value; });
-    const selCommonBox = $('#sel-common');
-    if (selCommonBox) selCommonBox.addEventListener('change', (e) => { state.selCommon = !!e.target.checked; });
+    const selModeBox = $('#sel-mode');
+    if (selModeBox) selModeBox.addEventListener('change', (e) => { state.selMode = e.target.value; });
     $('#sel-go').addEventListener('click', runMove);
     $('#sel-close').addEventListener('click', () => {
-      state.sel = false; state.picked.clear(); state.selStage = ''; state.selCommon = false;
+      state.sel = false; state.picked.clear(); state.selStage = ''; state.selMode = '';
       const t = $('#sel-toggle'); if (t) t.classList.remove('on');
       draw();
     });
@@ -2777,6 +2833,7 @@ async function viewCatalog() {
 
   const runMove = async () => {
     const to = state.selStage;
+    const pickedMode = state.selMode;
     const items = books.filter((b) => pickedOf(b) && canMoveBook(b));
     if (!items.length) { toast('옮길 책을 먼저 체크해 주세요', 'err'); return; }
     if (!to) {
@@ -2785,12 +2842,17 @@ async function viewCatalog() {
       return;
     }
     const commonCnt = items.filter((b) => !b.owner_teacher_id).length;
+    const modeNote = state.selMode === 'teacher' ? '\n\n옮긴 책은 내 이름으로 공유돼 다른 선생님 화면에도 보여요.'
+      : state.selMode === 'private' ? '\n\n옮긴 책은 나만 보는 책이 돼요.'
+        : state.selMode === 'common' ? '\n\n옮긴 책은 이름 없는 기본 목록 책이 돼요. (공용이라 수업 메모는 지워져요)'
+          : '';
     const msg = `선택한 ${items.length}권을 '${to}' 단계로 옮길까요?`
       + (commonCnt
-        ? (state.selCommon
-          ? `\n\n공용 책 ${commonCnt}권이 모든 선생님 화면에서 함께 바뀌어요. (전체 공유 목록에도 반영)`
+        ? (state.selMode === 'common' || (state.selMode === '' && isListAdmin())
+          ? `\n\n공용 책 ${commonCnt}권이 모든 선생님 화면에서 함께 바뀌어요. (공용 원본을 그대로 고침)`
           : `\n\n공용 책 ${commonCnt}권은 내 화면에서만 옮겨져요. (원본은 그 자리에 그대로)`)
-        : '');
+        : '')
+      + modeNote;
     if (!confirm(msg)) return;
     const btn = $('#sel-go');
     if (btn) { btn.disabled = true; btn.textContent = `옮기는 중… 0/${items.length}`; }
@@ -2808,7 +2870,7 @@ async function viewCatalog() {
           p_cover_url: b.cover_url || '',
           p_note: b.note || '',
           p_link: b.link || '',
-          p_apply_common: !!state.selCommon,
+          p_share_mode: pickedMode || null,
         }));
         if (res && res.changed_copy) copied += 1;
         ok += 1;
@@ -2816,12 +2878,15 @@ async function viewCatalog() {
       if (btn) btn.textContent = `옮기는 중… ${ok + fails.length}/${items.length}`;
     }
     clearCatalogCache();
-    state.sel = false; state.picked.clear(); state.selStage = ''; state.selCommon = false;
+    state.sel = false; state.picked.clear(); state.selStage = ''; state.selMode = '';
     if (fails.length) {
       toast(`${ok}권 옮겼어요 · ${fails.length}권은 못 옮겼어요`, 'err');
       console.warn('옮기지 못한 책:', fails);
     } else {
-      toast(`${ok}권을 '${to}' 단계로 옮겼어요${copied ? ` · ${copied}권은 내 화면에만` : ''}`);
+      const tail = copied
+        ? (pickedMode === 'teacher' ? ` · ${copied}권은 내 이름으로 공유` : ` · ${copied}권은 내 화면에만`)
+        : '';
+      toast(`${ok}권을 '${to}' 단계로 옮겼어요${tail}`);
     }
     render();
   };
@@ -2838,8 +2903,10 @@ async function viewCatalog() {
         <div class="spread wrap" style="gap:8px">
           <div><span class="tag green">공용</span> <b>${esc(u.stage)}</b>
             <span class="tag">🌐 공용 기본 목록</span>
-            <div class="small muted">${n}권 · 각 선생님 화면에서 자유롭게 추가·수정할 수 있어요.${mineN
-              ? ` 이 중 <b>${mineN}권</b>은 내가 추가·고친 책이라 🔒 나만 보여요.` : ''}</div></div>
+            <div class="small muted">${n}권 · ${isListAdmin()
+              ? '대표 선생님만 이 공용 목록을 직접 고칠 수 있어요. 다른 선생님이 고치면 내 화면에만 저장됩니다.'
+              : '고치면 내 화면에만 저장되고 공용 원본은 그대로예요.'}${mineN
+              ? ` 이 중 <b>${mineN}권</b>은 내가 넣은·고친 책이에요.` : ''}</div></div>
           <div class="row wrap">
             <button class="btn sm gold" id="pl-add">＋ 이 단계에 책 추가</button>
           </div>
@@ -2908,6 +2975,7 @@ async function viewCatalog() {
     draw();
   }));
   $('#add-list').addEventListener('click', openListCreate);
+  $('#list-order').addEventListener('click', () => openListOrder(units.map((u) => u.stage), myLists));
   $$('#view-toggle [data-vmode]').forEach((c) => c.addEventListener('click', () => {
     state.view = c.dataset.vmode;
     $$('#view-toggle .chip').forEach((x) => x.classList.toggle('on', x === c));
@@ -2916,7 +2984,7 @@ async function viewCatalog() {
   $('#book-q').addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); draw(); }, 160));
   $('#sel-toggle').addEventListener('click', () => {
     state.sel = !state.sel;
-    if (!state.sel) { state.picked.clear(); state.selStage = ''; state.selCommon = false; }
+    if (!state.sel) { state.picked.clear(); state.selStage = ''; state.selMode = ''; }
     $('#sel-toggle').classList.toggle('on', state.sel);
     draw();
   });
@@ -3015,6 +3083,75 @@ function openListDelete(lst) {
     .catch((e) => toast(e.message, 'err'));
 }
 
+/* ---------- ⇅ 목록 순서 ----------
+   지금 보이는 칩 순서를 시작점으로, ▲ ▼ 로 바꿔서 저장한다.
+   저장하면 도서 목록 칩·책 고치기 창의 단계 목록이 이 순서를 따른다. */
+function openListOrder(currentOrder, myLists) {
+  const order = [];
+  const push = (n) => { const s = String(n || '').trim(); if (s && order.indexOf(s) < 0) order.push(s); };
+  (currentOrder || []).forEach(push);
+  (myLists || []).forEach((l) => push(l.name));
+  STAGE_ORDER.forEach(push);
+  const first = order.slice();
+
+  modal(`
+    <h2 style="margin-bottom:4px">⇅ 목록 순서</h2>
+    <p class="small muted">▲ ▼ 로 순서를 바꾸고 저장을 누르면, 도서 목록 칩과 책 고치기 창의 단계 순서가 함께 바뀍니다.</p>
+    <div id="lo-list" style="margin-top:6px"></div>
+    <div class="row wrap" style="justify-content:space-between;margin-top:12px">
+      <button type="button" class="btn sm ghost" id="lo-reset">지금 순서로 되돌리기</button>
+      <span class="row" style="gap:6px">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button type="button" class="btn primary" id="lo-save">저장</button>
+      </span>
+    </div>`, {
+    onMount(wrap, close) {
+      const listBox = $('#lo-list', wrap);
+      const draw = () => {
+        listBox.innerHTML = order.map((nm, i) => `
+          <div class="row" style="gap:8px;align-items:center;justify-content:space-between;padding:5px 2px;border-bottom:1px solid var(--ivory-2)">
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${i + 1}.</b> ${esc(nm)}</span>
+            <span class="row" style="gap:4px;flex:none">
+              <button type="button" class="btn sm ghost" data-up="${i}"${i === 0 ? ' disabled' : ''} title="위로">▲</button>
+              <button type="button" class="btn sm ghost" data-down="${i}"${i === order.length - 1 ? ' disabled' : ''} title="아래로">▼</button>
+            </span>
+          </div>`).join('');
+        $$('[data-up]', listBox).forEach((b) => b.addEventListener('click', () => {
+          const i = Number(b.dataset.up);
+          if (i < 1) return;
+          [order[i - 1], order[i]] = [order[i], order[i - 1]];
+          draw();
+        }));
+        $$('[data-down]', listBox).forEach((b) => b.addEventListener('click', () => {
+          const i = Number(b.dataset.down);
+          if (i >= order.length - 1) return;
+          [order[i + 1], order[i]] = [order[i], order[i + 1]];
+          draw();
+        }));
+      };
+      draw();
+      $('#lo-reset', wrap).addEventListener('click', () => {
+        order.length = 0;
+        first.forEach((n) => order.push(n));
+        draw();
+      });
+      $('#lo-save', wrap).addEventListener('click', async () => {
+        const btn = $('#lo-save', wrap);
+        busy(btn, true);
+        try {
+          const res = await rpc('teacher_list_order_save', targs({ p_order: order.slice() }));
+          saveTeacher(Object.assign({}, store.teacher, {
+            list_order: (res && Array.isArray(res.list_order)) ? res.list_order : order.slice(),
+          }));
+          close();
+          toast('목록 순서를 저장했어요');
+          render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
+}
+
 /* ---------- 인터넷 서점(알라딘)에서 표지·정보 찾기 ---------- */
 function bookSearchPanelHTML() {
   return `
@@ -3076,13 +3213,60 @@ function bindBookSearch(wrap, apply) {
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 }
 
+/* ---------- 공유 방식 3가지 고르기 ----------
+   'teacher' 내 이름으로 공유 / 'common' 이름 없이 기본 목록 / 'private' 나만 보기.
+   'common'(공용 목록 직접 고치기)은 대표 선생님(이지영)에게만 보여 준다. */
+const SHARE_MODE = {
+  teacher: {
+    chip: '🌐 내 이름으로 공유',
+    note: () => (isListAdmin()
+      ? '다른 선생님 화면에도 보이고, 이지영 선생님이 넣은 책으로 표시돼요.'
+      : '다른 선생님 화면에도 보이고, 내 이름으로 표시돼요.'),
+  },
+  common: {
+    chip: '📚 이름 없이 기본 목록에',
+    note: () => '다른 선생님 화면에 원래 있던 목록 책처럼(이름 없이) 보여요. 공용 책이라 수업 메모는 저장되지 않아요.',
+  },
+  private: {
+    chip: '🔒 나만 보기',
+    note: () => '나와 내 반 학생에게만 보여요.',
+  },
+};
+function shareModeField(id, modes, initial) {
+  return `
+    <div class="field"><span>공유 방식</span>
+      <div class="chips" id="${id}">
+        ${modes.map((m) => `<button type="button" class="chip${m === initial ? ' on' : ''}" data-mode="${m}">${SHARE_MODE[m].chip}</button>`).join('')}
+      </div>
+      <div class="small muted" id="${id}-note" style="margin-top:6px">${SHARE_MODE[initial].note()}</div>
+    </div>`;
+}
+function bindShareMode(wrap, id, initial) {
+  const st = { mode: initial };
+  const btns = $$(`#${id} [data-mode]`, wrap);
+  btns.forEach((b) => b.addEventListener('click', () => {
+    st.mode = b.dataset.mode;
+    btns.forEach((x) => x.classList.toggle('on', x === b));
+    const n = $(`#${id}-note`, wrap);
+    if (n) n.textContent = SHARE_MODE[st.mode].note();
+  }));
+  return st;
+}
+
 function openBookAdd(stageName, opts) {
   const o = opts || {};
+  const admin = isListAdmin();
   const commonStage = MERGED_STAGES.includes(stageName);
   const shareOn = !!o.sharedInit;
+  /* 대표 선생님이 공용 단계(새싹·나무·열매)에 넣는 책은 기본이 '내 이름으로 공유'(전체에 보임).
+     다른 선생님과 내 개인 목록은 지금처럼 '나만 보기'가 기본. */
+  const modes = admin
+    ? (commonStage ? ['teacher', 'common', 'private'] : ['teacher', 'private'])
+    : ['private', 'teacher'];
+  const initial = (admin && commonStage) ? 'teacher' : (shareOn ? 'teacher' : 'private');
   modal(`
-    <h2 style="margin-bottom:4px">내 목록에 책 추가</h2>
-    <p class="small muted">'${esc(stageName)}' 목록에 넣을 책을 적어 주세요.</p>
+    <h2 style="margin-bottom:4px">'${esc(stageName)}'에 책 추가</h2>
+    <p class="small muted">넣을 책을 적고, 다른 선생님께 어떻게 보일지 골라 주세요.</p>
     ${bookSearchPanelHTML()}
     <label class="field" style="margin-top:8px"><span>제목</span><input id="ab-title" placeholder="책 제목"></label>
     <div class="row wrap" style="gap:10px">
@@ -3095,22 +3279,14 @@ function openBookAdd(stageName, opts) {
     </div>
     <label class="field"><span>표지 이미지 주소 (선택)</span><input id="ab-cover" placeholder="https://..."></label>
     <label class="field"><span>메모 (선택)</span><textarea id="ab-note" style="min-height:70px"></textarea></label>
-    <label class="field" style="margin-top:6px">
-      <span class="row" style="gap:8px;align-items:flex-start;cursor:pointer">
-        <input type="checkbox" id="ab-share" ${shareOn ? 'checked' : ''} style="margin-top:4px;width:auto;flex:none">
-        <span style="flex:1;min-width:0"><b>전체 공유 목록에도 반영</b>
-          <span class="small muted">(다른 선생님 화면에도 함께 보입니다)</span>
-          <span class="small muted" style="display:block;margin-top:2px">${commonStage
-            ? '체크하지 않으면 내 화면에만 보여요. 체크하면 모든 선생님이 함께 보는 공용 목록으로 들어가요.'
-            : '체크하지 않으면 내 화면에만 보여요.'}</span></span>
-      </span>
-    </label>
+    ${shareModeField('ab-mode', modes, initial)}
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ab-save">추가</button>
     </div>`, {
     onMount(wrap, close) {
       setTimeout(() => $('#ab-title', wrap).focus(), 30);
+      const mode = bindShareMode(wrap, 'ab-mode', initial);
       bindBookSearch(wrap, (b) => {
         $('#ab-title', wrap).value = b.title || '';
         $('#ab-author', wrap).value = b.author || '';
@@ -3120,11 +3296,10 @@ function openBookAdd(stageName, opts) {
       $('#ab-save', wrap).addEventListener('click', async () => {
         const title = $('#ab-title', wrap).value.trim();
         if (!title) { toast('책 제목을 넣어 주세요.', 'err'); return; }
-        const share = !!($('#ab-share', wrap) || {}).checked;
         const btn = $('#ab-save', wrap);
         busy(btn, true);
         try {
-          await rpc('book_create', targs({
+          const res = await rpc('book_create', targs({
             p_stage: stageName, p_title: title,
             p_author: $('#ab-author', wrap).value.trim(),
             p_publisher: $('#ab-pub', wrap).value.trim(),
@@ -3132,11 +3307,11 @@ function openBookAdd(stageName, opts) {
             p_cover_url: $('#ab-cover', wrap).value.trim(),
             p_link: '', p_note: $('#ab-note', wrap).value.trim(),
             p_genre: $('#ab-genre', wrap).value.trim(),
-            p_apply_common: share,
+            p_share_mode: mode.mode,
           }));
           clearCatalogCache();
           close();
-          toast(share ? '전체 공유 목록에 넣었어요' : '내 화면에만 넣었어요');
+          toast(addShareToast(res && res.share_mode, res && res.note_cleared));
           render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -3144,8 +3319,17 @@ function openBookAdd(stageName, opts) {
   });
 }
 
+/* 책을 넣은·고친 뒤 공유 방식에 맞는 안내 */
+function addShareToast(md, noteCleared) {
+  const base = md === 'common' ? '기본 목록에 넣었어요 (이름 없이)'
+    : md === 'teacher' ? (isListAdmin() ? '전체에 보이게 넣었어요 · 이지영 선생님 이름으로' : '전체에 보이게 넣었어요 · 내 이름으로')
+      : '나만 보게 넣었어요';
+  return base + (noteCleared ? ' · 공용 책이라 수업 메모는 지웠어요' : '');
+}
+
 async function viewBook(bookId, query) {
   renderTopbar('catalog');
+  await syncTeacherFlags();
   const qs = query || new URLSearchParams();
   const classParam = qs.get('class') || '';
   let detail;
@@ -3201,10 +3385,7 @@ async function viewBook(bookId, query) {
   } catch (e) { stageOptions = []; }
   if (b.stage && !stageOptions.includes(b.stage)) stageOptions.push(b.stage);
   if (!stageOptions.length) stageOptions = STAGE_ORDER.slice();
-  stageOptions.sort((a2, b2) => {
-    const ia = STAGE_ORDER.indexOf(a2), ib = STAGE_ORDER.indexOf(b2);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a2).localeCompare(String(b2), 'ko');
-  });
+  stageOptions = orderStages(stageOptions);
 
   const matHtml = mats.map((m) => `
     <div class="card tight" style="margin-bottom:10px">
@@ -3255,6 +3436,9 @@ async function viewBook(bookId, query) {
             ${isMyBook
               ? '<button class="btn sm ghost" id="del-book" style="color:var(--rose)">이 책 지우기</button>'
               : '<button class="btn sm ghost" id="hide-book" style="color:var(--rose)">내 목록에서 빼기</button>'}
+            ${(!b.owner_teacher_id && isListAdmin())
+              ? '<button class="btn sm ghost" id="del-common" style="color:var(--rose)" title="대표 선생님만: 모든 선생님 화면의 공용 목록에서 지웁니다">공용 목록에서 지우기</button>'
+              : ''}
           </div>
         </div>
       </div>
@@ -3308,13 +3492,22 @@ async function viewBook(bookId, query) {
 
   const editBookBtn = $('#edit-book');
   if (editBookBtn) editBookBtn.addEventListener('click', () => {
+    const adminNow = isListAdmin();
+    const inCommonStage = MERGED_STAGES.includes(b.stage);
+    /* 고를 수 있는 공유 방식 */
+    const editModes = detail.shared_by_other
+      ? ['private']
+      : (adminNow
+        ? (inCommonStage ? ['common', 'teacher', 'private'] : ['teacher', 'private'])
+        : ['teacher', 'private']);
+    const curMode = isMyBook
+      ? (b.is_shared ? 'teacher' : 'private')
+      : (detail.shared_by_other ? 'private' : (adminNow && inCommonStage ? 'common' : 'private'));
     modal(`
       <h2 style="margin-bottom:2px">도서 정보 수정</h2>
-      <p class="small muted" style="margin-bottom:10px">${b.owner_teacher_id
-        ? '내 책이라 바로 바뀌어요. 전체 공유 목록에도 반영할지는 아래에서 고를 수 있어요.'
-        : (detail.shared_by_other
-          ? '다른 선생님이 공유한 책이라, 고치면 내 화면에만 저장돼요.'
-          : '공용 목록의 책이에요. 아래 체크를 풀면 원본은 그대로 두고 내 화면에만 저장해요.')}</p>
+      <p class="small muted" style="margin-bottom:10px">${detail.shared_by_other
+        ? '다른 선생님이 공유한 책이라, 고치면 내 화면에만 저장돼요.'
+        : '고친 내용을 다른 선생님 화면에 어떻게 보여 줄지 아래에서 골라 주세요.'}</p>
       <form id="book-form">
         ${bookSearchPanelHTML()}
         <label class="field" style="margin-top:8px"><span>제목</span><input name="title" required value="${esc(b.title || '')}"></label>
@@ -3334,18 +3527,7 @@ async function viewBook(bookId, query) {
         <label class="field"><span>표지 이미지 주소</span><input name="cover_url" value="${esc(b.cover_url || '')}" placeholder="https://..."></label>
         <label class="field"><span>서점 링크</span><input name="link" value="${esc(b.link || '')}" placeholder="https://..."></label>
         <label class="field"><span>수업 메모</span><textarea name="note" style="min-height:90px" placeholder="이 책으로 수업할 때 기억할 점">${esc(b.note || '')}</textarea></label>
-        <label class="field" style="margin-top:4px">
-          <span class="row" style="gap:8px;align-items:flex-start;cursor:pointer">
-            <input type="checkbox" id="book-share" ${(isMyBook ? !!b.is_shared : false) ? 'checked' : ''} ${detail.shared_by_other ? 'disabled' : ''} style="margin-top:4px;width:auto;flex:none">
-            <span style="flex:1;min-width:0"><b>전체 공유 목록에도 반영</b>
-              <span class="small muted">(체크를 풀면 내 화면·내 반에서만 바뀝니다)</span>
-              <span class="small muted" style="display:block;margin-top:2px">${detail.shared_by_other
-                ? '다른 선생님이 공유한 책은 전체 공유 목록에서 직접 고칠 수 없어요. 체크를 풀면 내 화면에만 저장돼요.'
-                : (isMyBook
-                  ? '체크하면 다른 선생님도 고친 내용을 볼 수 있어요.'
-                  : '체크하면 모든 선생님 화면의 공용 목록이 함께 바뀌어요. 풀면 내 화면에만 보이는 내 책이 돼요.')}</span></span>
-          </span>
-        </label>
+        ${shareModeField('eb-mode', editModes, curMode)}
         <div class="row" style="justify-content:flex-end;margin-top:10px">
           <button type="button" class="btn ghost" data-close>취소</button>
           <button type="submit" class="btn primary">저장</button>
@@ -3353,6 +3535,7 @@ async function viewBook(bookId, query) {
       </form>`, {
       onMount(wrap, close) {
         const f = $('#book-form', wrap);
+        const mode = bindShareMode(wrap, 'eb-mode', curMode);
         bindBookSearch(wrap, (hit) => {
           f.title.value = hit.title || '';
           f.author.value = hit.author || '';
@@ -3362,31 +3545,40 @@ async function viewBook(bookId, query) {
         });
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
+          const toStage = (f.stage_new.value.trim() || f.stage.value.trim());
+          if (mode.mode === 'common' && !MERGED_STAGES.includes(toStage)) {
+            toast('이름 없이 기본 목록에 넣는 건 새싹·나무·열매에서만 할 수 있어요.', 'err');
+            return;
+          }
           const btn = $('button[type=submit]', f);
           busy(btn, true);
           try {
-            const share = !!($('#book-share', wrap) || {}).checked;
             const res = await rpc('book_update', targs({
               p_book_id: b.id,
               p_title: f.title.value.trim(),
               p_author: f.author.value.trim(),
               p_publisher: f.publisher.value.trim(),
               p_pages: f.pages.value ? Number(f.pages.value) : null,
-              p_stage: (f.stage_new.value.trim() || f.stage.value.trim()),
+              p_stage: toStage,
               p_cover_url: f.cover_url.value.trim(),
               p_note: f.note.value.trim(),
               p_link: f.link.value.trim(),
-              p_apply_common: share,
+              p_share_mode: mode.mode,
             }));
             clearCatalogCache();
             close();
             const newId = res && res.changed_copy && res.id ? String(res.id) : '';
+            const md = (res && res.share_mode) || mode.mode;
+            const tail = (res && res.note_cleared) ? ' · 공용 책이라 수업 메모는 지울었어요' : '';
             if (newId && newId !== String(b.id)) {
-              toast('내 화면에만 저장했어요 · 원본은 그대로예요');
+              toast(md === 'teacher'
+                ? '내 이름으로 공유했어요 · 다른 선생님도 고친 내용을 볼 수 있어요'
+                : '내 화면에만 저장했어요 · 원본은 그대로예요');
               const href = `#/teacher/catalog/${newId}${classParam ? `?class=${classParam}` : ''}`;
               if (location.hash === href) render(); else location.hash = href;
             } else {
-              toast(share ? '저장했어요 · 전체 공유 목록에도 반영' : '저장했어요');
+              toast(md === 'common' ? `저장했어요 · 기본 목록(이름 없이) 함께 바뀜${tail}`
+                : md === 'teacher' ? '저장했어요 · 내 이름으로 공유' : '저장했어요 · 나만 보기');
               render();
             }
           } catch (err) { toast(err.message, 'err'); busy(btn, false); }
@@ -3441,6 +3633,15 @@ async function viewBook(bookId, query) {
       await rpc('book_delete', targs({ p_book_id: b.id }));
       clearCatalogCache();
       toast('내 목록에서 뺐어요'); location.hash = '#/teacher/catalog';
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  const delCommon = $('#del-common');
+  if (delCommon) delCommon.addEventListener('click', async () => {
+    if (!confirm(`'${b.title}'을(를) 공용 목록에서 지울까요?\n\n모든 선생님 화면에서 사라집니다. 아이들이 남긴 글은 책 제목만 남기고 그대로 보관해요.\n(내 화면에서만 빼려면 '내 목록에서 빼기')`)) return;
+    try {
+      await rpc('book_delete', targs({ p_book_id: b.id, p_mode: 'delete' }));
+      clearCatalogCache();
+      toast('공용 목록에서 지웠어요'); location.hash = '#/teacher/catalog';
     } catch (e) { toast(e.message, 'err'); }
   });
   $('#add-mat').addEventListener('click', () => openMaterialModal(b.id));
