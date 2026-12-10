@@ -727,7 +727,10 @@ body.fsw-lock{overflow:hidden}
 .vcom{margin:0 0 11px; border-radius:var(--r-sm); padding:9px 12px; border-left:3px solid var(--gold-2); background:#FFFAEF}
 .vcom-head{font-size:12.5px; color:#8A6520; line-height:1.45}
 .vcom-head span{color:#A08A5E}
-.vcom-body{margin-top:3px; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; color:#4A4234}
+.vcom-body{
+  margin-top:3px; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere;
+  color:#4A4234; max-height:148px; overflow:auto; overscroll-behavior:contain
+}
 .vcom-note{margin-top:4px; font-size:11.5px; color:var(--muted)}
 .vcom.on-me{border-left-color:#B9C7DE; background:#F4F7FC}
 .vcom.on-me .vcom-head{color:#41577C}
@@ -741,5 +744,6 @@ body.fsw-lock{overflow:hidden}
   #modal-root .sheet.sheet-versions{padding:20px 15px}
   .vpage{max-height:min(44vh,400px); padding:12px 13px; min-height:120px}
   .vbody{font-size:14.5px; line-height:1.75}
+  .vcom-body{max-height:108px}
   .vnav .btn{padding:7px 10px; font-size:13px; min-height:36px}
 }
