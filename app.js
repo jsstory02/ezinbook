@@ -231,6 +231,14 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function nl2br(s) { return esc(s).replace(/\n/g, '<br>'); }
+/* 수업 자료 주소가 이미지 파일인지 — 확장자로 판단(주소 뒤 ?쿼리·#해시는 뺀다).
+   Supabase 스토리지에 올린 파일(/storage/v1/object/public/materials/…png)도 포함된다. */
+function isImageUrl(u) {
+  const s = String(u || '').trim();
+  if (!/^https?:\/\//i.test(s)) return false;
+  const path = s.split('#')[0].split('?')[0];
+  return /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(path);
+}
 function fmtDate(d) {
   if (!d) return '';
   const s = String(d).slice(0, 10);
@@ -1803,7 +1811,13 @@ async function classWritings(body, cls, query) {
     rpc('class_writings', targs({ p_class_id: cls.id })),
     rpc('class_roster', targs({ p_class_id: cls.id })),
   ]);
-  const students = roster.map((r) => r.name);
+  /* 명단에서 빠진 이전 학생(유은 등)도 그동안 남긴 질문·글은 계속 볼 수 있게
+     필터에 이름을 남긴다. 명단 순서 다음에 이전 학생을 가나다순으로 붙인다. */
+  const rosterNames = roster.map((r) => r.name);
+  const formerStudents = Array.from(new Set(writings.map((w) => w.student_name).filter(Boolean)))
+    .filter((n) => rosterNames.indexOf(n) < 0)
+    .sort((a, b) => a.localeCompare(b, 'ko'));
+  const students = rosterNames.concat(formerStudents);
   const bookNames = Array.from(new Set(writings.map((w) => w.book_title).filter(Boolean)))
     .sort((a, b) => a.localeCompare(b, 'ko'));
 
@@ -1835,7 +1849,8 @@ async function classWritings(body, cls, query) {
         <div class="searchbox" style="flex:2"><input id="f-q" placeholder="내용·책 제목으로 찾기"></div>
         <select id="f-student" style="flex:1;min-width:130px">
           <option value="">모든 학생</option>
-          ${students.map((s) => `<option ${s === filterState.student ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          ${rosterNames.map((s) => `<option ${s === filterState.student ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          ${formerStudents.map((s) => `<option value="${esc(s)}" ${s === filterState.student ? 'selected' : ''}>${esc(s)} (이전 학생)</option>`).join('')}
         </select>
         <select id="f-kind" style="flex:1;min-width:110px">
           <option value="">질문+글쓰기</option><option>질문</option><option>글쓰기</option>
@@ -2637,6 +2652,7 @@ async function viewCatalog() {
         <button type="button" class="chip on" data-vmode="card">🖼 크게 보기</button>
         <button type="button" class="chip" data-vmode="list">☰ 작게 보기</button>
         <button type="button" class="chip" id="sel-toggle" title="체크해서 여러 권을 한 번에 다른 단계로 옮기기">☑️ 선택 이동</button>
+        <button type="button" class="chip hide" id="book-order" title="이 목록 안의 책 순서를 바꾸기">⇅ 책 순서</button>
       </div>
     </div>
     <div class="grid books" id="book-grid"></div>
@@ -2688,6 +2704,7 @@ async function viewCatalog() {
       }
       return true;
     });
+    syncOrderBtn();
     state.visible = list;
     $('#cat-count').textContent = `${list.length}권`;
     $('#book-grid').classList.toggle('hide', state.view === 'list');
@@ -2891,6 +2908,26 @@ async function viewCatalog() {
     render();
   };
 
+  /* ---------- ⇅ 책 순서: 지금 열린 목록의 책 순서를 바꿀 수 있는지 ----------
+     내 목록(내 책)은 내가, 공용 단계·공용 책은 대표 선생님(이지영)만 바꿀 수 있다.
+     다른 선생님이 공유한 목록은 그 선생님 책이라 바꿀 수 없다. */
+  const orderAllowed = () => {
+    const u = units.find((x) => x.key === state.stageKey);
+    if (!u || u.shared) return false;
+    if (isListAdmin()) return true;
+    return !!(u.mine && !u.common);
+  };
+  const stageBooks = () => books.filter((b) => keyOf(b) === state.stageKey);
+  const syncOrderBtn = () => {
+    const btn = $('#book-order');
+    if (!btn) return;
+    const n = state.stageKey ? stageBooks().length : 0;
+    btn.classList.toggle('hide', !(orderAllowed() && n > 1));
+    btn.title = n > 1
+      ? `${state.stageKey} ${n}권의 순서를 바꿉니다`
+      : '책이 두 권 이상인 목록에서 순서를 바꿀 수 있어요';
+  };
+
   const drawTools = () => {
     const box = $('#list-tools');
     const u = units.find((x) => x.key === state.stageKey);
@@ -2976,6 +3013,11 @@ async function viewCatalog() {
   }));
   $('#add-list').addEventListener('click', openListCreate);
   $('#list-order').addEventListener('click', () => openListOrder(units.map((u) => u.stage), myLists));
+  const orderBtn = $('#book-order');
+  if (orderBtn) orderBtn.addEventListener('click', () => {
+    if (!orderAllowed()) return;
+    openBookOrder(state.stageKey, stageBooks());
+  });
   $$('#view-toggle [data-vmode]').forEach((c) => c.addEventListener('click', () => {
     state.view = c.dataset.vmode;
     $$('#view-toggle .chip').forEach((x) => x.classList.toggle('on', x === c));
@@ -3145,6 +3187,78 @@ function openListOrder(currentOrder, myLists) {
           }));
           close();
           toast('목록 순서를 저장했어요');
+          render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
+}
+
+/* ---------- ⇅ 책 순서 ----------
+   지금 연 목록(단계)의 책을 지금 순서대로 늘어놓고 ▲ ▼ (⤒ ⤓) 로 바꾼다.
+   저장하면 books.seq 가 1,2,3… 으로 다시 매겨져 도서 목록이 그 순서를 따른다.
+   서버(books_reorder)가 최종 판단: 공용 책은 대표 선생님만, 내 책은 내가 바꾼다. */
+function openBookOrder(stageName, list) {
+  const order = (list || []).map((b) => ({
+    id: String(b.id), title: b.title || '', author: b.author || '', cover: b.cover_url || '',
+  }));
+  if (order.length < 2) { toast('책이 두 권 이상인 목록에서 순서를 바꿀 수 있어요.', 'err'); return; }
+  const first = order.map((b) => b.id);
+
+  modal(`
+    <h2 style="margin-bottom:4px">⇅ 책 순서</h2>
+    <p class="small muted" style="margin-bottom:8px"><b>${esc(stageName)}</b> 목록 ${order.length}권이에요. ▲ ▼ 는 한 칸씩, ⤒ ⤓ 는 맨 위·맨 아래로 옮깁니다. 저장하면 이 순서대로 보여요.</p>
+    <div id="bo-list" class="bo-list"></div>
+    <div class="row wrap" style="justify-content:space-between;margin-top:12px">
+      <button type="button" class="btn sm ghost" id="bo-reset">처음 순서로</button>
+      <span class="row" style="gap:6px">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button type="button" class="btn primary" id="bo-save">저장</button>
+      </span>
+    </div>`, {
+    onMount(wrap, close) {
+      const box = $('#bo-list', wrap);
+      const shifted = () => order.map((b) => b.id).join('|') !== first.join('|');
+      const paint = () => {
+        box.innerHTML = order.map((b, i) => `
+          <div class="bo-row${shifted() && i !== first.indexOf(b.id) ? ' moved' : ''}">
+            <span class="bo-n">${i + 1}</span>
+            <span class="bo-cover">${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+            <span class="bo-t">
+              <b>${esc(b.title)}</b>
+              <span class="tiny muted">${esc(b.author)}</span>
+            </span>
+            <span class="row bo-btns">
+              <button type="button" class="btn sm ghost" data-bo="top" data-i="${i}"${i === 0 ? ' disabled' : ''} title="맨 위로">⤒</button>
+              <button type="button" class="btn sm ghost" data-bo="up" data-i="${i}"${i === 0 ? ' disabled' : ''} title="위로">▲</button>
+              <button type="button" class="btn sm ghost" data-bo="down" data-i="${i}"${i === order.length - 1 ? ' disabled' : ''} title="아래로">▼</button>
+              <button type="button" class="btn sm ghost" data-bo="bottom" data-i="${i}"${i === order.length - 1 ? ' disabled' : ''} title="맨 아래로">⤓</button>
+            </span>
+          </div>`).join('');
+        $$('[data-bo]', box).forEach((btn) => btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.i);
+          const to = btn.dataset.bo === 'top' ? 0
+            : btn.dataset.bo === 'up' ? i - 1
+            : btn.dataset.bo === 'down' ? i + 1
+            : order.length - 1;
+          if (to < 0 || to >= order.length || to === i) return;
+          const [x] = order.splice(i, 1);
+          order.splice(to, 0, x);
+          paint();
+          const moved = $(`[data-bo="${btn.dataset.bo}"][data-i="${to}"]`, box);
+          if (moved) moved.focus();
+        }));
+      };
+      paint();
+      $('#bo-reset', wrap).addEventListener('click', () => { order.sort((a, b) => first.indexOf(a.id) - first.indexOf(b.id)); paint(); });
+      $('#bo-save', wrap).addEventListener('click', async () => {
+        const btn = $('#bo-save', wrap);
+        busy(btn, true);
+        try {
+          const res = await rpc('books_reorder', targs({ p_book_ids: order.map((b) => b.id) }));
+          clearCatalogCache();
+          close();
+          toast(`'${stageName}' 책 순서를 저장했어요${res && res.reordered ? ` · ${res.reordered}권` : ''}`);
           render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -3387,20 +3501,27 @@ async function viewBook(bookId, query) {
   if (!stageOptions.length) stageOptions = STAGE_ORDER.slice();
   stageOptions = orderStages(stageOptions);
 
-  const matHtml = mats.map((m) => `
-    <div class="card tight" style="margin-bottom:10px">
+  const matHtml = mats.map((m) => {
+    const img = isImageUrl(m.url) ? m.url : '';
+    return `
+    <div class="card tight mat-card" style="margin-bottom:10px">
       <div class="spread" style="align-items:flex-start">
         <div style="min-width:0">
           <span class="tag ${m.kind === 'file' ? 'green' : m.kind === 'note' ? 'navy' : 'gold'}">${m.kind === 'file' ? '파일' : m.kind === 'note' ? '메모' : '링크'}</span>
           <b style="margin-left:6px">${esc(m.title)}</b>
-          ${m.url ? `<div class="small"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a></div>` : ''}
-          ${m.body ? `<div class="small muted" style="white-space:pre-wrap">${esc(m.body)}</div>` : ''}
         </div>
         ${m.mine ? `<span class="row" style="gap:4px;flex:none">
           <button class="btn sm ghost" data-editmat="${m.id}">수정</button>
           <button class="btn sm ghost" data-delmat="${m.id}" style="color:var(--rose)">삭제</button></span>` : ''}
       </div>
-    </div>`).join('');
+      ${img ? `<a class="mat-img" href="${esc(img)}" target="_blank" rel="noopener" title="원본 이미지 열기">
+        <img src="${esc(img)}" alt="${esc(m.title)}" loading="lazy">
+      </a>` : ''}
+      ${(m.url && !img) ? `<div class="small" style="margin-top:4px;overflow-wrap:anywhere"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a></div>` : ''}
+      ${m.body ? `<div class="small muted" style="white-space:pre-wrap;margin-top:4px">${esc(m.body)}</div>` : ''}
+      ${img ? `<div class="small" style="margin-top:6px"><a href="${esc(img)}" target="_blank" rel="noopener">원본 열기 ↗</a></div>` : ''}
+    </div>`;
+  }).join('');
 
   $('#view').innerHTML = `
     <a href="${backHref}" class="small muted">${backLabel}</a>

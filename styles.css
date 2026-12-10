@@ -747,3 +747,49 @@ body.fsw-lock{overflow:hidden}
   .vcom-body{max-height:108px}
   .vnav .btn{padding:7px 10px; font-size:13px; min-height:36px}
 }
+
+/* ---------- 수업 자료실: 이미지 자료는 카드 안에서 바로 미리보기 ---------- */
+.mat-img{
+  display:block; margin-top:10px; max-width:100%;
+  border:1px solid var(--line); border-radius:12px; overflow:hidden;
+  background:var(--paper); box-shadow:var(--shadow-sm)
+}
+.mat-img img{
+  display:block; width:100%; max-height:280px; object-fit:contain;
+  background:#fff; margin:0 auto
+}
+@media (max-width:560px){
+  .mat-img img{max-height:220px}
+}
+
+/* ---------- ⇅ 책 순서: 목록 안 책 순서 바꾸기 ---------- */
+.bo-list{
+  max-height:min(56vh,460px); overflow:auto; overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch; border:1px solid var(--line);
+  border-radius:var(--r-md); background:var(--paper); padding:4px 6px
+}
+.bo-row{
+  display:flex; align-items:center; gap:8px; padding:6px 4px;
+  border-bottom:1px solid var(--ivory-2)
+}
+.bo-row:last-child{border-bottom:0}
+.bo-row.moved{background:#FFFBF0}
+.bo-n{
+  flex:none; width:24px; text-align:right;
+  font-family:'Jua',sans-serif; font-size:13px; color:var(--gold)
+}
+.bo-cover{
+  flex:none; width:34px; height:46px; border-radius:5px; overflow:hidden;
+  background:var(--ivory-2); display:grid; place-items:center
+}
+.bo-cover img{width:100%; height:100%; object-fit:cover; display:block}
+.bo-cover .ph{font-size:15px}
+.bo-t{min-width:0; flex:1; display:flex; flex-direction:column; line-height:1.35}
+.bo-t b{font-size:14.5px; color:var(--navy); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.bo-btns{flex:none; gap:2px}
+.bo-btns .btn{padding:5px 7px; min-height:32px; font-size:13px}
+@media (max-width:560px){
+  .bo-list{max-height:min(50vh,380px)}
+  .bo-t b{font-size:14px}
+  .bo-btns .btn{padding:4px 5px; min-width:30px}
+}

@@ -3725,3 +3725,69 @@ grant execute on function public.book_delete(text, text, uuid, text) to anon, au
 -- select public.teacher_list_order_save('이지영','362020','["새싹","나무","열매","한국사"]'::jsonb);
 
 notify pgrst, 'reload schema';
+
+-- ============================================================
+--  2026-12-10 (8) 목록 안 책 순서 바꾸기 — ⇅ 책 순서
+-- ============================================================
+create or replace function public.books_reorder(p_name text, p_code text, p_book_ids uuid[])
+returns json language plpgsql security definer
+set search_path = public as $$
+declare
+  t public.teachers;
+  admin boolean;
+  n int;
+  hits int;
+  stages int;
+  st text;
+  common_n int;
+  other_n int;
+begin
+  t := public.t_check(p_name, p_code);
+  admin := coalesce(t.is_admin, false);
+
+  if p_book_ids is null or array_length(p_book_ids, 1) is null then
+    raise exception '순서를 바꿀 책이 없어요.' using errcode = 'P0001';
+  end if;
+
+  n := array_length(p_book_ids, 1);
+
+  select count(distinct x) into hits from unnest(p_book_ids) as x;
+  if hits <> n then
+    raise exception '책 목록을 다시 확인해 주세요. (같은 책이 두 번 들어 있어요)' using errcode = 'P0001';
+  end if;
+
+  select count(*), count(distinct b.stage) into hits, stages
+    from public.books b
+   where b.id = any(p_book_ids)
+     and (b.owner_teacher_id is null or b.owner_teacher_id = t.id or b.is_shared);
+  if hits <> n then
+    raise exception '책을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  if stages > 1 then
+    raise exception '같은 목록의 책만 순서를 바꿀 수 있어요.' using errcode = 'P0001';
+  end if;
+
+  select b.stage into st from public.books b where b.id = p_book_ids[1];
+
+  select count(*) filter (where b.owner_teacher_id is null),
+         count(*) filter (where b.owner_teacher_id is not null and b.owner_teacher_id <> t.id)
+    into common_n, other_n
+    from public.books b
+   where b.id = any(p_book_ids);
+
+  if other_n > 0 then
+    raise exception '다른 선생님이 올린 책이 있어 순서를 바꿀 수 없어요.' using errcode = 'P0001';
+  end if;
+  if common_n > 0 and not admin then
+    raise exception '다른 선생님이 올린 책이나 공용 책 순서는 바꿀 수 없어요.' using errcode = 'P0001';
+  end if;
+
+  update public.books b
+     set seq = u.ord
+    from (select x.id, x.ord from unnest(p_book_ids) with ordinality as x(id, ord)) u
+   where b.id = u.id;
+
+  return json_build_object('ok', true, 'stage', st, 'reordered', n);
+end $$;
+
+grant execute on function public.books_reorder(text, text, uuid[]) to anon, authenticated;

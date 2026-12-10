@@ -6,7 +6,7 @@
    직접 받아 오고, 이 서비스 워커는 홈 화면 추가(PWA) 등록용으로만 남깁니다.
    예전에 쌓인 캐시(munhwa-bookclub-v1, v2 …)는 activate에서 모두 지웁니다. */
 
-const CACHE = 'munhwa-bookclub-v21';
+const CACHE = 'munhwa-bookclub-v22';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
