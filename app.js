@@ -2037,8 +2037,8 @@ async function viewCatalog() {
     <div class="spread" style="margin:-4px 0 10px">
       <span></span>
       <div class="chips" id="view-toggle">
-        <button type="button" class="chip on" data-vmode="card">카드 보기</button>
-        <button type="button" class="chip" data-vmode="list">한눈에 보기</button>
+        <button type="button" class="chip on" data-vmode="card">🖼 크게 보기</button>
+        <button type="button" class="chip" data-vmode="list">☰ 작게 보기</button>
       </div>
     </div>
     <div class="grid books" id="book-grid"></div>
@@ -3837,21 +3837,36 @@ async function viewStudentHome() {
       <span class="small muted"><span id="rb-count">${read.length}</span>권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
     <p class="small muted" style="margin:-4px 0 10px">이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.</p>
-    <div class="chips" id="rb-years" style="margin-bottom:12px"></div>
+    <div class="spread wrap" style="margin-bottom:10px;gap:8px">
+      <div class="chips" id="rb-years"></div>
+      <div class="chips" id="rb-view">
+        <button type="button" class="chip on" data-rbview="card">🖼 크게 보기</button>
+        <button type="button" class="chip" data-rbview="mini">☰ 작게 보기</button>
+      </div>
+    </div>
     <div class="grid books" id="rb-grid"></div>
+    <div id="rb-list" class="hide"></div>
     <div class="center" style="margin:26px 0 4px">
       <button type="button" class="linkbtn small" id="btn-withdraw" style="color:#9A5A52">반 나가기 (탈퇴)</button>
     </div>`;
 
   const grid = $('#rb-grid');
+  const mini = $('#rb-list');
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
   let year = 'all';
+  let view = 'card';
+
+  const bindBooks = (root) => {
+    $$('[data-book]', root).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
+  };
 
   const drawBooks = () => {
     const shown = year === 'all' ? read : read.filter((b) => String(b.read_on || '').slice(0, 4) === year);
     const cnt = $('#rb-count');
     if (cnt) cnt.textContent = shown.length;
+    grid.classList.toggle('hide', view === 'mini');
+    mini.classList.toggle('hide', view !== 'mini');
     grid.innerHTML = shown.length ? shown.map((b) => `
       <button type="button" class="bookcard" data-book="${b.book_id || b.id}">
         <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
@@ -3859,7 +3874,17 @@ async function viewStudentHome() {
           <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span></div>
       </button>`).join('')
       : `<div class="card empty" style="grid-column:1/-1"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
-    $$('[data-book]', grid).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
+    mini.innerHTML = shown.length ? `<div class="books-mini">${shown.map((b) => `
+      <button type="button" class="mini-book" data-book="${b.book_id || b.id}">
+        <span class="th">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+        <span class="info">
+          <span class="t">${esc(b.title)}</span>
+          <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span>
+        </span>
+      </button>`).join('')}</div>`
+      : `<div class="card empty"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
+    bindBooks(grid);
+    bindBooks(mini);
   };
 
   const drawYears = () => {
@@ -3872,6 +3897,11 @@ async function viewStudentHome() {
   };
 
   drawYears(); drawBooks();
+  $$('#rb-view [data-rbview]').forEach((b) => b.addEventListener('click', () => {
+    view = b.dataset.rbview === 'mini' ? 'mini' : 'card';
+    $$('#rb-view [data-rbview]').forEach((x) => x.classList.toggle('on', x === b));
+    drawBooks();
+  }));
   $('#btn-withdraw').addEventListener('click', openStudentWithdraw);
 }
 
@@ -3938,8 +3968,8 @@ async function viewStudentCatalog(query) {
           ${stages.map((s) => `<button type="button" class="chip ${stage === s ? 'on' : ''}" data-stage="${esc(s)}">${esc(s)}</button>`).join('')}
         </div>
         <div class="chips" id="sc-view">
-          <button type="button" class="chip on" data-vmode="card">카드 보기</button>
-          <button type="button" class="chip" data-vmode="list">한눈에 보기</button>
+          <button type="button" class="chip on" data-vmode="card">🖼 크게 보기</button>
+          <button type="button" class="chip" data-vmode="list">☰ 작게 보기</button>
         </div>
       </div>
     </div>
