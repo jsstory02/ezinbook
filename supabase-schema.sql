@@ -3013,3 +3013,299 @@ grant execute on function public.teacher_student_set_started_on(text, text, uuid
 -- select json_array_length(public.student_class_books('ON021', '한길'));  -- 4
 -- select json_array_length(public.student_class_books('ON021', '석주'));  -- 3
 -- select json_array_length(public.student_class_books('ON021', '채이'));  -- 53
+
+
+-- ############################################################
+-- 아래는 migration-2026-12-10-5.sql 과 같은 내용입니다 (적용본).
+-- ############################################################
+
+-- ============================================================
+--  ezinbook · 2026-12-10 (5) 모든 목록에서 책 추가·수정 + 전체 공유 목록 반영 체크박스
+--
+--  요청: "모든 목록에 추가 수정 가능하게 바꿔줘. 새싹 나무 열매 우리고전은
+--        각각의 선생님들이 수정 가능하지만 전체 공유파일에서 변경여부는
+--        선택가능 체크박스 만들어줘"
+--
+--  바뀌는 것
+--   1) teacher_hidden_books — 선생님별로 '내 화면에서 가린' 책 목록.
+--      공용 책을 내 식으로 고치면 원본은 모든 선생님께 그대로 두고,
+--      내 화면에서만 내 수정본으로 바꿔 보여 준다.
+--   2) catalog(p_name, p_code) — 내가 가린 책은 내 목록에서 빠진다.
+--      student_books(p_code, p_name) — 내 반 학생 화면에서도 빠진다.
+--   3) 우리고전을 이지영 선생님의 '내 목록'으로 등록(seq 4, 나만 보기)
+--      → ＋ 이 목록에 책 추가 / 이름·공유 설정 / 목록 지우기 세 버튼.
+--   4) book_create(..., p_apply_common boolean default false)
+--      · 새싹·나무·열매 같은 공용 단계에도 책을 넣을 수 있다.
+--      · p_apply_common = true  → 전체 공유 목록에 추가
+--          (내 목록이면 owner=나, is_shared=true / 공용 단계면 owner=null, source='common')
+--      · p_apply_common = false → 내 화면에만 추가(owner=나, is_shared=false)
+--   5) book_update(..., p_apply_common boolean default null)
+--      · 내 책        → 그대로 고침. true면 is_shared=true (다른 선생님도 열람)
+--      · 공용 책      → true/미지정(null)이면 원본을 함께 고침(예전 동작)
+--                       false면 내 개인 책을 새로 만들어 원본을 내 화면에서 가림
+--                       + 내 반의 class_books·writings·materials·quizzes를 새 책으로 옮김
+--      · 남이 공유한 책 → true면 거절(그 선생님 책은 건드리지 않음), false면 내 개인 책으로
+--   6) book_delete — 내 책은 지우고, 공용·공유 책은 내 목록에서만 가린다(에러 없이).
+--
+--  되돌리기
+--    drop table if exists public.teacher_hidden_books;
+--    delete from public.teacher_lists
+--     where name = '우리고전'
+--       and teacher_id = (select id from public.teachers where name = '이지영');
+--    (그 뒤 4)~6) 함수는 2026-12-09 (7) / 2026-12-08 2차 정의로 되돌린다)
+-- ============================================================
+
+-- ---------- 1. 선생님별로 가린 책 ----------
+create table if not exists public.teacher_hidden_books (
+  teacher_id uuid not null references public.teachers(id) on delete cascade,
+  book_id    uuid not null references public.books(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (teacher_id, book_id)
+);
+
+alter table public.teacher_hidden_books enable row level security;
+revoke all on public.teacher_hidden_books from anon;
+revoke all on public.teacher_hidden_books from authenticated;
+
+-- ---------- 2. '우리고전'을 이지영 선생님의 내 목록으로 ----------
+insert into public.teacher_lists (teacher_id, name, seq, is_shared)
+select t.id, '우리고전',
+       coalesce((select max(l.seq) from public.teacher_lists l where l.teacher_id = t.id), 0) + 1,
+       false
+  from public.teachers t
+ where t.name = '이지영'
+on conflict (teacher_id, name) do nothing;
+
+-- 우리고전 11권은 지영님 개인 자료 — 목록과 같은 상태(나만 보기)로 맞춘다
+update public.books b
+   set is_shared = false
+  from public.teachers t
+ where t.name = '이지영'
+   and b.owner_teacher_id = t.id
+   and b.stage = '우리고전'
+   and b.is_shared is distinct from false;
+
+-- ---------- 3. catalog: 내가 가린 책은 내 목록에서 빠진다 ----------
+create or replace function public.catalog(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'stage', b.stage, 'seq', b.seq, 'title', b.title, 'author', b.author,
+      'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre,
+      'note', case when b.owner_teacher_id is null or b.owner_teacher_id = t.id
+                   then coalesce(b.note, '') else '' end,
+      'cover_url', b.cover_url, 'link', b.link, 'isbn', b.isbn, 'source', b.source,
+      'owner_teacher_id', b.owner_teacher_id,
+      'owner_name', (select tt.name from public.teachers tt where tt.id = b.owner_teacher_id),
+      'is_shared', b.is_shared,
+      'mine', (b.owner_teacher_id = t.id),
+      'shared_by_other', (b.owner_teacher_id is not null and b.owner_teacher_id <> t.id),
+      'personal', (b.owner_teacher_id is not null),
+      'material_count', (select count(*) from public.materials m
+                          where m.book_id = b.id and (m.teacher_id = t.id or m.teacher_id is null)),
+      'writing_count', (select count(*) from public.writings w
+                          join public.classes c on c.id = w.class_id
+                         where w.book_id = b.id and c.teacher_id = t.id)
+    ) order by b.stage, b.seq nulls last, b.title)
+    from public.books b
+    where (b.owner_teacher_id is null
+        or b.owner_teacher_id = t.id
+        or b.is_shared)
+      and not exists (select 1 from public.teacher_hidden_books hb
+                       where hb.teacher_id = t.id and hb.book_id = b.id)), '[]'::json);
+end $$;
+
+-- ---------- 4. student_books: 선생님이 가린 책은 학생 화면에서도 빠진다 ----------
+create or replace function public.student_books(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre,
+      'cover_url', b.cover_url, 'stage', b.stage,
+      'class_count', (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id)
+    ) order by (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id) desc, b.title)
+    from public.books b
+    where (b.owner_teacher_id is null or b.owner_teacher_id = c.teacher_id)
+      and (c.visible_stages is null
+           or cardinality(c.visible_stages) = 0
+           or b.stage = any(c.visible_stages))
+      and not exists (select 1 from public.teacher_hidden_books hb
+                       where hb.teacher_id = c.teacher_id and hb.book_id = b.id)), '[]'::json);
+end $$;
+
+-- ---------- 5. book_create: 모든 단계에 추가 + 전체 공유 반영 여부 ----------
+drop function if exists public.book_create(text, text, text, text, text, text, int, text, text, text, text);
+
+create function public.book_create(p_name text, p_code text, p_stage text,
+    p_title text, p_author text default '', p_publisher text default '', p_pages int default null,
+    p_cover_url text default '', p_link text default '', p_note text default '', p_genre text default '',
+    p_apply_common boolean default false)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nm text;
+  own_stage boolean; in_lists boolean; known boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  nm := trim(coalesce(p_stage, ''));
+  if length(trim(coalesce(p_title,''))) < 1 then raise exception '책 제목을 입력해 주세요.' using errcode='P0001'; end if;
+
+  -- 이 단계가 내 목록인가 / 내 책이 이미 있는 단계인가 / 공용 단계인가
+  in_lists := exists (select 1 from public.teacher_lists where teacher_id = t.id and name = nm);
+  own_stage := exists (select 1 from public.books x where x.owner_teacher_id = t.id and x.stage = nm);
+  known := in_lists or own_stage
+        or exists (select 1 from public.books x where x.stage = nm);
+  if not known then
+    raise exception '내 목록을 먼저 만들어 주세요.' using errcode='P0001';
+  end if;
+
+  if coalesce(p_apply_common, false) and in_lists then
+    -- 내 목록의 책인데 전체 공유 목록에도 반영 → 내 책으로 두고 공유만 켠다
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+            'personal', t.id, true, t.id)
+    returning * into b;
+  elsif coalesce(p_apply_common, false) then
+    -- 공용 단계(새싹·나무·열매)에 모두 함께 보는 책으로 추가
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where stage = nm and owner_teacher_id is null), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+            'common', null, true, t.id)
+    returning * into b;
+  else
+    -- 내 화면에만 추가
+    insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, source, owner_teacher_id, is_shared, created_by)
+    values (nm, coalesce((select max(seq) from public.books where owner_teacher_id = t.id and stage = nm), 0) + 1,
+            trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+            coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(p_genre,''),
+            'personal', t.id, false, t.id)
+    returning * into b;
+  end if;
+
+  return json_build_object('id', b.id, 'title', b.title,
+    'owner_teacher_id', b.owner_teacher_id, 'is_shared', b.is_shared);
+end $$;
+
+grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text, boolean) to anon;
+
+-- ---------- 6. book_update: 고치기 + 전체 공유 반영 여부 ----------
+drop function if exists public.book_update(text, text, uuid, text, text, text, int, text, text, text, text);
+
+create function public.book_update(p_name text, p_code text, p_book_id uuid,
+    p_title text, p_author text, p_publisher text, p_pages int, p_stage text,
+    p_cover_url text, p_note text, p_link text, p_apply_common boolean default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books; nb public.books; nm text;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if not (b.owner_teacher_id is null or b.owner_teacher_id = t.id or b.is_shared) then
+    raise exception '이 책은 고칠 수 없어요.' using errcode='P0001';
+  end if;
+  nm := coalesce(nullif(trim(coalesce(p_stage,'')), ''), b.stage);
+
+  -- (1) 내 책 — 그대로 고친다. 체크했으면 다른 선생님도 볼 수 있게 공유
+  if b.owner_teacher_id = t.id then
+    update public.books
+       set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+           pages = p_pages, stage = nm,
+           cover_url = coalesce(p_cover_url,''), note = coalesce(p_note,''), link = coalesce(p_link,''),
+           is_shared = case when p_apply_common is true then true else is_shared end
+     where id = b.id
+    returning * into nb;
+    return json_build_object('ok', true, 'id', nb.id, 'changed_copy', false, 'is_shared', nb.is_shared);
+  end if;
+
+  -- (2) 공용 책을 함께 고치기 (체크했거나, 예전 화면처럼 아무 값도 안 보냈을 때)
+  if b.owner_teacher_id is null and p_apply_common is not false then
+    update public.books
+       set title = trim(p_title), author = coalesce(p_author,''), publisher = coalesce(p_publisher,''),
+           pages = p_pages, stage = nm,
+           cover_url = coalesce(p_cover_url,''), note = coalesce(p_note,''), link = coalesce(p_link,''),
+           is_shared = true
+     where id = b.id
+    returning * into nb;
+    return json_build_object('ok', true, 'id', nb.id, 'changed_copy', false, 'is_shared', true);
+  end if;
+
+  -- (3) 다른 선생님이 공유한 책은 전체 공유 목록에서 직접 고칠 수 없다
+  if b.owner_teacher_id is not null and p_apply_common is true then
+    raise exception '다른 선생님이 공유한 책은 전체 공유 목록에서 직접 고칠 수 없어요. 체크를 풀면 내 화면에만 저장돼요.' using errcode='P0001';
+  end if;
+
+  -- (4) 공용·공유 책을 내 화면에서만 고치기 → 내 개인 책으로 새로 만들고 원본은 가린다
+  insert into public.books (stage, seq, title, author, publisher, pages, cover_url, link, note, genre, isbn,
+                            source, owner_teacher_id, is_shared, created_by)
+  values (nm, b.seq, trim(p_title), coalesce(p_author,''), coalesce(p_publisher,''), p_pages,
+          coalesce(p_cover_url,''), coalesce(p_link,''), coalesce(p_note,''), coalesce(b.genre,''), b.isbn,
+          'personal', t.id, false, t.id)
+  returning * into nb;
+
+  insert into public.teacher_hidden_books (teacher_id, book_id) values (t.id, b.id)
+  on conflict do nothing;
+
+  -- 내 반·내 자료·내 퀴즈는 새 책을 가리키게 옮긴다 (다른 선생님 것은 그대로)
+  update public.class_books cb set book_id = nb.id
+    from public.classes c
+   where cb.class_id = c.id and c.teacher_id = t.id and cb.book_id = b.id;
+  update public.writings w set book_id = nb.id
+    from public.classes c
+   where w.class_id = c.id and c.teacher_id = t.id and w.book_id = b.id;
+  update public.materials set book_id = nb.id where book_id = b.id and teacher_id = t.id;
+  update public.quizzes set book_id = nb.id where book_id = b.id and teacher_id = t.id;
+
+  return json_build_object('ok', true, 'id', nb.id, 'changed_copy', true,
+    'hidden_book_id', b.id, 'is_shared', false);
+end $$;
+
+grant execute on function public.book_update(text, text, uuid, text, text, text, int, text, text, text, text, boolean) to anon;
+
+-- ---------- 7. book_delete: 내 책은 지우고, 공용·공유 책은 내 목록에서만 가린다 ----------
+create or replace function public.book_delete(p_name text, p_code text, p_book_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; b public.books;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into b from public.books where id = p_book_id;
+  if b.id is null then raise exception '책을 찾을 수 없습니다.' using errcode='P0001'; end if;
+
+  if b.owner_teacher_id = t.id then
+    update public.writings set book_id = null, book_title = coalesce(nullif(book_title,''), b.title) where book_id = b.id;
+    update public.class_books set book_id = null where book_id = b.id;
+    delete from public.books where id = b.id;
+    return json_build_object('ok', true, 'deleted', true, 'hidden', false);
+  end if;
+
+  if b.owner_teacher_id is null or b.is_shared then
+    insert into public.teacher_hidden_books (teacher_id, book_id) values (t.id, b.id)
+    on conflict do nothing;
+    return json_build_object('ok', true, 'deleted', false, 'hidden', true);
+  end if;
+
+  raise exception '내가 만든 개인 목록의 책만 지울 수 있어요.' using errcode='P0001';
+end $$;
+
+grant execute on function public.book_delete(text, text, uuid) to anon;
+
+-- ---------- 8. 확인 ----------
+-- select l.name, l.seq, l.is_shared,
+--        (select count(*) from public.books b where b.owner_teacher_id = l.teacher_id and b.stage = l.name) as books
+--   from public.teacher_lists l join public.teachers t on t.id = l.teacher_id
+--  where t.name = '이지영' order by l.seq;            -- 시리즈 도서 1 · 한국사 2 · 지정도서 외 3 · 우리고전 4
+-- select count(*) from public.books;                  -- 233
+-- select count(*) from public.teacher_hidden_books;    -- 0
+-- select json_array_length(public.catalog('이지영','362020'));  -- 233
