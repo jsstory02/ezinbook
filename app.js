@@ -3096,7 +3096,7 @@ function openListOrder(currentOrder, myLists) {
 
   modal(`
     <h2 style="margin-bottom:4px">⇅ 목록 순서</h2>
-    <p class="small muted">▲ ▼ 로 순서를 바꾸고 저장을 누르면, 도서 목록 칩과 책 고치기 창의 단계 순서가 함께 바뀍니다.</p>
+    <p class="small muted">▲ ▼ 로 순서를 바꾸고 저장을 누르면, 도서 목록 칩과 책 고치기 창의 단계 순서가 함께 바뀝니다.</p>
     <div id="lo-list" style="margin-top:6px"></div>
     <div class="row wrap" style="justify-content:space-between;margin-top:12px">
       <button type="button" class="btn sm ghost" id="lo-reset">지금 순서로 되돌리기</button>
