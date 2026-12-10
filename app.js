@@ -2533,6 +2533,25 @@ async function viewBook(bookId, query) {
   const backHref = fromClass ? `#/teacher/class/${fromClass.id}?tab=books` : '#/teacher/catalog';
   const backLabel = fromClass ? `← ${esc(fromClass.name)} 읽은 책` : '← 도서 목록';
 
+  /* 단계(목록) 옮기기 — 도서 목록에 있는 단계 + 내 목록 이름 */
+  let stageOptions = [];
+  try {
+    const [cat, myL] = await Promise.all([
+      rpc('catalog', targs()).catch(() => []),
+      rpc('my_lists', targs()).catch(() => []),
+    ]);
+    const set = new Set();
+    (cat || []).forEach((x) => { if (x.stage) set.add(x.stage); });
+    (myL || []).forEach((l) => { if (l.name) set.add(l.name); });
+    stageOptions = Array.from(set);
+  } catch (e) { stageOptions = []; }
+  if (b.stage && !stageOptions.includes(b.stage)) stageOptions.push(b.stage);
+  if (!stageOptions.length) stageOptions = STAGE_ORDER.slice();
+  stageOptions.sort((a2, b2) => {
+    const ia = STAGE_ORDER.indexOf(a2), ib = STAGE_ORDER.indexOf(b2);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a2).localeCompare(String(b2), 'ko');
+  });
+
   const matHtml = mats.map((m) => `
     <div class="card tight" style="margin-bottom:10px">
       <div class="spread" style="align-items:flex-start">
@@ -2576,6 +2595,10 @@ async function viewBook(bookId, query) {
             ${detail.mine
               ? '<button class="btn sm ghost" id="edit-book">도서 정보 수정</button>'
               : '<span class="small muted">다른 선생님이 공유한 책이라 읽기만 할 수 있어요.</span>'}
+            ${detail.mine ? `<select id="stage-move" class="btn sm ghost" style="width:auto;min-width:130px" title="이 책을 다른 단계(목록)로 옮기기">
+              <option value="">📚 단계 옮기기…</option>
+              ${stageOptions.filter((s) => s !== b.stage).map((s) => `<option value="${esc(s)}">→ ${esc(s)}</option>`).join('')}
+            </select>` : ''}
             ${detail.mine && b.owner_teacher_id ? '<button class="btn sm ghost" id="del-book" style="color:var(--rose)">이 책 지우기</button>' : ''}
           </div>
         </div>
@@ -2642,8 +2665,13 @@ async function viewBook(bookId, query) {
         </div>
         <div class="row wrap" style="gap:10px">
           <label class="field" style="flex:1;min-width:110px"><span>쪽수</span><input name="pages" type="number" min="0" value="${b.pages || ''}"></label>
-          <label class="field" style="flex:1;min-width:130px"><span>단계</span><input name="stage" value="${esc(b.stage || '')}" placeholder="예: 새싹"></label>
+          <label class="field" style="flex:1;min-width:130px"><span>단계(목록)</span>
+            <select name="stage">
+              ${stageOptions.map((s) => `<option value="${esc(s)}" ${s === b.stage ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+            </select></label>
         </div>
+        <label class="field"><span>새 단계 이름으로 옮기기 (선택)</span>
+          <input name="stage_new" placeholder="예: 2027 새싹 · 비우면 위에서 고른 단계로"></label>
         <label class="field"><span>표지 이미지 주소</span><input name="cover_url" value="${esc(b.cover_url || '')}" placeholder="https://..."></label>
         <label class="field"><span>서점 링크</span><input name="link" value="${esc(b.link || '')}" placeholder="https://..."></label>
         <label class="field"><span>수업 메모</span><textarea name="note" style="min-height:90px" placeholder="이 책으로 수업할 때 기억할 점">${esc(b.note || '')}</textarea></label>
@@ -2672,7 +2700,7 @@ async function viewBook(bookId, query) {
               p_author: f.author.value.trim(),
               p_publisher: f.publisher.value.trim(),
               p_pages: f.pages.value ? Number(f.pages.value) : null,
-              p_stage: f.stage.value.trim(),
+              p_stage: (f.stage_new.value.trim() || f.stage.value.trim()),
               p_cover_url: f.cover_url.value.trim(),
               p_note: f.note.value.trim(),
               p_link: f.link.value.trim(),
@@ -2683,6 +2711,29 @@ async function viewBook(bookId, query) {
         });
       }
     });
+  });
+  const stageMove = $('#stage-move');
+  if (stageMove) stageMove.addEventListener('change', async () => {
+    const to = stageMove.value;
+    if (!to) return;
+    stageMove.value = '';
+    if (!confirm(`'${b.title}'을(를) '${to}' 단계로 옮길까요?`)) return;
+    try {
+      await rpc('book_update', targs({
+        p_book_id: b.id,
+        p_title: b.title || '',
+        p_author: b.author || '',
+        p_publisher: b.publisher || '',
+        p_pages: b.pages || null,
+        p_stage: to,
+        p_cover_url: b.cover_url || '',
+        p_note: b.note || '',
+        p_link: b.link || '',
+      }));
+      clearCatalogCache();
+      toast(`'${to}' 단계로 옮겼어요`);
+      render();
+    } catch (e) { toast(e.message, 'err'); }
   });
   const delBook = $('#del-book');
   if (delBook) delBook.addEventListener('click', async () => {
