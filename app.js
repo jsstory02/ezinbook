@@ -1271,6 +1271,27 @@ async function classBooks(body, cls) {
     .sort((a, b) => b.localeCompare(a));
   let year = 'all';
 
+  /* 책 행을 누를 때 갈 곳 — 도서 목록의 책으로 연결돼 있으면 도서 정보로,
+     연결이 없는 책(제목만 등록)은 제목으로 도서 목록에서 찾아 보고,
+     그래도 없으면 그 책의 질문·글(날짜별)로 안전하게 보냅니다. */
+  const nmTitle = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const bookLinkOf = (b) => {
+    let id = b.book_id || '';
+    if (!id && b.title) {
+      const hit = (catalog || []).find((c) => nmTitle(c.title) === nmTitle(b.title));
+      if (hit) id = hit.id;
+    }
+    return {
+      id,
+      toBook: id
+        ? `#/teacher/catalog/${id}?class=${cls.id}`
+        : `#/teacher/class/${cls.id}?tab=writings&bookTitle=${encodeURIComponent(b.title || '')}&group=date`,
+      toWritings: id
+        ? `#/teacher/class/${cls.id}?tab=writings&book=${id}&group=date`
+        : `#/teacher/class/${cls.id}?tab=writings&bookTitle=${encodeURIComponent(b.title || '')}&group=date`,
+    };
+  };
+
   const drawList = () => {
     const shown = year === 'all' ? list : list.filter((b) => String(b.read_on || '').slice(0, 4) === year);
     const cnt = $('#rb-count', body);
@@ -1287,7 +1308,8 @@ async function classBooks(body, cls) {
       return;
     }
     root.innerHTML = `<div class="stack">${shown.map((b, i) => {
-      const toBook = b.book_id ? `#/teacher/catalog/${b.book_id}?class=${cls.id}` : `#/teacher/class/${cls.id}?tab=writings&group=date`;
+      const link = bookLinkOf(b);
+      const toBook = link.toBook;
       return `
         <div class="rb-row">
           <span class="wnum">${i + 1}</span>
@@ -1304,7 +1326,7 @@ async function classBooks(body, cls) {
             <button class="btn sm ghost" data-bkdown="${b.id}" title="아래로">▼</button>
             <button class="btn sm ghost" data-bkedit="${b.id}" title="수정">수정</button>
             <button class="btn sm ghost" data-bkdel="${b.id}" title="목록에서 빼기" style="color:var(--rose)">빼기</button>
-            ${b.book_id ? `<a class="btn sm ghost" href="#/teacher/class/${cls.id}?tab=writings&book=${b.book_id}&group=date" title="이 책의 질문·글 바로 보기">질문·글</a>` : ''}
+            ${link.id ? `<a class="btn sm ghost" href="${link.toWritings}" title="이 책의 질문·글 바로 보기">질문·글</a>` : ''}
           </span>
         </div>`;
     }).join('')}</div>`;
@@ -1358,16 +1380,18 @@ async function classWritings(body, cls, query) {
     .sort((a, b) => a.localeCompare(b, 'ko'));
 
   const qBook = (query && query.get('book')) || '';
+  const qBookTitle = (query && query.get('bookTitle')) || '';
   const qStudent = (query && query.get('student')) || '';
   const qGroup = (query && query.get('group')) || '';
   const filterState = { student: '', kind: '', q: '', book: '', bookId: '' };
   const startBook = qBook ? writings.find((w) => String(w.book_id) === qBook) : null;
   if (startBook) { filterState.bookId = qBook; filterState.book = startBook.book_title || ''; }
+  if (!startBook && qBookTitle) filterState.book = qBookTitle;
   if (qStudent) filterState.student = qStudent;
   // 보기 방식: 책별 · 날짜별 · 학생별 — 책을 골라 들어왔거나 group=date 면 날짜별로 시작합니다.
   let groupMode = qGroup === 'student' ? 'student'
     : (qGroup === 'date' || qGroup === 'book') ? qGroup
-    : (filterState.bookId ? 'date' : 'book');
+    : (filterState.bookId || qBookTitle ? 'date' : 'book');
   // 기본은 책 묶음이 모두 접힌 상태입니다. 펼친 책만 기억합니다.
   const expanded = new Set();
   const autoOpen = new Set();
@@ -2391,7 +2415,12 @@ async function viewBook(bookId, query) {
   try { bookWritings = await rpc('teacher_book_writings', targs({ p_book_id: bookId })); }
   catch (e) { bookWritings = []; }
   renderTopbar('catalog');
-  if (!detail) { $('#view').innerHTML = '<div class="card">책을 찾을 수 없어요.</div>'; return; }
+  if (!detail) {
+    const back = classParam ? `#/teacher/class/${classParam}?tab=books` : '#/teacher/catalog';
+    $('#view').innerHTML = `<a href="${back}" class="small muted">← 돌아가기</a>
+      <div class="card" style="margin-top:10px">이 책을 도서 목록에서 찾을 수 없어요. <a href="${back}">읽은 책 목록으로 돌아가기</a></div>`;
+    return;
+  }
   const b = detail.book;
   const mats = detail.materials || [];
 
