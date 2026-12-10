@@ -1164,7 +1164,7 @@ function writingItemHTML(w, i, o) {
   const acts = (mineOk || delOk || opts.teach)
     ? `<span class="wacts">
         ${opts.teach ? `<button class="btn sm ghost wdel" data-wedit="${w.id}">수정</button>` : ''}
-        ${opts.teach && w.kind === '글쓰기' && w.version > 1 ? `<button class="btn sm ghost wdel" data-vhist="${w.id}">이전 원고</button>` : ''}
+        ${opts.teach && w.kind === '글쓰기' && w.version > 1 ? `<button class="btn sm ghost wdel" data-vhist="${w.id}">📖 수정 이력</button>` : ''}
         ${mineOk ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
         ${delOk ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
       </span>` : '';
@@ -1339,7 +1339,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
                   ${(o.editable && w.mine) || canDel(w) || o.teach ? `<span class="wacts">
                     ${o.teach ? `<button class="btn sm ghost wdel" data-wedit="${w.id}">수정</button>` : ''}
-                    ${o.teach && w.kind === '글쓰기' && w.version > 1 ? `<button class="btn sm ghost wdel" data-vhist="${w.id}">이전 원고</button>` : ''}
+                    ${o.teach && w.kind === '글쓰기' && w.version > 1 ? `<button class="btn sm ghost wdel" data-vhist="${w.id}">📖 수정 이력</button>` : ''}
                     ${o.editable && w.mine ? `<button class="btn sm ghost wdel" data-edit="${w.id}">수정</button>` : ''}
                     ${canDel(w) ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
                   </span>` : ''}
@@ -1981,28 +1981,119 @@ async function classWritings(body, cls, query) {
     });
   };
 
+  /* ---------- 글쓰기 수정본: 한 판씩 옆으로 넘겨 보기 ----------
+     초안 → 1차 수정 → … → 지금 을 페이지처럼 한 장씩 넘기고,
+     그 판이 어떤 선생님 코멘트 뒤에 쓴 글인지 위에 함께 보여 줍니다. */
   const versionsFor = async (wid) => {
-    try {
-      const d = await rpc('writing_versions', targs({ p_writing_id: wid }));
-      const list = (d.versions || []).slice().reverse();
-      modal(`
-        <h2 style="margin-bottom:2px">글쓰기 수정본</h2>
-        <p class="small muted" style="margin-bottom:12px">지금 <b>${verLabel(d.version)}</b> · 처음부터 세면 ${d.version}번째 원고예요.</p>
-        <div class="stack">
-          ${list.map((v) => `
-            <div class="card tight">
-              <div class="spread"><b>${verLabel(v.version)}</b><span class="tiny muted">${v.saved_at ? fmtDate(v.saved_at) : ''}</span></div>
-              ${v.topic ? `<div class="wtopic" style="font-size:16px;margin:4px 0 2px">${esc(v.topic)}</div>` : ''}
-              <div class="small" style="white-space:pre-wrap">${esc(v.content)}</div>
-            </div>`).join('') || '<p class="small muted">이전 원고는 아직 없어요.</p>'}
-          <div class="card tight" style="border-color:var(--gold)">
-            <div class="spread"><b>${verLabel(d.version)} <span class="tiny muted">· 지금</span></b><span class="tiny muted">${d.updated_at ? fmtDate(d.updated_at) : ''}</span></div>
-            ${d.topic ? `<div class="wtopic" style="font-size:16px;margin:4px 0 2px">${esc(d.topic)}</div>` : ''}
-            <div class="small" style="white-space:pre-wrap">${esc(d.content)}</div>
-          </div>
+    let d;
+    try { d = await rpc('writing_versions', targs({ p_writing_id: wid })); }
+    catch (e) { toast(e.message, 'err'); return; }
+
+    const pages = (d.versions || []).map((v) => ({
+      version: Number(v.version) || 1,
+      topic: v.topic || '', content: v.content || '',
+      at: v.saved_at || '', current: false,
+    }));
+    pages.push({
+      version: Number(d.version) || 1,
+      topic: d.topic || '', content: d.content || '',
+      at: d.updated_at || '', current: true,
+    });
+
+    /* 선생님 코멘트 이력 (오래된 것 → 최근 것) */
+    const ms = (t) => { const n = t ? new Date(t).getTime() : 0; return isNaN(n) ? 0 : n; };
+    const cmts = (d.comment_history || [])
+      .map((c) => ({ text: String((c && c.comment) || '').trim(), at: (c && c.commented_at) || '' }))
+      .filter((c) => c.text && c.at)
+      .sort((a, b) => ms(a.at) - ms(b.at));
+    pages.forEach((p) => {
+      const t = ms(p.at);
+      p.before = cmts.filter((c) => ms(c.at) <= t).slice(-1)[0] || null;
+      p.after = cmts.filter((c) => ms(c.at) > t)[0] || null;
+    });
+
+    const pageHTML = (p, i) => {
+      const box = [];
+      if (p.before) box.push(`
+        <div class="vcom follow">
+          <div class="vcom-head">💬 이 선생님 코멘트 뒤에 ${i === 0 ? '쓴' : '고쳐 쓴'} 원고예요${fmtDate(p.before.at) ? ` <span>· ${fmtDate(p.before.at)}</span>` : ''}</div>
+          <div class="vcom-body">${nl2br(p.before.text)}</div>
+        </div>`);
+      if (p.after) box.push(`
+        <div class="vcom on-me">
+          <div class="vcom-head">💬 이 원고에 선생님 코멘트가 달렸어요${fmtDate(p.after.at) ? ` <span>· ${fmtDate(p.after.at)}</span>` : ''}</div>
+          <div class="vcom-body">${nl2br(p.after.text)}</div>
+          <div class="vcom-note">${p.current ? '아직 고쳐 쓰기 전이에요.' : '다음 판에서 이 코멘트를 보고 고쳐 썼어요.'}</div>
+        </div>`);
+      return `${box.join('')}
+        <div class="vhead">
+          <b>${verLabel(p.version)}</b>${p.current ? '<span class="vnow">지금</span>' : ''}
+          <span class="vtime">${fmtDate(p.at)}</span>
         </div>
-        <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>닫기</button></div>`);
-    } catch (e) { toast(e.message, 'err'); }
+        ${p.topic ? `<div class="vtopic">${esc(p.topic)}</div>` : ''}
+        <div class="vbody">${esc(p.content)}</div>`;
+    };
+
+    const chipText = (p) => (p.current ? '지금' : verLabel(p.version));
+    modal(`
+      <h2 style="margin-bottom:2px">글쓰기 수정본</h2>
+      <p class="small muted" style="margin-bottom:10px">${esc(d.student_name || '')}${d.book_title ? ` · ${esc(d.book_title)}` : ''} · 모두 ${pages.length}판${pages.length > 1 ? ' — 옆으로 넘겨 보세요' : ''}</p>
+      <div class="vchips" id="v-chips">
+        ${pages.map((p, i) => `<button type="button" class="vchip${i === pages.length - 1 ? ' on' : ''}" data-vp="${i}">${chipText(p)}</button>`).join('')}
+      </div>
+      <div class="vpage" id="v-page"></div>
+      <div class="vnav">
+        <button type="button" class="btn sm ghost" id="v-prev">◀ 이전 판</button>
+        <span class="vcount"><b id="v-now">${pages.length}</b> / ${pages.length}</span>
+        <button type="button" class="btn sm ghost" id="v-next">다음 판 ▶</button>
+      </div>
+      <div class="row" style="justify-content:space-between;margin-top:10px">
+        <span class="vhint">${pages.length > 1 ? '← → 키로도 넘길 수 있어요' : '이전 원고는 아직 없어요'}</span>
+        <button class="btn" data-close>닫기</button>
+      </div>`, {
+      sheetClass: 'sheet-versions',
+      onMount(wrap, close) {
+        const body = $('#v-page', wrap);
+        const chips = $$('.vchip', wrap);
+        const prev = $('#v-prev', wrap), next = $('#v-next', wrap);
+        let cur = pages.length - 1;
+        const go = (i) => {
+          cur = Math.max(0, Math.min(pages.length - 1, i));
+          body.innerHTML = pageHTML(pages[cur], cur);
+          body.scrollTop = 0;
+          chips.forEach((c, k) => c.classList.toggle('on', k === cur));
+          if (chips[cur]) $('#v-chips', wrap).scrollLeft = Math.max(0, chips[cur].offsetLeft - 14);
+          $('#v-now', wrap).textContent = String(cur + 1);
+          prev.disabled = cur === 0;
+          next.disabled = cur === pages.length - 1;
+        };
+        chips.forEach((c) => c.addEventListener('click', () => go(Number(c.dataset.vp))));
+        prev.addEventListener('click', () => go(cur - 1));
+        next.addEventListener('click', () => go(cur + 1));
+
+        /* 폰에서 좌우로 쓸어도 한 판씩 */
+        let sx = 0, sy = 0, track = false;
+        body.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) { track = false; return; }
+          track = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        }, { passive: true });
+        body.addEventListener('touchend', (e) => {
+          if (!track) return; track = false;
+          const t = e.changedTouches[0]; if (!t) return;
+          const dx = t.clientX - sx, dy = t.clientY - sy;
+          if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+          go(cur + (dx < 0 ? 1 : -1));
+        }, { passive: true });
+
+        const onKey = (e) => {
+          if (!document.body.contains(wrap)) { document.removeEventListener('keydown', onKey); return; }
+          if (e.key === 'ArrowLeft') { e.preventDefault(); go(cur - 1); }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); go(cur + 1); }
+        };
+        document.addEventListener('keydown', onKey);
+        go(pages.length - 1);
+      }
+    });
   };
 
   const bindItemEvents = (root) => {

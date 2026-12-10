@@ -692,3 +692,54 @@ body.fsw-lock{overflow:hidden}
   .bt-table.sel th:nth-child(4), .bt-table.sel td:nth-child(4){display:table-cell}
   .bt-table.sel th:nth-child(5), .bt-table.sel td:nth-child(5){display:none}
 }
+
+/* ---------- 글쓰기 수정본: 한 판씩 옆으로 넘기기 ---------- */
+#modal-root .sheet.sheet-versions{width:min(680px,100%)}
+.vchips{
+  position:relative; display:flex; gap:6px; overflow-x:auto; overscroll-behavior-x:contain;
+  padding:2px 2px 8px; margin:0 0 4px; scrollbar-width:none
+}
+.vchips::-webkit-scrollbar{display:none}
+.vchip{
+  flex:none; min-height:0; border:1px solid var(--line); background:var(--paper); color:var(--muted);
+  border-radius:999px; padding:5px 12px; font-size:13px; line-height:1.3; white-space:nowrap;
+  transition:.14s
+}
+.vchip:hover{border-color:var(--gold-2); color:var(--navy)}
+.vchip.on{background:var(--navy); border-color:var(--navy); color:#fff}
+.vpage{
+  background:var(--paper); border:1px solid var(--line); border-radius:var(--r-md);
+  padding:14px 16px; min-height:140px; max-height:min(48vh,430px); overflow:auto;
+  overscroll-behavior:contain; -webkit-overflow-scrolling:touch
+}
+.vhead{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:3px}
+.vhead b{font-family:'Jua',sans-serif; font-size:15.5px; font-weight:400; color:var(--navy)}
+.vnow{
+  font-family:'Jua',sans-serif; font-size:11.5px; color:#8A6520; background:#FBF1DC;
+  border:1px solid var(--gold-2); border-radius:999px; padding:1px 8px
+}
+.vtime{font-size:12px; color:var(--muted); margin-left:auto}
+.vtopic{
+  font-family:'Jua',sans-serif; font-size:16px; color:var(--navy-2);
+  margin:2px 0 8px; line-height:1.45; overflow-wrap:anywhere
+}
+.vbody{font-size:15px; line-height:1.8; white-space:pre-wrap; overflow-wrap:anywhere; color:#3A3A34}
+.vcom{margin:0 0 11px; border-radius:var(--r-sm); padding:9px 12px; border-left:3px solid var(--gold-2); background:#FFFAEF}
+.vcom-head{font-size:12.5px; color:#8A6520; line-height:1.45}
+.vcom-head span{color:#A08A5E}
+.vcom-body{margin-top:3px; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; color:#4A4234}
+.vcom-note{margin-top:4px; font-size:11.5px; color:var(--muted)}
+.vcom.on-me{border-left-color:#B9C7DE; background:#F4F7FC}
+.vcom.on-me .vcom-head{color:#41577C}
+.vcom.on-me .vcom-head span{color:#7D8EA8}
+.vnav{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px}
+.vnav .btn{flex:none}
+.vcount{font-size:13px; color:var(--muted); white-space:nowrap}
+.vcount b{font-family:'Jua',sans-serif; font-size:15.5px; font-weight:400; color:var(--navy)}
+.vhint{font-size:11.5px; color:var(--muted)}
+@media (max-width:560px){
+  #modal-root .sheet.sheet-versions{padding:20px 15px}
+  .vpage{max-height:min(44vh,400px); padding:12px 13px; min-height:120px}
+  .vbody{font-size:14.5px; line-height:1.75}
+  .vnav .btn{padding:7px 10px; font-size:13px; min-height:36px}
+}

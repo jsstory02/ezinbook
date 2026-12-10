@@ -1146,7 +1146,8 @@ alter table public.writings
   add column if not exists commented_at    timestamptz,
   add column if not exists version         int  not null default 1,
   add column if not exists versions        jsonb not null default '[]'::jsonb,
-  add column if not exists updated_at      timestamptz not null default now();
+  add column if not exists updated_at      timestamptz not null default now(),
+  add column if not exists comment_history jsonb not null default '[]'::jsonb;
 
 -- ---------- 2. class_books: 미래 책 보관 ----------
 alter table public.class_books
@@ -3309,3 +3310,88 @@ grant execute on function public.book_delete(text, text, uuid) to anon;
 -- select count(*) from public.books;                  -- 233
 -- select count(*) from public.teacher_hidden_books;    -- 0
 -- select json_array_length(public.catalog('이지영','362020'));  -- 233
+
+-- ============================================================
+--  ezinbook · 2026-12-10 (6) 글쓰기 수정본에 "어떤 선생님 코멘트 뒤에 고쳐 썼는지"
+--  아래는 migration-2026-12-10-6.sql 과 같은 내용입니다 (적용본).
+--   1) writings.comment_history jsonb — 코멘트를 남길 때마다 {comment, commented_at} 쌓기
+--   2) 기존 코멘트 1회 백필
+--   3) writing_comment: 새 코멘트일 때만 comment_history에 한 줄 append
+--   4) writing_versions: teacher_comment·commented_at·created_at·comment_history 함께 반환
+-- ============================================================
+
+-- ---------- 1. writings 새 칸 ----------
+alter table public.writings
+  add column if not exists comment_history jsonb not null default '[]'::jsonb;
+
+-- ---------- 2. 기존 코멘트 백필 (한 번만) ----------
+update public.writings
+   set comment_history = jsonb_build_array(jsonb_build_object(
+         'comment', teacher_comment,
+         'commented_at', coalesce(commented_at, updated_at)))
+ where length(trim(coalesce(teacher_comment, ''))) > 0
+   and (comment_history is null or comment_history = '[]'::jsonb);
+
+-- ---------- 3. 교사 코멘트: 남길 때마다 이력에 쌓기 ----------
+create or replace function public.writing_comment(p_name text, p_code text, p_writing_id uuid, p_comment text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; w public.writings;
+        nc text; nh jsonb;
+begin
+  t := public.t_check(p_name, p_code);
+  select w.* into w
+    from public.writings w join public.classes c on c.id = w.class_id
+   where w.id = p_writing_id and c.teacher_id = t.id;
+  if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  if w.kind <> '글쓰기' then
+    raise exception '선생님 코멘트는 글쓰기에만 남길 수 있어요.' using errcode='P0001';
+  end if;
+
+  nc := trim(coalesce(p_comment, ''));
+  nh := coalesce(w.comment_history, '[]'::jsonb);
+
+  -- 빈 값(지우기)이거나 지금 코멘트와 같은 글이면 이력은 그대로,
+  -- 새 코멘트(또는 고쳐 쓴 코멘트)일 때만 한 줄 남깁니다.
+  if length(nc) > 0 and nc is distinct from trim(coalesce(w.teacher_comment, '')) then
+    nh := nh || jsonb_build_array(jsonb_build_object('comment', nc, 'commented_at', now()));
+  end if;
+
+  update public.writings
+     set teacher_comment = nc,
+         commented_at = case when length(nc) = 0 then null else now() end,
+         comment_history = nh
+   where id = w.id
+  returning * into w;
+  return json_build_object('id', w.id, 'teacher_comment', w.teacher_comment,
+                           'commented_at', w.commented_at,
+                           'comment_history', coalesce(w.comment_history, '[]'::jsonb));
+end $$;
+
+-- ---------- 4. 글쓰기 수정본 이력 (코멘트 이력 포함) ----------
+create or replace function public.writing_versions(p_name text, p_code text, p_writing_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; w public.writings;
+begin
+  t := public.t_check(p_name, p_code);
+  select w.* into w from public.writings w join public.classes c on c.id = w.class_id
+   where w.id = p_writing_id and c.teacher_id = t.id;
+  if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  return json_build_object(
+    'id', w.id,
+    'student_name', w.student_name,
+    'book_title', coalesce(nullif(w.book_title,''), ''),
+    'session_date', w.session_date,
+    'version', w.version, 'topic', coalesce(w.topic,''), 'content', w.content,
+    'page', coalesce(w.page,''), 'updated_at', w.updated_at, 'created_at', w.created_at,
+    'teacher_comment', coalesce(w.teacher_comment,''), 'commented_at', w.commented_at,
+    'comment_history', coalesce(w.comment_history, '[]'::jsonb),
+    'versions', coalesce(w.versions, '[]'::jsonb)
+  );
+end $$;
+
+-- ---------- 5. 확인 ----------
+-- select count(*) filter (where jsonb_array_length(comment_history) > 0) as with_comment_history,
+--        count(*) filter (where version > 1) as multi_version
+--   from public.writings;
