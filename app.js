@@ -27,6 +27,10 @@ const store = {
 
 const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', '목록외도서'];
 
+/* 질문·글의 정렬 방향 — 'desc' 최신순(기본) / 'asc' 수업순(오래된 날 먼저).
+   화면의 정렬 버튼으로 바꾸고, 책·날짜·학생 묶음이 모두 이 방향을 따릅니다. */
+let dateSortDir = 'desc';
+
 /* ---------------- utils ---------------- */
 function readJSON(s) { try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 function saveTeacher(t) {
@@ -413,6 +417,7 @@ async function viewTeacherHome() {
         <div><b>${c.writing_count}</b>질문·글</div>
         <div><b>${c.quiz_count}</b>퀴즈</div>
       </div>
+      <div class="tiny muted" style="margin-top:8px">📚 학생에게 보여줄 책: ${visibleStagesLabel(c.visible_stages)}</div>
     </a>`).join('');
 
   $('#view').innerHTML = `
@@ -593,6 +598,7 @@ async function viewClass(classId, query) {
           ${cls.schedule ? `🕒 ${esc(cls.schedule)}` : '🕒 수업 일정 미정'}
         </p>
         ${(cls.description || '').trim() ? `<p class="class-desc class-desc-lg" style="margin:6px 0 0">${esc(cls.description)}</p>` : ''}
+        <p class="tiny muted" style="margin:5px 0 0">📚 학생에게 보여줄 책: ${visibleStagesLabel(cls.visible_stages)}</p>
       </div>
       <div class="row wrap">
         <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
@@ -628,7 +634,24 @@ function randomClassCode() {
   return s;
 }
 
-function openClassEdit(cls) {
+function visibleStagesLabel(v) {
+  if (!Array.isArray(v) || !v.length) return '전체 노출';
+  return `${v.join(' · ')}만 노출`;
+}
+
+async function openClassEdit(cls) {
+  /* 학생에게 보여 줄 수 있는 도서 목록(단계) — 도서 목록에 실제로 있는 단계만 */
+  let stages = [];
+  try {
+    const cat = await rpc('catalog', targs());
+    stages = Array.from(new Set((cat || []).map((b) => b.stage).filter(Boolean)));
+  } catch (e) { stages = []; }
+  if (!stages.length) stages = STAGE_ORDER.slice();
+  stages.sort((a, b) => {
+    const ia = STAGE_ORDER.indexOf(a), ib = STAGE_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), 'ko');
+  });
+  const picked = new Set(Array.isArray(cls.visible_stages) ? cls.visible_stages : []);
   modal(`
     <h2 style="margin-bottom:4px">반 정보 수정</h2>
     <p class="small muted">반 이름·수업 요일과 시간·그룹 설명을 고칠 수 있어요. 아이들 화면에도 바로 반영됩니다.</p>
@@ -638,26 +661,52 @@ function openClassEdit(cls) {
       <input id="ce-schedule" value="${esc(cls.schedule || '')}" placeholder="예: 격주 수요일 오후 4시"></label>
     <label class="field"><span>그룹 설명</span>
       <textarea id="ce-desc" style="min-height:90px" placeholder="어떤 아이들과 무엇을 읽는지">${esc(cls.description || '')}</textarea></label>
+    <div class="field"><span>학생에게 보여줄 도서 목록</span>
+      <div class="chips" id="ce-stages" style="margin-top:2px">
+        <button type="button" class="chip ${picked.size ? '' : 'on'}" data-all="1">전체 노출</button>
+        ${stages.map((s) => `<button type="button" class="chip ${picked.has(s) ? 'on' : ''}" data-stage="${esc(s)}">${esc(s)}</button>`).join('')}
+      </div>
+      <p class="tiny muted" style="margin:6px 0 0">고른 목록의 책만 학생 <b>도서 목록</b>에 보입니다. (보통은 ‘전체 노출’로 두세요)</p>
+    </div>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
     </div>`, {
     onMount(wrap, close) {
+      const chips = $$('#ce-stages .chip', wrap);
+      const sync = () => {
+        const all = $('[data-all]', wrap);
+        const any = chips.some((c) => c.dataset.stage && c.classList.contains('on'));
+        all.classList.toggle('on', !any);
+      };
+      chips.forEach((c) => c.addEventListener('click', () => {
+        if (c.dataset.all) {
+          chips.forEach((x) => { if (x.dataset.stage) x.classList.remove('on'); });
+        } else {
+          c.classList.toggle('on');
+        }
+        sync();
+      }));
       const save = async () => {
         const name = $('#ce-name', wrap).value.trim();
         if (!name) { toast('반 이름을 넣어 주세요.', 'err'); return; }
         const btn = $('#ce-save', wrap);
         busy(btn, true);
         try {
+          const chosen = chips.filter((c) => c.dataset.stage && c.classList.contains('on')).map((c) => c.dataset.stage);
           const r = await rpc('class_update', targs({
             p_class_id: cls.id,
             p_class_name: name,
             p_schedule: $('#ce-schedule', wrap).value.trim(),
             p_description: $('#ce-desc', wrap).value.trim(),
+            p_visible_stages: chosen,
           }));
           if (store.classes) {
             const c = store.classes.find((x) => x.id === cls.id);
-            if (c) { c.name = r.name; c.schedule = r.schedule; c.description = r.description; }
+            if (c) {
+              c.name = r.name; c.schedule = r.schedule; c.description = r.description;
+              c.visible_stages = r.visible_stages || [];
+            }
           }
           close(); toast('반 정보를 저장했어요'); render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
@@ -717,7 +766,23 @@ function openClassCode(cls) {
   });
 }
 
-/* ---------- 책별 · 학생별 묶기 ---------- */
+/* ---------- 책별 · 학생별 · 날짜별 묶기 ---------- */
+function dateSortValue(w) {
+  return String(w.session_date || (w.created_at || '').slice(0, 10) || '').slice(0, 10);
+}
+/* 빈 날짜는 방향과 상관없이 항상 아래로 */
+function cmpDateText(a, b, dir) {
+  const A = a || '', B = b || '';
+  if (!A && !B) return 0;
+  if (!A) return 1;
+  if (!B) return -1;
+  return dir === 'asc' ? A.localeCompare(B) : B.localeCompare(A);
+}
+function repDateOf(items, dir) {
+  const ds = items.map(dateSortValue).filter(Boolean).sort();
+  if (!ds.length) return '';
+  return dir === 'asc' ? ds[0] : ds[ds.length - 1];
+}
 function groupByBook(list) {
   const map = new Map();
   list.forEach((w) => {
@@ -727,7 +792,11 @@ function groupByBook(list) {
     if (!b.cover && w.cover_url) b.cover = w.cover_url;
     b.items.push(w);
   });
-  return Array.from(map.values()).sort((a, b) => (b.items.length - a.items.length) || a.title.localeCompare(b.title, 'ko'));
+  const arr = Array.from(map.values());
+  // 책 순서: 그 책에서 가장 처음(수업순) 또는 가장 최근(최신순) 수업한 날짜를 따릅니다.
+  arr.forEach((b) => { b.repDate = repDateOf(b.items, dateSortDir); });
+  return arr.sort((a, b) => cmpDateText(a.repDate, b.repDate, dateSortDir)
+    || a.title.localeCompare(b.title, 'ko'));
 }
 
 function groupByStudent(items) {
@@ -737,11 +806,12 @@ function groupByStudent(items) {
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(w);
   });
-  const dateKey = (w) => String(w.session_date || (w.created_at || '').slice(0, 10) || '');
-  return Array.from(map.entries()).map(([name, arr]) => ({
-    name,
-    items: arr.slice().sort((a, b) => dateKey(a).localeCompare(dateKey(b)) || String(a.created_at || '').localeCompare(String(b.created_at || ''))),
-  })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  return Array.from(map.entries()).map(([name, arr]) => {
+    const sorted = arr.slice().sort((a, b) => cmpDateText(dateSortValue(a), dateSortValue(b), dateSortDir)
+      || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    return { name, items: sorted, repDate: repDateOf(arr, dateSortDir) };
+  }).sort((a, b) => cmpDateText(a.repDate, b.repDate, dateSortDir)
+    || a.name.localeCompare(b.name, 'ko'));
 }
 
 /* ---------- 날짜별 묶기 (그날 아이들이 넣은 질문·글을 수업 중에 바로 보기) ---------- */
@@ -766,14 +836,9 @@ function groupByDate(list) {
   });
   const arr = Array.from(map.values());
   arr.forEach((g) => g.items.sort((a, b) =>
-    String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    (dateSortDir === 'asc' ? 1 : -1) * String(a.created_at || '').localeCompare(String(b.created_at || ''))
     || String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')));
-  return arr.sort((a, b) => {
-    if (!a.date && !b.date) return 0;
-    if (!a.date) return 1;
-    if (!b.date) return -1;
-    return b.date.localeCompare(a.date);
-  });
+  return arr.sort((a, b) => cmpDateText(a.date, b.date, dateSortDir));
 }
 
 /* 질문·글 한 편(item) 모양 — 날짜별·학생별 보기에서 함께 씁니다. */
@@ -1383,11 +1448,15 @@ async function classWritings(body, cls, query) {
   const qBookTitle = (query && query.get('bookTitle')) || '';
   const qStudent = (query && query.get('student')) || '';
   const qGroup = (query && query.get('group')) || '';
-  const filterState = { student: '', kind: '', q: '', book: '', bookId: '' };
+  const qYear = (query && query.get('year')) || '';
+  const filterState = { student: '', kind: '', q: '', book: '', bookId: '', year: '' };
   const startBook = qBook ? writings.find((w) => String(w.book_id) === qBook) : null;
   if (startBook) { filterState.bookId = qBook; filterState.book = startBook.book_title || ''; }
   if (!startBook && qBookTitle) filterState.book = qBookTitle;
   if (qStudent) filterState.student = qStudent;
+  if (qYear) filterState.year = qYear;
+  const years = Array.from(new Set(writings.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y))))
+    .sort((a, b) => b.localeCompare(a));
   // 보기 방식: 책별 · 날짜별 · 학생별 — 책을 골라 들어왔거나 group=date 면 날짜별로 시작합니다.
   let groupMode = qGroup === 'student' ? 'student'
     : (qGroup === 'date' || qGroup === 'book') ? qGroup
@@ -1412,6 +1481,10 @@ async function classWritings(body, cls, query) {
           <option value="">모든 책</option>
           ${bookNames.map((b) => `<option ${b === filterState.book ? 'selected' : ''}>${esc(b)}</option>`).join('')}
         </select>
+        <select id="f-year" style="flex:.9;min-width:110px">
+          <option value="">모든 해</option>
+          ${years.map((y) => `<option value="${y}" ${y === filterState.year ? 'selected' : ''}>${y}년</option>`).join('')}
+        </select>
       </div>
       <div class="row wrap" style="margin-top:8px;gap:8px;align-items:center">
         <span class="small muted">보기</span>
@@ -1419,6 +1492,10 @@ async function classWritings(body, cls, query) {
           <button type="button" class="chip" data-group="book">📚 책별</button>
           <button type="button" class="chip" data-group="date">📅 날짜별</button>
           <button type="button" class="chip" data-group="student">👤 학생별</button>
+        </div>
+        <div class="chips" id="f-sort" style="margin:0">
+          <button type="button" class="chip" data-sort="desc">↓ 최신순</button>
+          <button type="button" class="chip" data-sort="asc">↑ 수업순</button>
         </div>
         <button class="btn sm ghost" id="f-fold" style="margin-left:auto">모두 접기</button>
       </div>
@@ -1435,11 +1512,15 @@ async function classWritings(body, cls, query) {
     box.innerHTML = [
       filterState.student ? `<span class="fchip">학생 <b>${esc(filterState.student)}</b><button type="button" data-clear="student" title="해제">✕</button></span>` : '',
       filterState.book ? `<span class="fchip">책 <b>${esc(filterState.book)}</b><button type="button" data-clear="book" title="해제">✕</button></span>` : '',
+      filterState.year ? `<span class="fchip">${esc(filterState.year)}년 <button type="button" data-clear="year" title="해제">✕</button></span>` : '',
     ].join('');
     $$('[data-clear]', box).forEach((btn) => btn.addEventListener('click', () => {
       if (btn.dataset.clear === 'student') {
         filterState.student = '';
         const sel = $('#f-student', body); if (sel) sel.value = '';
+      } else if (btn.dataset.clear === 'year') {
+        filterState.year = '';
+        const sel = $('#f-year', body); if (sel) sel.value = '';
       } else {
         filterState.book = ''; filterState.bookId = '';
         expanded.clear(); autoOpen.clear(); autoOpenDone = false;
@@ -1633,6 +1714,7 @@ async function classWritings(body, cls, query) {
       if (filterState.kind && w.kind !== filterState.kind) return false;
       if (filterState.bookId && String(w.book_id) !== filterState.bookId) return false;
       if (filterState.book && w.book_title !== filterState.book) return false;
+      if (filterState.year && String(dateSortValue(w)).slice(0, 4) !== filterState.year) return false;
       if (filterState.q) {
         const q = filterState.q.toLowerCase();
         if (!((w.content || '').toLowerCase().includes(q) || (w.book_title || '').toLowerCase().includes(q)
@@ -1646,6 +1728,7 @@ async function classWritings(body, cls, query) {
     const foldBtn = $('#f-fold', body);
     showOnfilter();
     $$('[data-group]', body).forEach((btn) => btn.classList.toggle('on', btn.dataset.group === groupMode));
+    $$('[data-sort]', body).forEach((btn) => btn.classList.toggle('on', btn.dataset.sort === dateSortDir));
 
     if (!list.length) {
       if (countEl) countEl.textContent = '0편';
@@ -1729,6 +1812,11 @@ async function classWritings(body, cls, query) {
     syncGroupHash();
     draw();
   }));
+  $$('[data-sort]', body).forEach((btn) => btn.addEventListener('click', () => {
+    dateSortDir = btn.dataset.sort === 'asc' ? 'asc' : 'desc';
+    draw();
+  }));
+  $('#f-year', body).addEventListener('change', (e) => { filterState.year = e.target.value; draw(); });
 
   $('#f-q', body).addEventListener('input', debounce((e) => { filterState.q = e.target.value.trim(); draw(); }, 180));
   $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; draw(); });
@@ -2497,9 +2585,19 @@ async function viewBook(bookId, query) {
     <div class="card" style="margin-top:16px" id="book-writings">
       <div class="spread wrap" style="margin-bottom:12px;gap:8px">
         <h3 style="margin:0">이 책으로 남긴 질문·글 <span class="tag gold">${bookWritings.length}편</span></h3>
-        <div class="chips" id="bw-group" style="margin:0">
-          <button type="button" class="chip on" data-bwgroup="date">📅 날짜별</button>
-          <button type="button" class="chip" data-bwgroup="student">👤 학생별</button>
+        <div class="row wrap" style="gap:6px;align-items:center">
+          <select id="bw-year" style="width:auto;min-width:105px">
+            <option value="">모든 해</option>
+            ${Array.from(new Set(bookWritings.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))).sort((a, b) => b.localeCompare(a)).map((y) => `<option value="${y}">${y}년</option>`).join('')}
+          </select>
+          <div class="chips" id="bw-sort" style="margin:0">
+            <button type="button" class="chip on" data-bwsort="desc">↓ 최신순</button>
+            <button type="button" class="chip" data-bwsort="asc">↑ 수업순</button>
+          </div>
+          <div class="chips" id="bw-group" style="margin:0">
+            <button type="button" class="chip on" data-bwgroup="date">📅 날짜별</button>
+            <button type="button" class="chip" data-bwgroup="student">👤 학생별</button>
+          </div>
         </div>
       </div>
       <div id="bw-body"><div class="empty">불러오는 중…</div></div>
@@ -2616,9 +2714,13 @@ function mountBookWritings(bookId, list, o) {
   const root = $('#bw-body');
   if (!root) return;
   const toggle = $('#bw-group');
+  const sortBox = $('#bw-sort');
+  const yearSel = $('#bw-year');
   if (!list.length) {
     root.innerHTML = `<div class="empty"><span class="ico">✍️</span>아직 이 책으로 남긴 질문·글이 없어요.</div>`;
     if (toggle) toggle.classList.add('hide');
+    if (sortBox) sortBox.classList.add('hide');
+    if (yearSel) yearSel.classList.add('hide');
     return;
   }
   /* 반별로 묵고, class 파라미터에서 들어온 반을 맨 위로 */
@@ -2627,14 +2729,24 @@ function mountBookWritings(bookId, list, o) {
     if (!byClass.has(w.class_id)) byClass.set(w.class_id, { id: w.class_id, name: w.class_name || '반 미지정', items: [] });
     byClass.get(w.class_id).items.push(w);
   });
-  const sections = Array.from(byClass.values()).sort((a, b) => {
-    const A = opts.classId && String(a.id) === String(opts.classId) ? 0 : 1;
-    const B = opts.classId && String(b.id) === String(opts.classId) ? 0 : 1;
-    if (A !== B) return A - B;
-    return String(a.name).localeCompare(String(b.name), 'ko');
-  });
   let mode = 'date';
   const draw = () => {
+    const shown = list.filter((w) => !yearSel || !yearSel.value || String(dateSortValue(w)).slice(0, 4) === yearSel.value);
+    if (!shown.length) {
+      root.innerHTML = `<div class="empty"><span class="ico">🗓️</span>${esc(yearSel.value)}년에 남긴 질문·글이 없어요.</div>`;
+      return;
+    }
+    const byClass = new Map();
+    shown.forEach((w) => {
+      if (!byClass.has(w.class_id)) byClass.set(w.class_id, { id: w.class_id, name: w.class_name || '반 미지정', items: [] });
+      byClass.get(w.class_id).items.push(w);
+    });
+    const sections = Array.from(byClass.values()).sort((a, b) => {
+      const A = opts.classId && String(a.id) === String(opts.classId) ? 0 : 1;
+      const B = opts.classId && String(b.id) === String(opts.classId) ? 0 : 1;
+      if (A !== B) return A - B;
+      return String(a.name).localeCompare(String(b.name), 'ko');
+    });
     root.innerHTML = sections.map((s) => {
       const nQ = s.items.filter((w) => w.kind === '질문').length;
       const nW = s.items.length - nQ;
@@ -2654,6 +2766,9 @@ function mountBookWritings(bookId, list, o) {
     if (toggle) {
       $$('[data-bwgroup]', toggle).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwgroup === mode));
     }
+    if (sortBox) {
+      $$('[data-bwsort]', sortBox).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwsort === dateSortDir));
+    }
   };
   if (toggle) {
     $$('[data-bwgroup]', toggle).forEach((btn) => btn.addEventListener('click', () => {
@@ -2661,6 +2776,13 @@ function mountBookWritings(bookId, list, o) {
       draw();
     }));
   }
+  if (sortBox) {
+    $$('[data-bwsort]', sortBox).forEach((btn) => btn.addEventListener('click', () => {
+      dateSortDir = btn.dataset.bwsort === 'asc' ? 'asc' : 'desc';
+      draw();
+    }));
+  }
+  if (yearSel) yearSel.addEventListener('change', draw);
   draw();
 }
 
@@ -4177,6 +4299,13 @@ async function viewStudentAnthology() {
       </div>
     </div>
 
+    <div class="spread wrap" style="margin-bottom:10px;gap:8px">
+      <div class="chips" id="sa-years"></div>
+      <div class="chips" id="sa-sort">
+        <button type="button" class="chip on" data-sasort="desc">↓ 최신순</button>
+        <button type="button" class="chip" data-sasort="asc">↑ 수업순</button>
+      </div>
+    </div>
     <div class="stack" id="sa-list"></div>
 
     <div class="card" style="margin-top:20px">
@@ -4196,10 +4325,29 @@ async function viewStudentAnthology() {
     <div id="sa-preview-box" style="margin-top:18px"></div>`;
 
   const expanded = new Set();  // 기본은 접힘
+  const years = Array.from(new Set(list.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y))))
+    .sort((a, b) => b.localeCompare(a));
+  let year = 'all';
+
+  const drawYears = () => {
+    const box = $('#sa-years');
+    if (!box) return;
+    if (!years.length) { box.innerHTML = ''; return; }
+    box.innerHTML = ['all'].concat(years).map((y) =>
+      `<button type="button" class="chip ${year === y ? 'on' : ''}" data-sayear="${y}">${y === 'all' ? '전체' : y + '년'}</button>`).join('');
+    $$('[data-sayear]', box).forEach((b) => b.addEventListener('click', () => {
+      year = b.dataset.sayear;
+      drawYears(); drawList();
+    }));
+  };
+
   const drawList = () => {
     const root = $('#sa-list');
-    if (!list.length) {
-      root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>아직 남긴 질문·글이 없어요. 첫 글을 남겨 볼까요?</div>`;
+    const shown = year === 'all' ? list : list.filter((w) => String(dateSortValue(w)).slice(0, 4) === year);
+    const myBooks = groupByBook(shown);
+    $$('[data-sasort]').forEach((b) => b.classList.toggle('on', b.dataset.sasort === dateSortDir));
+    if (!shown.length) {
+      root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>${list.length ? esc(year) + '년에 남긴 질문·글이 없어요.' : '아직 남긴 질문·글이 없어요. 첫 글을 남겨 볼까요?'}</div>`;
       return;
     }
     root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, !expanded.has(b.key), { deletable: true, onlyMine: true, editable: true })).join('');
@@ -4217,7 +4365,11 @@ async function viewStudentAnthology() {
       catch (e) { toast(e.message, 'err'); }
     }));
   };
-  drawList();
+  $$('[data-sasort]').forEach((b) => b.addEventListener('click', () => {
+    dateSortDir = b.dataset.sasort === 'asc' ? 'asc' : 'desc';
+    drawList();
+  }));
+  drawYears(); drawList();
 
   const load = async () => {
     const data = await rpc('student_anthology', {

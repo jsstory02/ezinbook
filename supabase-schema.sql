@@ -2773,3 +2773,94 @@ begin
 end $$;
 
 grant execute on function public.book_create(text, text, text, text, text, text, int, text, text, text, text) to anon;
+
+-- ============================================================
+-- 2026-12-10 (1) 반별로 학생에게 보여줄 도서 목록 선택
+--   classes.visible_stages (null/빈 배열 = 전체 노출)
+-- ============================================================
+
+alter table public.classes add column if not exists visible_stages text[] default null;
+-- ---------- 1. 컬럼 ----------
+alter table public.classes add column if not exists visible_stages text[] default null;
+
+-- ---------- 2. 반 목록: visible_stages 함께 ----------
+create or replace function public.class_list(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(x order by x.created_at)
+    from (
+      select c.id, c.name, c.join_code, coalesce(c.description,'') as description,
+             coalesce(c.schedule,'') as schedule, c.created_at,
+             coalesce(to_json(c.visible_stages), '[]'::json) as visible_stages,
+             (select count(*) from public.students s where s.class_id = c.id) as student_count,
+             (select count(*) from public.writings w where w.class_id = c.id) as writing_count,
+             (select count(*) from public.quiz_sessions q where q.class_id = c.id) as quiz_count
+        from public.classes c
+       where c.teacher_id = t.id
+    ) x), '[]'::json);
+end $$;
+
+-- ---------- 3. 반 정보 수정 (+ 학생에게 보여줄 도서 목록) ----------
+drop function if exists public.class_update(text, text, uuid, text, text, text);
+create or replace function public.class_update(p_name text, p_code text, p_class_id uuid,
+                                               p_class_name text default null,
+                                               p_schedule text default null,
+                                               p_description text default null,
+                                               p_visible_stages text[] default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; c public.classes;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  update public.classes
+     set name = coalesce(nullif(trim(p_class_name),''), name),
+         schedule = coalesce(p_schedule, schedule),
+         description = coalesce(p_description, description),
+         visible_stages = case
+           when p_visible_stages is null then visible_stages        -- 안 보내면 그대로
+           when cardinality(p_visible_stages) = 0 then null          -- 빈 배열 = 전체 노출
+           else p_visible_stages
+         end
+   where id = p_class_id and teacher_id = t.id
+  returning * into c;
+  return json_build_object('id', c.id, 'name', c.name, 'join_code', c.join_code,
+    'schedule', c.schedule, 'description', c.description,
+    'visible_stages', coalesce(to_json(c.visible_stages), '[]'::json));
+end $$;
+
+grant execute on function public.class_list(text, text) to anon;
+grant execute on function public.class_update(text, text, uuid, text, text, text, text[]) to anon;
+
+-- ---------- 4. 학생 도서 목록: 반의 visible_stages 적용 ----------
+create or replace function public.student_books(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes;
+begin
+  c := public._class_by_code(p_code);
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre,
+      'cover_url', b.cover_url, 'stage', b.stage,
+      'class_count', (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id)
+    ) order by (select count(*) from public.writings w where w.class_id = c.id and w.book_id = b.id) desc, b.title)
+    from public.books b
+    where (b.owner_teacher_id is null or b.owner_teacher_id = c.teacher_id)
+      and (c.visible_stages is null
+           or cardinality(c.visible_stages) = 0
+           or b.stage = any(c.visible_stages))), '[]'::json);
+end $$;
+
+grant execute on function public.student_books(text, text) to anon;
+
+-- ---------- 확인 ----------
+-- select name, visible_stages from public.classes order by name;
+-- select count(*) from public.books;
