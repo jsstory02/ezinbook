@@ -159,7 +159,7 @@ revoke all on public.teachers, public.classes, public.students, public.books,
 
 -- ---------- helpers ----------
 create or replace function public._new_code()
-returns text language sql immutable as $$
+returns text language sql volatile as $$
   select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
           (floor(random()*32))::int + 1, 1), '')
   from generate_series(1,6)
