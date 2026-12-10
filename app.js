@@ -2918,13 +2918,17 @@ async function viewCatalog() {
     return !!(u.mine && !u.common);
   };
   const stageBooks = () => books.filter((b) => keyOf(b) === state.stageKey);
+  const stageLabel = () => {
+    const u = units.find((x) => x.key === state.stageKey);
+    return (u && u.stage) || '';
+  };
   const syncOrderBtn = () => {
     const btn = $('#book-order');
     if (!btn) return;
     const n = state.stageKey ? stageBooks().length : 0;
     btn.classList.toggle('hide', !(orderAllowed() && n > 1));
     btn.title = n > 1
-      ? `${state.stageKey} ${n}권의 순서를 바꿉니다`
+      ? `${stageLabel()} ${n}권의 순서를 바꿉니다`
       : '책이 두 권 이상인 목록에서 순서를 바꿀 수 있어요';
   };
 
@@ -3016,7 +3020,7 @@ async function viewCatalog() {
   const orderBtn = $('#book-order');
   if (orderBtn) orderBtn.addEventListener('click', () => {
     if (!orderAllowed()) return;
-    openBookOrder(state.stageKey, stageBooks());
+    openBookOrder(stageLabel(), stageBooks());
   });
   $$('#view-toggle [data-vmode]').forEach((c) => c.addEventListener('click', () => {
     state.view = c.dataset.vmode;
