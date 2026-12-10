@@ -2245,6 +2245,10 @@ function classAnthologyTab(body, cls) {
    CATALOG
    ============================================================ */
 const CAT_TTL = 10 * 60 * 1000; /* 남이 공유한 목록이 오래 남지 않게 10분 */
+/* 여러 권 선택 이동에서 화면을 다시 그려도 보던 단계(칩)는 그대로 두기 */
+let catalogStageKey = '';
+/* 남이 공유한 책은 내 것이 아니라 단계를 옮길 수 없다 (book_update 도 거절) */
+function canMoveBook(b) { return !!b && !b.shared_by_other; }
 async function loadCatalog() {
   if (store.catalog) return store.catalog;
   const cached = readJSON(sessionStorage.getItem(catKey()));
@@ -2346,7 +2350,11 @@ async function viewCatalog() {
       || String(a.stage).localeCompare(String(b.stage), 'ko');
   });
 
-  const state = { stageKey: '', q: '', view: 'card', open: {} };
+  const state = {
+    stageKey: (units.some((u) => u.key === catalogStageKey) ? catalogStageKey : ''),
+    q: '', view: 'card', open: {},
+    sel: false, picked: new Set(), selStage: '', visible: [],
+  };
 
   const chipHtml = (u) => {
     const n = books.filter((b) => keyOf(b) === u.key).length;
@@ -2354,7 +2362,7 @@ async function viewCatalog() {
     const owner = u.shared ? `<span class="tiny muted">${esc(u.ownerName)} 샘</span>` : '';
     const sharing = u.mine && listByName[u.stage] && listByName[u.stage].is_shared
       ? '<span class="tiny" title="다른 선생님과 공유 중">🌐</span>' : '';
-    return `<button class="chip" data-key="${esc(u.key)}">${icon}${esc(u.stage)} ${owner}${sharing} <span class="tiny muted">${n}</span></button>`;
+    return `<button class="chip${u.key === state.stageKey ? ' on' : ''}" data-key="${esc(u.key)}">${icon}${esc(u.stage)} ${owner}${sharing} <span class="tiny muted">${n}</span></button>`;
   };
 
   $('#view').innerHTML = `
@@ -2364,7 +2372,7 @@ async function viewCatalog() {
       <div class="searchbox" style="max-width:320px"><input id="book-q" placeholder="책 제목·지은이·출판사로 찾기"></div>
     </div>
     <div class="chips" id="stage-chips" style="margin:16px 0">
-      <button class="chip on" data-key="">전체</button>
+      <button class="chip${state.stageKey ? '' : ' on'}" data-key="">전체</button>
       ${units.map(chipHtml).join('')}
       <button class="chip ghost-chip" id="add-list" title="내 개인 목록 만들기">＋ 내 목록</button>
     </div>
@@ -2375,13 +2383,36 @@ async function viewCatalog() {
       <div class="chips" id="view-toggle">
         <button type="button" class="chip on" data-vmode="card">🖼 크게 보기</button>
         <button type="button" class="chip" data-vmode="list">☰ 작게 보기</button>
+        <button type="button" class="chip" id="sel-toggle" title="체크해서 여러 권을 한 번에 다른 단계로 옮기기">☑️ 선택 이동</button>
       </div>
     </div>
     <div class="grid books" id="book-grid"></div>
-    <div id="book-table" class="hide"></div>`;
+    <div id="book-table" class="hide"></div>
+    <div id="sel-bar" class="selbar hide"></div>`;
+
+  /* ---------- 여러 권 선택 이동 ---------- */
+  const pickedOf = (b) => state.picked.has(String(b.id));
+  const selBoxHTML = (b, inline) => {
+    if (!canMoveBook(b)) {
+      return `<span class="selbox na${inline ? ' inl' : ''}" title="다른 선생님이 공유한 책이라 옮길 수 없어요">🔒</span>`;
+    }
+    const on = pickedOf(b);
+    return `<span class="selbox${inline ? ' inl' : ''}${on ? ' on' : ''}" aria-hidden="true">${on ? '✓' : ''}</span>`;
+  };
+  const stageOptions = (() => {
+    const set = new Set();
+    units.forEach((u) => { if (u.stage) set.add(u.stage); });
+    myLists.forEach((l) => { if (l.name) set.add(l.name); });
+    STAGE_ORDER.forEach((s) => set.add(s));
+    return Array.from(set).filter(Boolean).sort((a, b) => {
+      const ia = STAGE_ORDER.indexOf(a), ib = STAGE_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), 'ko');
+    });
+  })();
 
   const bookCard = (b) => `
-      <a class="bookcard" href="#/teacher/catalog/${b.id}">
+      <a class="bookcard${state.sel ? ' selmode' : ''}${state.sel && pickedOf(b) ? ' picked' : ''}" href="#/teacher/catalog/${b.id}"${state.sel ? ` data-selbook="${esc(String(b.id))}"` : ''}>
+        ${state.sel ? selBoxHTML(b, false) : ''}
         <div class="cover">${b.cover_url
           ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지" loading="lazy" onerror="this.parentNode.innerHTML='<span class=ph>${esc(b.title)}</span>'">`
           : `<span class="ph">${esc(b.title)}</span>`}</div>
@@ -2406,6 +2437,7 @@ async function viewCatalog() {
       }
       return true;
     });
+    state.visible = list;
     $('#cat-count').textContent = `${list.length}권`;
     $('#book-grid').classList.toggle('hide', state.view === 'list');
     $('#book-table').classList.toggle('hide', state.view !== 'list');
@@ -2431,25 +2463,37 @@ async function viewCatalog() {
 
     $('#book-table').innerHTML = (() => {
       if (!units2.length) return `<div class="card empty"><span class="ico">🔍</span>찾는 책이 없어요.</div>`;
+      const rowOf = (b, extra) => `<tr class="bt-row${extra}${state.sel && pickedOf(b) ? ' picked' : ''}" ${
+        state.sel ? `data-selbook="${esc(String(b.id))}"` : `data-href="#/teacher/catalog/${b.id}"`}>${
+        state.sel ? `<td class="bt-sel">${selBoxHTML(b, true)}</td>` : ''}${bookTableCells(b)}</tr>`;
       const rows = units2.map((u) => {
-        if (u.type === 'book') {
-          return `<tr class="bt-row" data-href="#/teacher/catalog/${u.book.id}">${bookTableCells(u.book)}</tr>`;
-        }
+        if (u.type === 'book') return rowOf(u.book, '');
         const open = !!state.open[u.def.key];
         const head = `<tr class="series-row" data-series="${u.def.key}" style="cursor:pointer">
-          <td colspan="6"><span class="series-line">📚 <b>${esc(u.def.label)} 시리즈</b>
+          <td colspan="${state.sel ? 7 : 6}"><span class="series-line">📚 <b>${esc(u.def.label)} 시리즈</b>
             <span class="tag gold">${u.books.length}권</span>
             <span class="small muted">${open ? '접기 ▴' : '펼치기 ▾'}</span></span></td></tr>`;
-        const members = open ? u.books.map((b) => `<tr class="bt-row series-member" data-href="#/teacher/catalog/${b.id}">${bookTableCells(b)}</tr>`).join('') : '';
+        const members = open ? u.books.map((b) => rowOf(b, ' series-member')).join('') : '';
         return head + members;
       }).join('');
       return `<div class="card tight" style="overflow-x:auto">
-        <table class="table bt-table">
-          <thead><tr><th>표지</th><th>제목</th><th>지은이</th><th>출판사</th><th>단계</th><th>쪽수</th></tr></thead>
+        <table class="table bt-table${state.sel ? ' sel' : ''}">
+          <thead><tr>${state.sel ? '<th class="bt-sel"></th>' : ''}<th>표지</th><th>제목</th><th>지은이</th><th>출판사</th><th>단계</th><th>쪽수</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>`;
     })();
-    bindBookTable($('#book-table'));
+    if (state.sel) {
+      $$('[data-selbook]', $('#book-grid')).forEach((n) => n.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        togglePick(n.dataset.selbook);
+      }));
+      $$('tr[data-selbook]', $('#book-table')).forEach((tr) => tr.addEventListener('click', (e) => {
+        e.preventDefault();
+        togglePick(tr.dataset.selbook);
+      }));
+    } else {
+      bindBookTable($('#book-table'));
+    }
     $$('[data-series]', $('#book-grid')).forEach((n) => n.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const k = n.dataset.series;
@@ -2462,6 +2506,115 @@ async function viewCatalog() {
       state.open[k] = !state.open[k];
       draw();
     }));
+    drawSelBar();
+  };
+
+  /* 선택 모드: 체크한 책을 모아 한 번에 다른 단계(목록)로 옮깁니다. */
+  const togglePick = (id) => {
+    const b = books.find((x) => String(x.id) === String(id));
+    if (!b || !canMoveBook(b)) return;
+    const k = String(b.id);
+    if (state.picked.has(k)) state.picked.delete(k); else state.picked.add(k);
+    paintPick();
+  };
+  const paintPick = () => {
+    $$('[data-selbook]', $('#view')).forEach((n) => {
+      const on = state.picked.has(n.dataset.selbook);
+      n.classList.toggle('picked', on);
+      const box = $('.selbox', n);
+      if (box && !box.classList.contains('na')) {
+        box.classList.toggle('on', on);
+        box.textContent = on ? '✓' : '';
+      }
+    });
+    drawSelBar();
+  };
+  const drawSelBar = () => {
+    const bar = $('#sel-bar');
+    if (!bar) return;
+    bar.classList.toggle('hide', !state.sel);
+    if (!state.sel) { bar.innerHTML = ''; return; }
+    const movable = state.visible.filter(canMoveBook);
+    const allOn = movable.length > 0 && movable.every(pickedOf);
+    const n = state.picked.size;
+    const outside = state.stageKey
+      ? books.filter((b) => pickedOf(b) && keyOf(b) !== state.stageKey).length : 0;
+    bar.innerHTML = `
+      <div class="selbar-in">
+        <b class="cnt">${n}권 선택됨</b>
+        ${outside ? `<span class="tiny muted">다른 단계 ${outside}권 포함</span>` : ''}
+        <button type="button" class="btn sm ghost" id="sel-all">${allOn ? '보이는 책 선택 해제' : '보이는 책 모두 선택'}</button>
+        <span class="grow"></span>
+        <select id="sel-stage" title="옮길 단계(목록)" style="width:auto;min-width:132px;max-width:46vw">
+          <option value="">옮길 단계…</option>
+          ${stageOptions.map((s) => `<option value="${esc(s)}"${state.selStage === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+        <button type="button" class="btn sm gold" id="sel-go"${n ? '' : ' disabled'}>옮기기</button>
+        <button type="button" class="btn sm ghost" id="sel-close">닫기</button>
+      </div>
+      ${state.visible.some((b) => !canMoveBook(b))
+        ? '<div class="tiny muted" style="margin-top:4px">🔒 표시된 책은 다른 선생님이 공유한 책이라 옮길 수 없어요.</div>' : ''}`;
+    $('#sel-all').addEventListener('click', () => {
+      const list2 = state.visible.filter(canMoveBook);
+      const all2 = list2.length > 0 && list2.every(pickedOf);
+      list2.forEach((b) => {
+        const k = String(b.id);
+        if (all2) state.picked.delete(k); else state.picked.add(k);
+      });
+      paintPick();
+    });
+    $('#sel-stage').addEventListener('change', (e) => { state.selStage = e.target.value; });
+    $('#sel-go').addEventListener('click', runMove);
+    $('#sel-close').addEventListener('click', () => {
+      state.sel = false; state.picked.clear(); state.selStage = '';
+      const t = $('#sel-toggle'); if (t) t.classList.remove('on');
+      draw();
+    });
+  };
+
+  const runMove = async () => {
+    const to = state.selStage;
+    const items = books.filter((b) => pickedOf(b) && canMoveBook(b));
+    if (!items.length) { toast('옮길 책을 먼저 체크해 주세요', 'err'); return; }
+    if (!to) {
+      toast('옮길 단계를 먼저 골라 주세요', 'err');
+      const s = $('#sel-stage'); if (s) s.focus();
+      return;
+    }
+    const commonCnt = items.filter((b) => !b.mine).length;
+    const msg = `선택한 ${items.length}권을 '${to}' 단계로 옮길까요?`
+      + (commonCnt ? `\n\n공용 목록 책 ${commonCnt}권이 함께 바뀌어요. (모든 선생님에게 보이는 목록)` : '');
+    if (!confirm(msg)) return;
+    const btn = $('#sel-go');
+    if (btn) { btn.disabled = true; btn.textContent = `옮기는 중… 0/${items.length}`; }
+    let ok = 0;
+    const fails = [];
+    for (const b of items) {
+      try {
+        await rpc('book_update', targs({
+          p_book_id: b.id,
+          p_title: b.title || '',
+          p_author: b.author || '',
+          p_publisher: b.publisher || '',
+          p_pages: b.pages || null,
+          p_stage: to,
+          p_cover_url: b.cover_url || '',
+          p_note: b.note || '',
+          p_link: b.link || '',
+        }));
+        ok += 1;
+      } catch (e) { fails.push(`${b.title} — ${e.message}`); }
+      if (btn) btn.textContent = `옮기는 중… ${ok + fails.length}/${items.length}`;
+    }
+    clearCatalogCache();
+    state.sel = false; state.picked.clear(); state.selStage = '';
+    if (fails.length) {
+      toast(`${ok}권 옮겼어요 · ${fails.length}권은 못 옮겼어요`, 'err');
+      console.warn('옮기지 못한 책:', fails);
+    } else {
+      toast(`${ok}권을 '${to}' 단계로 옮겼어요`);
+    }
+    render();
   };
 
   const drawTools = () => {
@@ -2521,6 +2674,7 @@ async function viewCatalog() {
 
   $$('#stage-chips [data-key]').forEach((c) => c.addEventListener('click', () => {
     state.stageKey = c.dataset.key;
+    catalogStageKey = c.dataset.key;
     state.open = {};
     $$('#stage-chips [data-key]').forEach((x) => x.classList.toggle('on', x === c));
     drawTools();
@@ -2533,6 +2687,12 @@ async function viewCatalog() {
     draw();
   }));
   $('#book-q').addEventListener('input', debounce((e) => { state.q = e.target.value.trim(); draw(); }, 160));
+  $('#sel-toggle').addEventListener('click', () => {
+    state.sel = !state.sel;
+    if (!state.sel) { state.picked.clear(); state.selStage = ''; }
+    $('#sel-toggle').classList.toggle('on', state.sel);
+    draw();
+  });
   drawTools();
   draw();
 }
