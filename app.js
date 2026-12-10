@@ -84,6 +84,79 @@ function syncStudentEntries() {
   else list[i] = { code: s.code, name: s.name, info: s.info || list[i].info };
   saveStudentEntries(list);
 }
+/* ---------------- 반 이름 최신으로 맞추기 ----------------
+   선생님이 반 이름을 바꾸면, 학생 화면 위쪽 '내 반' 칩과 헤더에
+   열자마자 새 이름이 떠야 합니다. 그래서 화면을 열 때마다 서버의
+   class_name을 다시 받아 저장해 둔 이름을 덮어씁니다. */
+function applyClassInfos(infos) {
+  const st = store.student;
+  if (!st || !infos) return false;
+  const sameInfo = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+  let changed = false;
+  const list = studentEntries().map((e) => {
+    const info = infos[e.code];
+    if (!info || sameInfo(e.info, info)) return { code: e.code, name: e.name, info: e.info || null };
+    changed = true;
+    return { code: e.code, name: e.name, info };
+  });
+  const mine = infos[st.code];
+  if (mine && !sameInfo(st.info, mine)) {
+    changed = true;
+    store.student = Object.assign({}, st, { info: mine });
+    localStorage.setItem(SKEY, JSON.stringify(store.student));
+  }
+  if (changed) {
+    saveStudentEntries(list);
+    repaintTopbar();
+  }
+  return changed;
+}
+
+/* 지금 화면의 탭 이름 — 상단바를 다시 그릴 때 강조 표시가 그대로 남도록 */
+function activeTabKey() {
+  const { parts } = parseHash();
+  const sub = parts[1] || '';
+  if (parts[0] === 'teacher') {
+    if (sub === 'catalog' || sub === 'book') return 'catalog';
+    if (sub === 'quizzes' || sub === 'quiz') return 'quizzes';
+    if (sub === 'anthology') return 'anthology';
+    return 'classes';
+  }
+  if (sub === 'catalog') return 'catalog';
+  if (sub === 'quizzes' || sub === 'quiz') return 'quizzes';
+  if (sub === 'anthology') return 'anthology';
+  return 'home';
+}
+
+/* 상단바와 '내 반' 칩만 다시 그립니다. (보고 있던 화면 본문은 건드리지 않음) */
+function repaintTopbar() {
+  if (!$('#topbar') || !currentRole()) return;
+  renderTopbar(activeTabKey());
+}
+
+/* 연결된 반들의 최신 반 이름을 서버에서 받아 반영합니다.
+   여러 번 불려도 진행 중인 요청 하나로 합칩니다. */
+let classSyncPromise = null;
+function refreshClassNames(skipCodes) {
+  const st = store.student;
+  if (!st) return Promise.resolve(false);
+  if (classSyncPromise) return classSyncPromise;
+  const skip = skipCodes || [];
+  const targets = studentEntries().filter((e) => skip.indexOf(e.code) < 0);
+  if (!targets.length) return Promise.resolve(false);
+  classSyncPromise = Promise.all(targets.map(async (e) => {
+    try {
+      return { code: e.code, info: await rpc('student_join', { p_code: e.code, p_name: e.name }) };
+    } catch (err) { return null; }   // 나간 반·없는 코드는 조용히 넘어갑니다
+  })).then((res) => {
+    if (!store.student) return false;
+    const infos = {};
+    res.forEach((r) => { if (r && r.info) infos[r.code] = r.info; });
+    return applyClassInfos(infos);
+  }).catch(() => false).then((v) => { classSyncPromise = null; return v; });
+  return classSyncPromise;
+}
+
 /* 새로 들어올 때: 다른 아이 이름이면 앞사람이 연결해 둔 반을 지웁니다.
    (한 기기를 여러 아이가 쓰는 경우 다른 아이 반이 보이지 않게) */
 function loginStudent(code, name, info) {
@@ -406,7 +479,9 @@ async function render() {
     if (parts[0] === 'student') {
       if (parts[1] === 'login') return viewStudentLogin(query);
       if (!guardStudent()) return;
-      if (parts.length === 1) return viewStudentHome();
+      if (parts.length === 1) return viewStudentHome();   // 홈은 자기 student_join으로 반 이름을 맞춥니다
+      // 다른 화면도 반 이름이 바뀌어 있으면 바로 반영 (뒤에서 받아 상단바만 다시 그림)
+      refreshClassNames();
       if (parts[1] === 'write') return viewStudentWrite(query);
       if (parts[1] === 'catalog') return viewStudentCatalog(query);
       if (parts[1] === 'quizzes') return viewStudentQuizzes();
@@ -4116,6 +4191,11 @@ async function viewStudentHome() {
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
   saveStudent(Object.assign({}, st, { info }));
+  // 처음 그린 상단바·'내 반' 칩은 저장해 둔 옛 이름일 수 있으니,
+  // 서버에서 받은 새 반 이름으로 바로 다시 그립니다.
+  repaintTopbar();
+  // 연결된 다른 반 이름도 뒤에서 맞춰 둡니다 (이름이 바뀌었으면 상단바가 다시 그려짐)
+  refreshClassNames([st.code]);
   const active = lookup && lookup.active;
   const entries = studentEntries();
   const multi = entries.length > 1;
@@ -4499,6 +4579,8 @@ async function viewStudentQuizzes() {
 async function viewStudentAnthology(query) {
   renderTopbar('anthology');
   const st = store.student;
+  // 반 배지·필터에 쓰는 반 이름을 서버 기준 최신으로 맞춘 뒤 그립니다
+  await refreshClassNames();
   const entries = studentEntries();
   const multi = entries.length > 1;
   let scope = (query && query.get('cls')) || 'all';
@@ -4704,7 +4786,7 @@ async function viewStudentAnthology(query) {
 async function viewStudentWrite(query) {
   renderTopbar('home');
   const st = store.student;
-  const books = await rpc('student_books', sargs());
+  const [books] = await Promise.all([rpc('student_books', sargs()), refreshClassNames()]);
   const withWritings = books.filter((b) => b.class_count > 0).slice(0, 12);
   let picked = null;
   let mode = '질문';
