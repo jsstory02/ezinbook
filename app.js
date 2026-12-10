@@ -189,7 +189,7 @@ function renderTopbar(active) {
   }
   bar.innerHTML = `
     <div class="topbar-in">
-      <a class="logo" href="#/"><span class="mark">북</span><span>인문고전 북클럽<small>이지쌤의 북클럽</small></span></a>
+      <a class="logo" href="#/"><span class="mark">북</span><span>인문고전 북클럽</span></a>
       <nav class="topnav">
         ${nav.join('')}
         ${isTeacher
@@ -3206,7 +3206,7 @@ function shelfHTML(data, opts) {
             <div class="shelf-board"></div>
           </div>`).join('')}
       </div>
-      <div class="shelf-foot">인문고전 북클럽 · 이지쌤</div>
+      <div class="shelf-foot">인문고전 북클럽</div>
     </section>`;
 }
 
@@ -3288,7 +3288,7 @@ function renderPrint(data) {
       <h1>${esc(title)}</h1>
       <div class="rule"></div>
       <div class="sub">${esc(data.teacher)} 선생님과 아이들</div>
-      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>인문고전 북클럽 · 이지쌤</div>
+      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>인문고전 북클럽</div>
     </div>
     ${shelfHTML(data, { perRow: 4 })}
     <div class="toc">
@@ -3305,7 +3305,7 @@ function renderPrint(data) {
             ${e.kind === '글쓰기' && e.topic ? `<div class="etopic">${esc(e.topic)}</div>` : ''}
             <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
           </div>`).join('')}
-        ${gi === groups.length - 1 ? '<div class="p-foot">인문고전 북클럽으로 만든 문집 · 이지쌤</div>' : ''}
+        ${gi === groups.length - 1 ? '<div class="p-foot">인문고전 북클럽으로 만든 문집</div>' : ''}
       </section>`).join('')}`;
   return area;
 }
@@ -3395,7 +3395,7 @@ p{margin:.5em 0;text-indent:0}
   <h1>${xesc(title)}</h1>
   <div class="rule"></div>
   <div class="sub">${xesc(data.teacher)} 선생님과 아이들</div>
-  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>인문고전 북클럽 · 이지쌤</div>
+  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>인문고전 북클럽</div>
 </div></body></html>`);
   files.push({ id: 'title', href: 'title.xhtml', title: title });
 
