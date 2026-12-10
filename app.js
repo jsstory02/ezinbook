@@ -15,11 +15,13 @@ const sb = supabase.createClient(CFG.url, CFG.anon, {
 });
 
 const TKEY = 'ijiin.teacher';
-const SKEY = 'ijiin.student';
+const SKEY = 'ijiin.student';        // 지금 쓰는 반 (active)
+const SLISTKEY = 'ijiin.students';   // 이 기기에 연결된 반 목록
 
 const store = {
   teacher: readJSON(localStorage.getItem(TKEY)),
   student: readJSON(localStorage.getItem(SKEY)),
+  students: readJSON(localStorage.getItem(SLISTKEY)) || [],
   catalog: null,
   classes: null,
   timers: [],
@@ -40,6 +42,54 @@ function saveTeacher(t) {
 function saveStudent(s) {
   store.student = s;
   if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY);
+  if (!s) { saveStudentEntries([]); return; }
+  syncStudentEntries();
+}
+
+/* ---------------- 연결된 반 목록 ----------------
+   한 아이가 두 개 이상의 반을 함께 들을 때, 이 기기에 연결된 반들을
+   SLISTKEY에 모아 두고 store.student는 그중 지금 쓰는 반입니다.
+   반을 바꿔도 로그아웃하지 않습니다. */
+function classNick(name) {
+  let s = String(name || '').trim();
+  s = s.replace(/^인문고전\s*북클럽\s*/, '').replace(/\s*북클럽\s*$/, '').trim();
+  s = s.replace(/^[([{]\s*/, '').replace(/\s*[)\]}]$/, '').trim();
+  return s || String(name || '').trim() || '우리 반';
+}
+function studentEntries() {
+  const raw = Array.isArray(store.students) ? store.students : [];
+  const seen = {};
+  return raw.filter((e) => e && e.code && e.name)
+    .filter((e) => (seen[e.code] ? false : (seen[e.code] = true)))
+    .map((e) => ({
+      code: e.code,
+      name: e.name,
+      info: e.info || null,
+      nick: classNick((e.info && e.info.class_name) || e.nick || ''),
+    }));
+}
+function saveStudentEntries(list) {
+  store.students = (list || []).filter((e) => e && e.code && e.name)
+    .map((e) => ({ code: e.code, name: e.name, info: e.info || null }));
+  if (store.students.length) localStorage.setItem(SLISTKEY, JSON.stringify(store.students));
+  else localStorage.removeItem(SLISTKEY);
+}
+/* 지금 쓰는 반을 목록에 넣거나 최신 정보로 고칩니다. */
+function syncStudentEntries() {
+  const s = store.student;
+  if (!s) return;
+  const list = studentEntries();
+  const i = list.findIndex((e) => e.code === s.code);
+  if (i < 0) list.push({ code: s.code, name: s.name, info: s.info });
+  else list[i] = { code: s.code, name: s.name, info: s.info || list[i].info };
+  saveStudentEntries(list);
+}
+/* 새로 들어올 때: 다른 아이 이름이면 앞사람이 연결해 둔 반을 지웁니다.
+   (한 기기를 여러 아이가 쓰는 경우 다른 아이 반이 보이지 않게) */
+function loginStudent(code, name, info) {
+  const samePerson = studentEntries().some((e) => e.name === name);
+  if (!samePerson) saveStudentEntries([]);
+  saveStudent({ code, name, info });
 }
 /* 도서 목록 캐시는 선생님마다 따로 — 다른 선생님 계정으로 바꾸면 앞사람 목록이 보이지 않게 */
 function catKey() {
@@ -199,7 +249,7 @@ function renderTopbar(active) {
         ${isTeacher
           ? `<span class="who">${esc(t.name)} 선생님</span><button class="btn sm ghost" id="btn-logout">나가기</button>`
           : isStudent
-            ? `<span class="who">${esc(s.name)}${s.info && s.info.class_name ? ' · ' + esc(s.info.class_name) : ''}</span><button class="btn sm ghost" id="btn-slogout">나가기</button>`
+            ? `<span class="who">${esc(s.name)}${s.info && s.info.class_name ? ' · ' + esc(classNick(s.info.class_name)) : ''}</span><button class="btn sm ghost" id="btn-slogout">나가기</button>`
             : `<a href="#/teacher/login">선생님</a><a href="#/student/login">학생</a>`}
       </nav>
     </div>`;
@@ -213,7 +263,99 @@ function renderTopbar(active) {
     if (!confirm('나갈까요? 다시 들어오려면 반 코드와 이름을 넣으면 됩니다.')) return;
     saveStudent(null); location.hash = '#/'; render();
   });
+  renderClassBar();
   renderTabbar(active, role);
+}
+
+/* 학생 화면 상단의 '내 반' 띠 — 연결된 반을 로그아웃 없이 오갑니다. */
+function renderClassBar() {
+  const top = $('#topbar');
+  let bar = document.getElementById('classbar');
+  const h = location.hash.replace(/^#/, '') || '/';
+  const hide = h === '/' || h === '/student/login';
+  const isStudent = currentRole() === 'student' && !!store.student && !hide;
+  if (!isStudent) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'classbar';
+    bar.className = 'classbar';
+    top.parentNode.insertBefore(bar, top.nextSibling);
+  }
+  const entries = studentEntries();
+  const active = store.student.code;
+  bar.innerHTML = `
+    <div class="classbar-in">
+      <span class="cb-label">내 반</span>
+      <div class="cb-chips">
+        ${entries.map((e) => `
+          <button type="button" class="cb-chip ${e.code === active ? 'on' : ''}" data-cb="${esc(e.code)}" title="${esc((e.info && e.info.class_name) || e.nick)}">
+            ${e.code === active ? '<b>✓</b> ' : ''}${esc(e.nick)}
+          </button>`).join('')}
+        <button type="button" class="cb-chip add" id="cb-add">＋ 다른 반 연결</button>
+      </div>
+    </div>`;
+  $$('[data-cb]', bar).forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.cb === active) return;
+    switchStudentClass(b.dataset.cb);
+  }));
+  const add = $('#cb-add', bar);
+  if (add) add.addEventListener('click', openLinkClass);
+}
+
+function switchStudentClass(code) {
+  const e = studentEntries().find((x) => x.code === code);
+  if (!e) return;
+  saveStudent({ code: e.code, name: e.name, info: e.info });
+  toast(`${e.nick} 반으로 바꿨어요`);
+  if (location.hash === '#/student') render(); else location.hash = '#/student';
+}
+
+/* ＋ 다른 반 연결 — 반 코드와 그 반에서 쓰는 이름을 넣고 student_join으로 확인 */
+function openLinkClass() {
+  const st = store.student;
+  if (!st) return;
+  const entries = studentEntries();
+  modal(`
+    <h2 style="margin-bottom:4px">다른 반 연결</h2>
+    <p class="small muted">선생님께 받은 <b>반 코드</b>를 넣으면 이 기기에서 두 반을 오가며 쓸 수 있어요. 로그아웃하지 않아도 됩니다.</p>
+    <form id="lc-form" autocomplete="off">
+      <label class="field"><span>반 코드</span>
+        <input name="code" required maxlength="8" placeholder="예: ON022"
+          style="text-transform:uppercase;letter-spacing:.18em;font-family:'Jua',sans-serif;font-size:20px;text-align:center">
+      </label>
+      <label class="field"><span>이 반에서 쓰는 내 이름</span>
+        <input name="name" required value="${esc(st.name)}">
+      </label>
+      <p class="tiny muted" style="margin:-6px 0 12px">지금 쓰는 이름으로 채워 두었어요. 반마다 다르게 부른다면 고쳐 주세요.</p>
+      ${entries.length ? `<p class="tiny muted" style="margin:-4px 0 12px">연결된 반: ${entries.map((e) => esc(e.nick)).join(' · ')}</p>` : ''}
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn ghost" type="button" data-close>취소</button>
+        <button class="btn primary" type="submit">연결하고 이 반으로 가기</button>
+      </div>
+    </form>`, {
+    onMount(wrap, close) {
+      const f = $('#lc-form', wrap);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const code = f.code.value.trim().toUpperCase();
+        const name = f.name.value.trim();
+        if (!code) { toast('반 코드를 넣어 주세요.', 'err'); f.code.focus(); return; }
+        if (!name) { toast('이름을 넣어 주세요.', 'err'); f.name.focus(); return; }
+        const btn = f.querySelector('button[type=submit]');
+        busy(btn, true);
+        try {
+          const info = await rpc('student_join', { p_code: code, p_name: name });
+          const already = studentEntries().some((x) => x.code === code);
+          saveStudent({ code, name, info });
+          close();
+          toast(already
+            ? `${classNick(info.class_name)} 반으로 바꿨어요`
+            : `${classNick(info.class_name)} 반을 연결했어요`);
+          if (location.hash === '#/student') render(); else location.hash = '#/student';
+        } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
 }
 
 function renderTabbar(active, role) {
@@ -1018,6 +1160,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   <span class="wnum">${i + 1}</span>
                   <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
                   ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
+                  ${o.showClass && w.class_label ? `<span class="tag cls">${esc(w.class_label)}</span>` : ''}
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
                   ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
@@ -3955,8 +4098,8 @@ function viewStudentLogin(query) {
     try {
       const code = f.code.value.trim().toUpperCase();
       const info = await rpc('student_join', { p_code: code, p_name: f.name.value.trim() });
-      saveStudent({ code, name: f.name.value.trim(), info });
-      toast(`${info.class_name}에 들어왔어요`);
+      loginStudent(code, f.name.value.trim(), info);
+      toast(`${classNick(info.class_name)} 반에 들어왔어요`);
       location.hash = '#/student';
     } catch (err) { toast(err.message, 'err'); }
     busy(btn, false);
@@ -3974,12 +4117,15 @@ async function viewStudentHome() {
   ]);
   saveStudent(Object.assign({}, st, { info }));
   const active = lookup && lookup.active;
+  const entries = studentEntries();
+  const multi = entries.length > 1;
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:6px">
       <div>
         <span class="small muted">${esc(info.class_name)} · ${esc(info.teacher_name)} 선생님</span>
         <h1 style="margin-top:2px">안녕, ${esc(st.name)}!</h1>
+        ${multi ? `<p class="small muted" style="margin:6px 0 0">지금 <b>${esc(classNick(info.class_name))}</b> 반 · 연결된 반 ${entries.length}개 — 맨 위 <b>내 반</b>에서 눌러 바꿔요.</p>` : ''}
       </div>
     </div>
 
@@ -3997,7 +4143,9 @@ async function viewStudentHome() {
       </a>
       <a class="card" href="#/student/anthology">
         <h3>📖 내 문집</h3>
-        <p class="small muted" style="margin:0">내가 남긴 ${mineList.length}편을 모아 보고 책으로 만들어요.</p>
+        <p class="small muted" style="margin:0">${multi
+          ? `연결된 ${entries.length}개 반에서 남긴 글을 한 번에 모아 보고 책으로 만들어요.`
+          : `내가 남긴 ${mineList.length}편을 모아 보고 책으로 만들어요.`}</p>
       </a>
       <a class="card" href="#/student/quizzes">
         <h3>⚡ 퀴즈</h3>
@@ -4020,7 +4168,7 @@ async function viewStudentHome() {
     <div class="grid books" id="rb-grid"></div>
     <div id="rb-list" class="hide"></div>
     <div class="center" style="margin:26px 0 4px">
-      <button type="button" class="linkbtn small" id="btn-withdraw" style="color:#9A5A52">반 나가기 (탈퇴)</button>
+      <button type="button" class="linkbtn small" id="btn-withdraw" style="color:#9A5A52">${multi ? '이 반에서 나가기 (탈퇴)' : '반 나가기 (탈퇴)'}</button>
     </div>`;
 
   const grid = $('#rb-grid');
@@ -4081,15 +4229,20 @@ async function viewStudentHome() {
 function openStudentWithdraw() {
   const st = store.student;
   if (!st) return;
+  const entries = studentEntries();
+  const remain = entries.filter((e) => e.code !== st.code);
+  const multi = entries.length > 1;
   const cls = (st.info && st.info.class_name) || '이 반';
   modal(`
-    <h2 style="margin-bottom:4px;color:#9A5A52">반에서 나갈까요?</h2>
-    <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 로그아웃됩니다.</p>
+    <h2 style="margin-bottom:4px;color:#9A5A52">${multi ? '이 반에서 나갈까요?' : '반에서 나갈까요?'}</h2>
+    <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 이 반이 빠집니다.</p>
     <div class="card flat" style="background:#EFF5EF;border:1px solid #D9E6D9">
       <b class="small">내가 쓴 질문·글은 반에 그대로 남아요</b>
       <span class="small muted" style="display:block">반 명단에서 이름이 빠지고 퀴즈 참여 기록만 지워지며, 내가 쓴 질문·글은 반에 그대로 남아요.</span>
     </div>
-    <p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>
+    ${multi
+      ? `<p class="small muted" style="margin-top:10px">나가도 <b>${esc(remain.map((e) => e.nick).join(' · '))}</b> 반은 그대로 남아 있고, 그 반으로 넘어갑니다.</p>`
+      : `<p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>`}
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn" id="wd-go" style="background:#9A5A52;color:#fff">반 나가기</button>
@@ -4102,12 +4255,20 @@ function openStudentWithdraw() {
           const r = await rpc('student_withdraw', {
             p_code: st.code, p_name: st.name, p_delete_writings: false,
           });
-          saveStudent(null);
+          const left = studentEntries().filter((e) => e.code !== st.code);
           close();
-          toast(r.writings_kept
-            ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요`
-            : '반에서 나갔어요');
-          location.hash = '#/'; render();
+          if (left.length) {
+            saveStudentEntries(left);
+            saveStudent({ code: left[0].code, name: left[0].name, info: left[0].info });
+            toast(`이 반에서 나갔어요 · ${left[0].nick} 반으로 넘어갔어요`);
+            if (location.hash === '#/student') render(); else location.hash = '#/student';
+          } else {
+            saveStudent(null);
+            toast(r.writings_kept
+              ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요`
+              : '반에서 나갔어요');
+            location.hash = '#/'; render();
+          }
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
     }
@@ -4223,8 +4384,11 @@ async function openStudentBook(id) {
 /* ---------- 학생: 내 글 고치기 ---------- */
 async function openEditWriting(w) {
   if (!w) return;
+  /* 여러 반을 연결해 쓰면, 고칠 글은 그 글이 있는 반의 코드·이름으로 고칩니다. */
+  const wcode = w._code || (store.student && store.student.code);
+  const wname = w._name || (store.student && store.student.name);
   let books = [];
-  try { books = await rpc('student_books', sargs()); } catch (e) { books = []; }
+  try { books = await rpc('student_books', { p_code: wcode, p_name: wname }); } catch (e) { books = []; }
   const sorted = books.slice().sort((a, b) => (b.class_count || 0) - (a.class_count || 0) || a.title.localeCompare(b.title, 'ko'));
   const when = w.session_date ? String(w.session_date).slice(0, 10) : '';
   modal(`
@@ -4285,7 +4449,8 @@ async function openEditWriting(w) {
         const btn = $('#e-save', wrap);
         busy(btn, true);
         try {
-          const r = await rpc('writing_update', sargs({
+          const r = await rpc('writing_update', {
+            p_code: wcode, p_name: wname,
             p_writing_id: w.id,
             p_kind: kind,
             p_content: content,
@@ -4294,7 +4459,7 @@ async function openEditWriting(w) {
             p_book_id: $('#e-book', wrap).value || null,
             p_book_title: '',
             p_topic: kind === '글쓰기' ? topic : '',
-          }));
+          });
           close();
           toast(kind === '글쓰기' && r && r.version > 1 ? `${verLabel(r.version)}으로 저장했어요` : '고쳤어요');
           render();
@@ -4331,23 +4496,52 @@ async function viewStudentQuizzes() {
 }
 
 /* ---------- 학생: 내 문집 ---------- */
-async function viewStudentAnthology() {
+async function viewStudentAnthology(query) {
   renderTopbar('anthology');
   const st = store.student;
-  const list = await rpc('my_writings', sargs());
-  const myBooks = groupByBook(list);
+  const entries = studentEntries();
+  const multi = entries.length > 1;
+  let scope = (query && query.get('cls')) || 'all';
+  if (scope !== 'all' && !entries.some((e) => e.code === scope)) scope = 'all';
+
+  // 연결된 반마다 내 질문·글을 받아 한 목록으로 합칩니다. (어느 반 글인지 표시)
+  const packs = await Promise.all(entries.map(async (e) => {
+    try {
+      const items = await rpc('my_writings', { p_code: e.code, p_name: e.name });
+      return { entry: e, items: items || [] };
+    } catch (err) {
+      return { entry: e, items: [], err };
+    }
+  }));
+  const merged = [];
+  packs.forEach((p) => {
+    p.items.forEach((w) => merged.push(Object.assign({}, w, {
+      _code: p.entry.code, _name: p.entry.name, class_label: p.entry.nick,
+    })));
+  });
+  const failed = packs.filter((p) => p.err).map((p) => p.entry.nick);
+  const list = scope === 'all' ? merged : merged.filter((w) => w._code === scope);
+  const scopeEntry = entries.find((e) => e.code === scope);
+  const scopeNick = scopeEntry ? scopeEntry.nick : '전체 반';
+
   $('#view').innerHTML = `
     <h1 style="margin-bottom:4px">내 문집</h1>
-    <p class="small muted" style="margin-bottom:16px">${esc(st.name)} 님이 남긴 질문과 글만 모았어요. 다른 친구의 글은 보이지 않아요.</p>
+    <p class="small muted" style="margin-bottom:14px">${esc(st.name)} 님이 남긴 질문과 글만 모았어요. 다른 친구의 글은 보이지 않아요.</p>
+
+    ${multi ? `<div class="chips" id="sa-scope" style="margin-bottom:12px">
+      <button type="button" class="chip ${scope === 'all' ? 'on' : ''}" data-sascope="all">📚 전체 반 모아보기</button>
+      ${entries.map((e) => `<button type="button" class="chip ${scope === e.code ? 'on' : ''}" data-sascope="${esc(e.code)}">${esc(e.nick)}만</button>`).join('')}
+    </div>` : ''}
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="spread">
         <div>
           <b>내 질문·글 ${list.length}편</b>
-          <span class="small muted">· 책 ${myBooks.length}권</span>
+          <span class="small muted">· 책 ${groupByBook(list).length}권${multi ? ` · ${esc(scope === 'all' ? `연결된 반 ${entries.length}개` : scopeNick + ' 반')}` : ''}</span>
         </div>
         <a class="btn sm" href="#/student/write">+ 질문·글쓰기</a>
       </div>
+      ${failed.length ? `<p class="tiny muted" style="margin:8px 0 0">${esc(failed.join(' · '))} 반 글을 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</p>` : ''}
     </div>
 
     <div class="spread wrap" style="margin-bottom:10px;gap:8px">
@@ -4361,6 +4555,9 @@ async function viewStudentAnthology() {
 
     <div class="card" style="margin-top:20px">
       <h3 style="margin-bottom:8px">책으로 만들기</h3>
+      <p class="tiny muted" style="margin:-2px 0 10px">${multi
+        ? (scope === 'all' ? '지금은 연결된 모든 반의 글을 한 문집으로 묶습니다.' : `${esc(scopeNick)} 반 글만 묶습니다.`)
+        : ''}</p>
       <div class="formline">
         <label class="field"><span>시작일 (선택)</span><input type="date" id="sa-from"></label>
         <label class="field"><span>끝일 (선택)</span><input type="date" id="sa-to"></label>
@@ -4401,7 +4598,9 @@ async function viewStudentAnthology() {
       root.innerHTML = `<div class="card empty"><span class="ico">🕊️</span>${list.length ? esc(year) + '년에 남긴 질문·글이 없어요.' : '아직 남긴 질문·글이 없어요. 첫 글을 남겨 볼까요?'}</div>`;
       return;
     }
-    root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, !expanded.has(b.key), { deletable: true, onlyMine: true, editable: true })).join('');
+    root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, !expanded.has(b.key), {
+      deletable: true, onlyMine: true, editable: true, showClass: multi && scope === 'all',
+    })).join('');
     $$('[data-bk]', root).forEach((btn) => btn.addEventListener('click', () => {
       const key = myBooks[Number(btn.dataset.bk)].key;
       if (expanded.has(key)) expanded.delete(key); else expanded.add(key);
@@ -4411,24 +4610,58 @@ async function viewStudentAnthology() {
       openEditWriting(list.find((w) => w.id === b.dataset.edit));
     }));
     $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
+      const w = list.find((x) => x.id === b.dataset.del);
       if (!confirm('내 글을 지울까요?')) return;
-      try { await rpc('student_delete', sargs({ p_writing_id: b.dataset.del })); toast('지웠어요'); render(); }
-      catch (e) { toast(e.message, 'err'); }
+      try {
+        await rpc('student_delete', {
+          p_code: (w && w._code) || st.code, p_name: (w && w._name) || st.name,
+          p_writing_id: b.dataset.del,
+        });
+        toast('지웠어요'); render();
+      } catch (e) { toast(e.message, 'err'); }
     }));
   };
   $$('[data-sasort]').forEach((b) => b.addEventListener('click', () => {
     dateSortDir = b.dataset.sasort === 'asc' ? 'asc' : 'desc';
     drawList();
   }));
+  $$('[data-sascope]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.sascope === scope) return;
+    const target = '#/student/anthology' + (b.dataset.sascope === 'all' ? '' : '?cls=' + encodeURIComponent(b.dataset.sascope));
+    if (location.hash === target) render(); else location.hash = target;
+  }));
   drawYears(); drawList();
 
   const load = async () => {
-    const data = await rpc('student_anthology', {
-      p_code: st.code, p_name: st.name,
-      p_from: $('#sa-from').value || null, p_to: $('#sa-to').value || null,
-    });
-    data.title = $('#sa-title').value.trim() || `${st.name}의 문집`;
-    return data;
+    const from = $('#sa-from').value || null;
+    const to = $('#sa-to').value || null;
+    const title = $('#sa-title').value.trim() || `${st.name}의 문집`;
+    const chosen = scope === 'all' ? entries : entries.filter((e) => e.code === scope);
+    if (chosen.length === 1) {
+      const data = await rpc('student_anthology', {
+        p_code: chosen[0].code, p_name: chosen[0].name, p_from: from, p_to: to,
+      });
+      data.title = title;
+      return data;
+    }
+    // 여러 반: 반마다 받아 한 문집으로 합칩니다.
+    const datas = await Promise.all(chosen.map((e) => rpc('student_anthology', {
+      p_code: e.code, p_name: e.name, p_from: from, p_to: to,
+    })));
+    const all = [];
+    datas.forEach((d) => (d.entries || []).forEach((e) => all.push(e)));
+    all.sort((a, b) => String(a.book_title || '').localeCompare(String(b.book_title || ''), 'ko')
+      || String(a.d || '').localeCompare(String(b.d || '')));
+    const teachers = Array.from(new Set(datas.map((d) => d.teacher).filter(Boolean)));
+    return {
+      title,
+      class: { id: '', name: chosen.map((e) => e.nick).join(' · '), description: '', schedule: '' },
+      teacher: teachers.join(' · '),
+      from, to,
+      count: all.length,
+      students: [],
+      entries: all,
+    };
   };
 
   $('#sa-preview').addEventListener('click', async () => {
@@ -4480,6 +4713,7 @@ async function viewStudentWrite(query) {
     <a href="#/student" class="small muted">← 우리 반</a>
     <h1 style="margin:8px 0 4px">질문 · 글쓰기</h1>
     <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 여러 개를 한 번에 써도 돼요.</p>
+    ${studentEntries().length > 1 ? `<p class="small" style="margin:-8px 0 16px"><span class="tag cls">${esc(classNick(st.info && st.info.class_name))}</span> 반에 남겨요. 다른 반에 쓰려면 맨 위 <b>내 반</b>에서 바꿔 주세요.</p>` : ''}
     <form class="card" id="w-form">
       <div id="b-chosen" class="hide" style="margin-bottom:16px"></div>
       <div id="b-chooser">

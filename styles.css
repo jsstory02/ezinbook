@@ -77,6 +77,25 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
 .topnav a.on{background:var(--navy); color:#fff}
 .who{font-size:13px; color:var(--muted); margin-left:6px}
 
+/* ---------- 학생 '내 반' 띠 (연결된 반 전환) ---------- */
+.classbar{background:rgba(247,242,231,.96); border-bottom:1px solid var(--line)}
+.classbar-in{
+  max-width:1120px; margin:0 auto; padding:7px 18px;
+  display:flex; align-items:center; gap:8px; overflow-x:auto; scrollbar-width:none;
+}
+.classbar-in::-webkit-scrollbar{display:none}
+.cb-label{font-size:12px; color:var(--muted); flex:none; letter-spacing:.02em}
+.cb-chips{display:flex; gap:6px; flex:none}
+.cb-chip{
+  border:1px solid var(--line); background:var(--paper); color:var(--navy-2);
+  padding:5px 12px; border-radius:999px; font-size:13.5px; white-space:nowrap;
+  min-height:30px; line-height:1.3;
+}
+.cb-chip b{color:var(--gold); font-weight:700; margin-right:1px}
+.cb-chip.on{background:var(--navy); color:#fff; border-color:var(--navy)}
+.cb-chip.add{color:var(--gold); border-style:dashed; background:transparent}
+.tag.cls{background:#EFEAF7; color:#5B4A7A}
+
 /* ---------- buttons ---------- */
 .btn{
   display:inline-flex; align-items:center; justify-content:center; gap:7px;
