@@ -281,7 +281,7 @@ function openFullscreenWriter(ta, info) {
         ${opt.sub ? `<div class="fsw-sub">${esc(opt.sub)}</div>` : ''}
       </div>
       <span class="fsw-count">0자</span>
-      <button type="button" class="btn primary fsw-close" data-fsw-close aria-label="전체화면 닫기">✓<span class="lbl"> 전체화면 닫기</span></button>
+      <button type="button" class="btn primary fsw-close" data-fsw-close aria-label="전체화면 닫기">✓<span class="lbl"> 전체화면 닫기</span><span class="lbl-s"> 닫기</span></button>
     </div>
     <div class="fsw-body">
       <textarea spellcheck="false" placeholder="${esc(ta.getAttribute('placeholder') || '')}"></textarea>
@@ -5230,9 +5230,10 @@ async function viewStudentWrite(query) {
         const page = $('[data-f="page"]', b) ? $('[data-f="page"]', b).value.trim() : '';
         const topic = $('[data-f="topic"]', b) ? $('[data-f="topic"]', b).value.trim() : '';
         const pb = books.find((x) => String(x.id) === String(picked));
+        const kindLabel = m === '질문' ? '오늘의 질문' : '오늘의 글쓰기';
         openFullscreenWriter(ta, {
-          title: pb ? `《${pb.title}》` : (picked ? '오늘 읽은 책' : '책을 아직 고르지 않았어요'),
-          sub: [m === '질문' ? '오늘의 질문' : '오늘의 글쓰기',
+          title: pb ? `《${pb.title}》` : kindLabel,
+          sub: [pb ? kindLabel : '책을 아직 고르지 않았어요',
             m === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기 주제 없음'),
             date ? fmtLong(date) : ''].filter(Boolean).join(' · '),
         });
