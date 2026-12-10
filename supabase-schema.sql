@@ -1242,9 +1242,9 @@ set search_path = public as $$
 declare t public.teachers; w public.writings;
 begin
   t := public.t_check(p_name, p_code);
-  select w.* into w
-    from public.writings w join public.classes c on c.id = w.class_id
-   where w.id = p_writing_id and c.teacher_id = t.id;
+  select x.* into w
+    from public.writings x join public.classes c on c.id = x.class_id
+   where x.id = p_writing_id and c.teacher_id = t.id;
   if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
   if w.kind <> '글쓰기' then
     raise exception '선생님 코멘트는 글쓰기에만 남길 수 있어요.' using errcode='P0001';
@@ -1264,8 +1264,8 @@ set search_path = public as $$
 declare t public.teachers; w public.writings;
 begin
   t := public.t_check(p_name, p_code);
-  select w.* into w from public.writings w join public.classes c on c.id = w.class_id
-   where w.id = p_writing_id and c.teacher_id = t.id;
+  select x.* into w from public.writings x join public.classes c on c.id = x.class_id
+   where x.id = p_writing_id and c.teacher_id = t.id;
   if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
   return json_build_object(
     'version', w.version, 'topic', coalesce(w.topic,''), 'content', w.content,
@@ -3340,9 +3340,9 @@ declare t public.teachers; w public.writings;
         nc text; nh jsonb;
 begin
   t := public.t_check(p_name, p_code);
-  select w.* into w
-    from public.writings w join public.classes c on c.id = w.class_id
-   where w.id = p_writing_id and c.teacher_id = t.id;
+  select x.* into w
+    from public.writings x join public.classes c on c.id = x.class_id
+   where x.id = p_writing_id and c.teacher_id = t.id;
   if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
   if w.kind <> '글쓰기' then
     raise exception '선생님 코멘트는 글쓰기에만 남길 수 있어요.' using errcode='P0001';
@@ -3375,8 +3375,8 @@ set search_path = public as $$
 declare t public.teachers; w public.writings;
 begin
   t := public.t_check(p_name, p_code);
-  select w.* into w from public.writings w join public.classes c on c.id = w.class_id
-   where w.id = p_writing_id and c.teacher_id = t.id;
+  select x.* into w from public.writings x join public.classes c on c.id = x.class_id
+   where x.id = p_writing_id and c.teacher_id = t.id;
   if w.id is null then raise exception '글을 찾을 수 없습니다.' using errcode='P0001'; end if;
   return json_build_object(
     'id', w.id,
