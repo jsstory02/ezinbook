@@ -5049,11 +5049,14 @@ function bookTocHTML(data, opts) {
 function previewHtml(data) {
   const groups = groupEntries(data);
   const books = anthologyBooks(data);
+  /* '교사 질문'은 학생 수에 넣지 않고 따로 보여 줍니다. */
+  const teacherGroup = groups.find((g) => g.name === TEACHER_WRITER);
+  const studentCount = groups.filter((g) => g.name !== TEACHER_WRITER).length;
   return `
     <div class="card">
       <div class="spread" style="margin-bottom:10px">
         <h3>${esc(data.title || data.class.name + ' 문집')}</h3>
-        <span class="tag gold">${data.count}편 · ${groups.length}명 · 책 ${books.filter((b) => b.entries.length).length}권</span>
+        <span class="tag gold">${data.count}편 · 학생 ${studentCount}명${teacherGroup ? ` · 교사 질문 ${teacherGroup.entries.length}편` : ''} · 책 ${books.filter((b) => b.entries.length).length}권</span>
       </div>
       <div class="small muted" style="margin-bottom:14px">
         ${esc(data.class.name)} · ${esc(data.teacher)} 선생님
