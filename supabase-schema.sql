@@ -3791,3 +3791,110 @@ begin
 end $$;
 
 grant execute on function public.books_reorder(text, text, uuid[]) to anon, authenticated;
+
+-- ============================================================
+-- 2026-12-11 (1) 13가지 개선 — 한국사 공용 목록·목록 공개·교사 질문·글쓰기 주제
+-- ============================================================
+
+
+-- ---------- 1. 한국사: 기본 공용 목록 ----------
+update public.books b
+   set owner_teacher_id = null,
+       is_shared = false,
+       source = 'common'
+  from public.teachers t
+ where t.name = '이지영'
+   and b.owner_teacher_id = t.id
+   and b.stage = '한국사';
+
+delete from public.teacher_lists l
+ using public.teachers t
+ where t.id = l.teacher_id
+   and t.name = '이지영'
+   and l.name = '한국사';
+
+-- 공용 책 순서(seq)를 1..n 으로 정리
+with x as (
+  select b.id, row_number() over (order by b.seq nulls last, b.title) as rn
+    from public.books b
+   where b.stage = '한국사' and b.owner_teacher_id is null
+)
+update public.books b
+   set seq = x.rn
+  from x
+ where b.id = x.id;
+
+-- ---------- 2. 우리고전 · 지정도서 외 · 시리즈 도서: 공개(오픈) 목록 ----------
+update public.teacher_lists l
+   set is_shared = true
+  from public.teachers t
+ where t.id = l.teacher_id
+   and t.name = '이지영'
+   and l.name in ('우리고전', '지정도서 외', '시리즈 도서', '목록외도서', '시리즈');
+
+update public.books b
+   set is_shared = true
+  from public.teachers t
+ where t.id = b.owner_teacher_id
+   and t.name = '이지영'
+   and b.stage in ('우리고전', '지정도서 외', '시리즈 도서', '목록외도서', '시리즈');
+
+-- ---------- 3. '공통' → '교사 질문' (글은 그대로 보존) ----------
+update public.writings
+   set student_name = '교사 질문'
+ where btrim(student_name) = '공통';
+
+delete from public.students s
+ where btrim(s.name) = '공통';
+
+-- 학생 이름으로 '공통'·'교사 질문'을 다시 만들지 못하게 (명단 추가·학생 입장·이름 수정 모두)
+create or replace function public._guard_student_name()
+returns trigger language plpgsql as $$
+begin
+  new.name := btrim(new.name);
+  if new.name in ('공통', '교사 질문') then
+    raise exception '이 이름은 학생 이름으로 쓸 수 없어요.' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists students_name_guard on public.students;
+create trigger students_name_guard
+  before insert or update of name on public.students
+  for each row execute function public._guard_student_name();
+
+-- ---------- 4. 글쓰기 주제: 반별로 저장·수정 ----------
+create or replace function public.teacher_book_topic(p_name text, p_code text,
+    p_class_book_id uuid, p_topic text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; cur public.class_books;
+begin
+  t := public.t_check(p_name, p_code);
+  select cb.* into cur
+    from public.class_books cb
+    join public.classes c on c.id = cb.class_id
+   where cb.id = p_class_book_id and c.teacher_id = t.id;
+  if cur.id is null then
+    raise exception '책을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  update public.class_books
+     set writing_topic = coalesce(p_topic, '')
+   where id = p_class_book_id;
+  return json_build_object('ok', true, 'id', p_class_book_id,
+    'writing_topic', coalesce(p_topic, ''));
+end $$;
+
+grant execute on function public.teacher_book_topic(text, text, uuid, text) to anon, authenticated;
+
+-- ---------- 확인용 ----------
+-- select stage, owner_teacher_id, is_shared, count(*) from public.books
+--  where stage in ('한국사','우리고전','지정도서 외','시리즈 도서') group by 1,2,3 order by 1;
+-- select name, is_shared, (select count(*) from public.books b
+--          join public.teachers t2 on t2.id = l.teacher_id
+--         where b.owner_teacher_id = l.teacher_id and b.stage = l.name) as books
+--   from public.teacher_lists l join public.teachers t on t.id = l.teacher_id
+--  where t.name = '이지영' order by seq;
+-- select student_name, count(*) from public.writings where student_name in ('공통','교사 질문') group by 1;
+-- select name from public.students where name = '공통';
+

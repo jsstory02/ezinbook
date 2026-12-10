@@ -31,7 +31,16 @@ const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', 
 /* 새싹·나무·열매는 공용 목록(owner 없음)과 내가 추가·고친 책(owner = 나)을
    한 칩 안에 함께 보여 준다. 예전에는 owner 가 달라 '새싹 42'와 '🔒 새싹 2'로
    칩이 갈라져, 내가 옮긴 책이 새싹 칩에서 안 보이는 일이 있었다. */
-const MERGED_STAGES = ['새싹', '나무', '열매'];
+/* 한국사도 2026-12-11부터 대표 선생님 개인 목록이 아니라 새싹·나무·열매와 같은
+   기본 공용 목록입니다. (DB: books.owner_teacher_id = null, teacher_lists 행 없음) */
+const MERGED_STAGES = ['새싹', '나무', '열매', '한국사'];
+/* 학생 명단에 없는 이름 — 선생님이 함께 남긴 질문의 작성자 표시.
+   '공통'은 예전 이름이라 화면·명단 어디에도 새로 쓰지 않습니다. */
+const TEACHER_WRITER = '교사 질문';
+const NON_STUDENT_NAMES = ['공통', TEACHER_WRITER];
+function isNonStudentName(n) {
+  return NON_STUDENT_NAMES.indexOf(String(n || '').trim()) >= 0;
+}
 
 /* 목록(단계) 순서 — 선생님이 '⇅ 목록 순서'에서 바꾼 순서(teachers.list_order).
    비어 있으면 예전처럼 새싹·나무·열매·우리고전·한국사·목록외도서 순서입니다. */
@@ -1205,10 +1214,25 @@ function groupByDate(list) {
     map.get(k).items.push(w);
   });
   const arr = Array.from(map.values());
-  arr.forEach((g) => g.items.sort((a, b) =>
-    (dateSortDir === 'asc' ? 1 : -1) * String(a.created_at || '').localeCompare(String(b.created_at || ''))
-    || String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')));
+  /* 그날 모인 질문은 책 쪽수 순서대로 — 날짜를 눌러 펼치면 페이지 순서대로 읽힙니다.
+     쪽수가 없는 글(글쓰기)은 뒤에 두고, 같은 쪽수면 이름·쓴 시각 순서입니다. */
+  arr.forEach((g) => g.items.sort((a, b) => {
+    const pa = pageNumOf(a), pb = pageNumOf(b);
+    if (pa !== pb) {
+      if (pa === null) return 1;
+      if (pb === null) return -1;
+      return pa - pb;
+    }
+    return String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')
+      || String(a.created_at || '').localeCompare(String(b.created_at || ''));
+  }));
   return arr.sort((a, b) => cmpDateText(a.date, b.date, dateSortDir));
+}
+/* '12', '12-15쪽', 'p.12~15' 같은 쪽수에서 첫 숫자만 뽑아 정렬에 씁니다. */
+function pageNumOf(w) {
+  if (!w || String(w.kind || '') === '글쓰기') return null;
+  const m = String(w.page || '').match(/(\d+)/);
+  return m ? Number(m[1]) : null;
 }
 
 /* 질문·글 한 편(item) 모양 — 날짜별·학생별 보기에서 함께 씁니다. */
@@ -1430,7 +1454,8 @@ async function classBooks(body, cls) {
         </label>
         <div class="bk-sug hide" id="bk-sug"></div>
         <div class="row wrap" style="gap:8px;align-items:center;margin:-2px 0 10px">
-          <button type="button" class="btn sm gold" id="bk-bs-open">🔍 인터넷 서점에서 표지·정보 찾기</button>
+          <button type="button" class="btn sm gold" id="bk-browse">📚 앱의 목록에서 찾기</button>
+          <button type="button" class="btn sm ghost" id="bk-bs-open">🔍 인터넷 서점에서 표지·정보 찾기</button>
           <span class="tiny muted" id="bk-link-state"></span>
         </div>
         <div class="bk-bs hide" id="bk-bs">
@@ -1538,6 +1563,18 @@ async function classBooks(body, cls) {
             toast('도서 목록의 책을 골랐어요');
           }));
         };
+
+        /* 앱의 다른 목록(다른 선생님 공유 포함)에서 책 고르기 */
+        $('#bk-browse', wrap).addEventListener('click', () => openListBrowse({
+          mode: 'pick',
+          onPick(c) {
+            state.bookId = c.id;
+            state.picked = null;
+            fillFrom({ title: c.title, author: c.author, publisher: c.publisher, cover: c.cover_url || '' });
+            markLink();
+            toast('도서 목록의 책을 골랐어요');
+          },
+        }));
 
         titleEl.addEventListener('input', () => {
           state.bookId = null;
@@ -1692,20 +1729,36 @@ async function classBooks(body, cls) {
 
   body.innerHTML = `
     <div class="card tight" style="margin-bottom:14px">
-      <div class="spread">
+      <div class="spread wrap" style="gap:8px">
         <div>
           <b>이 반이 읽은 책 <span id="rb-count">${list.length}</span>권</b>
-          <span class="small muted" style="display:block">책을 누르면 도서 정보(질문·글·퀴즈·수업 자료)로 이동해요.</span>
+          <span class="small muted" style="display:block">책을 누르면 도서 정보로 가고, 그 안에서 <b>읽은 날짜 수정·빼기·글쓰기 주제</b>를 할 수 있어요.</span>
         </div>
         <button class="btn sm gold" id="bk-add">＋ 책 추가</button>
       </div>
       <div class="chips" id="rb-years" style="margin:10px 0 0"></div>
+      <div class="row wrap" style="gap:8px;align-items:center;margin-top:10px">
+        <div class="chips" id="rb-view" style="margin:0">
+          <button type="button" class="chip on" data-rbview="card">🖼 크게 보기</button>
+          <button type="button" class="chip" data-rbview="list">☰ 작게 보기</button>
+        </div>
+        <span class="small muted" style="margin-left:auto">날짜</span>
+        <div class="chips" id="rb-sort" style="margin:0">
+          <button type="button" class="chip on" data-rbsort="desc">↓ 최근 책부터</button>
+          <button type="button" class="chip" data-rbsort="asc">↑ 먼저 읽은 책부터</button>
+        </div>
+      </div>
     </div>
-    <div id="rb-list"></div>`;
+    <div class="grid books" id="rb-grid"></div>
+    <div id="rb-list" class="hide"></div>`;
 
   const years = Array.from(new Set(list.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
   let year = 'all';
+  /* 크게 보기(표지 카드) / 작게 보기(한 줄 목록), 날짜 오름·내림차순.
+     '전체'의 기본은 가장 최근에 읽은 책부터(내림차순)입니다. */
+  let view = 'card';
+  let sortDir = 'desc';
 
   /* 책 행을 누를 때 갈 곳 — 도서 목록의 책으로 연결돼 있으면 도서 정보로,
      연결이 없는 책(제목만 등록)은 제목으로 도서 목록에서 찾아 보고,
@@ -1722,30 +1775,76 @@ async function classBooks(body, cls) {
       toBook: id
         ? `#/teacher/catalog/${id}?class=${cls.id}`
         : `#/teacher/class/${cls.id}?tab=writings&bookTitle=${encodeURIComponent(b.title || '')}&group=date`,
-      toWritings: id
-        ? `#/teacher/class/${cls.id}?tab=writings&book=${id}&group=date`
-        : `#/teacher/class/${cls.id}?tab=writings&bookTitle=${encodeURIComponent(b.title || '')}&group=date`,
     };
+  };
+  const dayOf = (b) => String(b.read_on || '').slice(0, 10);
+  const sortedBooks = (arr) => arr.slice().sort((a, b) => {
+    const da = dayOf(a), db = dayOf(b);
+    if (!da && !db) return String(a.title || '').localeCompare(String(b.title || ''), 'ko');
+    if (!da) return 1;
+    if (!db) return -1;
+    return sortDir === 'asc' ? da.localeCompare(db) : db.localeCompare(da);
+  });
+
+  const bindYears = (root) => {
+    $$('[data-year]', root).forEach((btn) => btn.addEventListener('click', () => {
+      year = btn.dataset.year;
+      drawYears(); drawList();
+    }));
+  };
+  const drawYears = () => {
+    const box = $('#rb-years', body);
+    if (!box) return;
+    const opts = ['all'].concat(years);
+    box.innerHTML = opts.map((y) => `<button type="button" class="chip ${year === y ? 'on' : ''}" data-year="${y}">${y === 'all' ? '전체' : y + '년'}</button>`).join('');
+    bindYears(box);
   };
 
   const drawList = () => {
-    const shown = year === 'all' ? list : list.filter((b) => String(b.read_on || '').slice(0, 4) === year);
+    const shown = sortedBooks(year === 'all' ? list : list.filter((b) => String(b.read_on || '').slice(0, 4) === year));
     const cnt = $('#rb-count', body);
     if (cnt) cnt.textContent = shown.length;
+    $$('#rb-view [data-rbview]', body).forEach((x) => x.classList.toggle('on', x.dataset.rbview === view));
+    $$('#rb-sort [data-rbsort]', body).forEach((x) => x.classList.toggle('on', x.dataset.rbsort === sortDir));
+    const grid = $('#rb-grid', body);
     const root = $('#rb-list', body);
-    if (!root) return;
+    if (!grid || !root) return;
+    grid.classList.toggle('hide', view === 'list' || !shown.length);
+    root.classList.toggle('hide', view !== 'list' || !shown.length);
     if (!list.length) {
+      grid.classList.add('hide');
+      root.classList.remove('hide');
       root.innerHTML = `<div class="card empty"><span class="ico">📚</span>아직 이 반의 읽은 책 목록이 없어요.</div>`;
       return;
     }
     if (!shown.length) {
+      grid.classList.add('hide');
+      root.classList.remove('hide');
       root.innerHTML = `<div class="card empty"><span class="ico">🗓️</span>${esc(year)}년에 읽은 책이 없어요. <button type="button" class="linkbtn small" data-year="all">전체 보기</button></div>`;
       bindYears(root);
       return;
     }
+
+    /* 크게 보기 — 표지 카드 */
+    grid.innerHTML = shown.map((b) => {
+      const toBook = bookLinkOf(b).toBook;
+      return `
+        <a class="bookcard" href="${toBook}" title="${esc(b.title)} 도서 정보">
+          <div class="cover">${b.cover_url
+            ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지" loading="lazy">`
+            : `<span class="ph">${esc(b.title)}</span>`}</div>
+          <div class="meta">
+            <span class="t">${esc(b.title)}</span>
+            <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+            ${b.read_on ? `<span class="row" style="gap:4px;align-self:flex-start"><span class="tag gold">${fmtDate(b.read_on)}</span></span>` : ''}
+            ${b.writing_topic ? `<span class="rb-topic">✍️ ${esc(b.writing_topic)}</span>` : ''}
+          </div>
+        </a>`;
+    }).join('');
+
+    /* 작게 보기 — 한 줄 목록 (수정·빼기 단추는 책 안에서) */
     root.innerHTML = `<div class="stack">${shown.map((b, i) => {
-      const link = bookLinkOf(b);
-      const toBook = link.toBook;
+      const toBook = bookLinkOf(b).toBook;
       return `
         <div class="rb-row">
           <span class="wnum">${i + 1}</span>
@@ -1754,51 +1853,20 @@ async function classBooks(body, cls) {
             <b class="rb-title">${esc(b.title)}</b>
             <span class="rb-sub">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span>
             ${b.writing_topic ? `<span class="rb-topic">✍️ ${esc(b.writing_topic)}</span>` : ''}
-            ${b.note ? `<span class="rb-sub">${esc(b.note)}</span>` : ''}
           </a>
           <span class="rb-date small muted">${b.read_on ? fmtDate(b.read_on) : ''}</span>
-          <span class="rb-actions">
-            <button class="btn sm ghost" data-bkup="${b.id}" title="위로">▲</button>
-            <button class="btn sm ghost" data-bkdown="${b.id}" title="아래로">▼</button>
-            <button class="btn sm ghost" data-bkedit="${b.id}" title="수정">수정</button>
-            <button class="btn sm ghost" data-bkdel="${b.id}" title="목록에서 빼기" style="color:var(--rose)">빼기</button>
-            ${link.id ? `<a class="btn sm ghost" href="${link.toWritings}" title="이 책의 질문·글 바로 보기">질문·글</a>` : ''}
-          </span>
         </div>`;
     }).join('')}</div>`;
-
-    $$('[data-bkedit]', root).forEach((btn) => btn.addEventListener('click', () => {
-      const b = list.find((x) => String(x.id) === btn.dataset.bkedit);
-      if (b) bookModal(b);
-    }));
-    $$('[data-bkup]', root).forEach((btn) => btn.addEventListener('click', async () => {
-      try { await rpc('teacher_book_move', targs({ p_class_book_id: btn.dataset.bkup, p_dir: -1 })); render(); }
-      catch (e) { toast(e.message, 'err'); }
-    }));
-    $$('[data-bkdown]', root).forEach((btn) => btn.addEventListener('click', async () => {
-      try { await rpc('teacher_book_move', targs({ p_class_book_id: btn.dataset.bkdown, p_dir: 1 })); render(); }
-      catch (e) { toast(e.message, 'err'); }
-    }));
-    $$('[data-bkdel]', root).forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm('이 책을 읽은 책 목록에서 뺄까요? (학생이 남긴 글은 그대로 남습니다)')) return;
-      try { await rpc('teacher_book_delete', targs({ p_class_book_id: btn.dataset.bkdel })); toast('뺐어요'); render(); }
-      catch (e) { toast(e.message, 'err'); }
-    }));
   };
 
-  const drawYears = () => {
-    const box = $('#rb-years', body);
-    if (!box) return;
-    const opts = ['all'].concat(years);
-    box.innerHTML = opts.map((y) => `<button type="button" class="chip ${year === y ? 'on' : ''}" data-year="${y}">${y === 'all' ? '전체' : y + '년'}</button>`).join('');
-    bindYears(box);
-  };
-  const bindYears = (root) => {
-    $$('[data-year]', root).forEach((btn) => btn.addEventListener('click', () => {
-      year = btn.dataset.year;
-      drawYears(); drawList();
-    }));
-  };
+  $$('#rb-view [data-rbview]', body).forEach((btn) => btn.addEventListener('click', () => {
+    view = btn.dataset.rbview === 'list' ? 'list' : 'card';
+    drawList();
+  }));
+  $$('#rb-sort [data-rbsort]', body).forEach((btn) => btn.addEventListener('click', () => {
+    sortDir = btn.dataset.rbsort === 'asc' ? 'asc' : 'desc';
+    drawList();
+  }));
 
   drawYears(); drawList();
 
@@ -1812,10 +1880,13 @@ async function classWritings(body, cls, query) {
     rpc('class_roster', targs({ p_class_id: cls.id })),
   ]);
   /* 명단에서 빠진 이전 학생(유은 등)도 그동안 남긴 질문·글은 계속 볼 수 있게
-     필터에 이름을 남긴다. 명단 순서 다음에 이전 학생을 가나다순으로 붙인다. */
+     필터에 이름을 남긴다. 명단 순서 다음에 이전 학생을 가나다순으로 붙인다.
+     단 '공통'·'교사 질문'은 학생이 아니라 선생님이 남긴 질문이므로
+     학생 목록·학생 수·필터의 학생 항목에서는 뺀다. */
   const rosterNames = roster.map((r) => r.name);
+  const hasTeacherWritings = writings.some((w) => w.student_name === TEACHER_WRITER);
   const formerStudents = Array.from(new Set(writings.map((w) => w.student_name).filter(Boolean)))
-    .filter((n) => rosterNames.indexOf(n) < 0)
+    .filter((n) => rosterNames.indexOf(n) < 0 && !isNonStudentName(n))
     .sort((a, b) => a.localeCompare(b, 'ko'));
   const students = rosterNames.concat(formerStudents);
   const bookNames = Array.from(new Set(writings.map((w) => w.book_title).filter(Boolean)))
@@ -1851,6 +1922,7 @@ async function classWritings(body, cls, query) {
           <option value="">모든 학생</option>
           ${rosterNames.map((s) => `<option ${s === filterState.student ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           ${formerStudents.map((s) => `<option value="${esc(s)}" ${s === filterState.student ? 'selected' : ''}>${esc(s)} (이전 학생)</option>`).join('')}
+          ${hasTeacherWritings ? `<option value="${TEACHER_WRITER}" ${filterState.student === TEACHER_WRITER ? 'selected' : ''}>✍️ 교사 질문 (선생님)</option>` : ''}
         </select>
         <select id="f-kind" style="flex:1;min-width:110px">
           <option value="">질문+글쓰기</option><option>질문</option><option>글쓰기</option>
@@ -1888,7 +1960,7 @@ async function classWritings(body, cls, query) {
     const box = $('#f-onfilter', body);
     if (!box) return;
     box.innerHTML = [
-      filterState.student ? `<span class="fchip">학생 <b>${esc(filterState.student)}</b><button type="button" data-clear="student" title="해제">✕</button></span>` : '',
+      filterState.student ? `<span class="fchip">${isNonStudentName(filterState.student) ? '✍️' : '학생'} <b>${esc(filterState.student)}</b><button type="button" data-clear="student" title="해제">✕</button></span>` : '',
       filterState.book ? `<span class="fchip">책 <b>${esc(filterState.book)}</b><button type="button" data-clear="book" title="해제">✕</button></span>` : '',
       filterState.year ? `<span class="fchip">${esc(filterState.year)}년 <button type="button" data-clear="year" title="해제">✕</button></span>` : '',
     ].join('');
@@ -1957,7 +2029,9 @@ async function classWritings(body, cls, query) {
     if (w.book_id && !seen.has(String(w.book_id))) opts.push({ id: w.book_id, title: w.book_title || '지금 책' });
     opts.sort((a, b) => String(a.title).localeCompare(String(b.title), 'ko'));
     const names = students.slice();
-    if (w.student_name && !names.includes(w.student_name)) names.push(w.student_name);
+    if (w.student_name && !names.includes(w.student_name) && !isNonStudentName(w.student_name)) names.push(w.student_name);
+    /* 선생님이 함께 남긴 질문으로 돌리거나 되돌릴 수 있게 맨 뒤에 둔다. */
+    if (w.student_name === TEACHER_WRITER || !names.includes(TEACHER_WRITER)) names.push(TEACHER_WRITER);
     modal(`
       <h2 style="margin-bottom:2px">질문·글 수정</h2>
       <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · ${verLabel(w.version)}</p>
@@ -1966,8 +2040,8 @@ async function classWritings(body, cls, query) {
           <label class="field" style="flex:1;min-width:110px"><span>종류</span>
             <select name="kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option></select>
           </label>
-          <label class="field" style="flex:1;min-width:120px"><span>학생</span>
-            <select name="student">${names.map((n) => `<option ${n === w.student_name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          <label class="field" style="flex:1;min-width:120px"><span>작성자</span>
+            <select name="student">${names.map((n) => `<option value="${esc(n)}" ${n === w.student_name ? 'selected' : ''}>${esc(n)}${n === TEACHER_WRITER ? ' (선생님)' : ''}</option>`).join('')}</select>
           </label>
           <label class="field" style="flex:1;min-width:140px"><span>날짜</span>
             <input type="date" name="date" value="${w.session_date ? String(w.session_date).slice(0, 10) : ''}">
@@ -2321,6 +2395,7 @@ async function classRoster(body, cls) {
     e.preventDefault();
     const inp = e.target.name;
     if (!inp.value.trim()) return;
+    if (isNonStudentName(inp.value.trim())) { toast(`'${inp.value.trim()}'은(는) 학생 이름으로 쓸 수 없어요.`, 'err'); return; }
     try {
       await rpc('student_add', targs({ p_class_id: cls.id, p_student: inp.value.trim() }));
       toast('추가했어요'); render();
@@ -2642,6 +2717,7 @@ async function viewCatalog() {
       <button class="chip${state.stageKey ? '' : ' on'}" data-key="">전체</button>
       ${units.map(chipHtml).join('')}
       <button class="chip ghost-chip" id="add-list" title="내 개인 목록 만들기">＋ 내 목록</button>
+      <button class="chip ghost-chip" id="browse-lists" title="다른 선생님이 공유한 목록까지 둘러보고 내 목록으로 가져오기">🌐 목록 둘러보기</button>
       <button class="chip ghost-chip" id="list-order" title="목록 순서를 내 마음대로 바꾸기">⇅ 목록 순서</button>
     </div>
     <div id="list-tools"></div>
@@ -3016,6 +3092,8 @@ async function viewCatalog() {
     draw();
   }));
   $('#add-list').addEventListener('click', openListCreate);
+  const browseBtn = $('#browse-lists');
+  if (browseBtn) browseBtn.addEventListener('click', () => openListBrowse({ mode: 'copy' }));
   $('#list-order').addEventListener('click', () => openListOrder(units.map((u) => u.stage), myLists));
   const orderBtn = $('#book-order');
   if (orderBtn) orderBtn.addEventListener('click', () => {
@@ -3385,6 +3463,7 @@ function openBookAdd(stageName, opts) {
   modal(`
     <h2 style="margin-bottom:4px">'${esc(stageName)}'에 책 추가</h2>
     <p class="small muted">넣을 책을 적고, 다른 선생님께 어떻게 보일지 골라 주세요.</p>
+    <button type="button" class="btn sm ghost wide" id="ab-browse" style="margin-bottom:8px">📚 앱의 다른 목록에서 책 고르기</button>
     ${bookSearchPanelHTML()}
     <label class="field" style="margin-top:8px"><span>제목</span><input id="ab-title" placeholder="책 제목"></label>
     <div class="row wrap" style="gap:10px">
@@ -3405,6 +3484,19 @@ function openBookAdd(stageName, opts) {
     onMount(wrap, close) {
       setTimeout(() => $('#ab-title', wrap).focus(), 30);
       const mode = bindShareMode(wrap, 'ab-mode', initial);
+      const browse = $('#ab-browse', wrap);
+      if (browse) browse.addEventListener('click', () => openListBrowse({
+        mode: 'pick',
+        onPick(b) {
+          $('#ab-title', wrap).value = b.title || '';
+          $('#ab-author', wrap).value = b.author || '';
+          $('#ab-pub', wrap).value = b.publisher || '';
+          $('#ab-cover', wrap).value = b.cover_url || '';
+          const pg = $('#ab-pages', wrap); if (pg) pg.value = b.pages || '';
+          const gn = $('#ab-genre', wrap); if (gn) gn.value = b.genre || '';
+          toast('앱에 있던 책 정보를 채웠어요');
+        },
+      }));
       bindBookSearch(wrap, (b) => {
         $('#ab-title', wrap).value = b.title || '';
         $('#ab-author', wrap).value = b.author || '';
@@ -3443,6 +3535,185 @@ function addShareToast(md, noteCleared) {
     : md === 'teacher' ? (isListAdmin() ? '전체에 보이게 넣었어요 · 이지영 선생님 이름으로' : '전체에 보이게 넣었어요 · 내 이름으로')
       : '나만 보게 넣었어요';
   return base + (noteCleared ? ' · 공용 책이라 수업 메모는 지웠어요' : '');
+}
+
+/* ---------- 🌐 목록 둘러보기 ----------
+   다른 선생님이 공유한 목록·앱 안의 모든 목록을 한 창에서 열람하고,
+   고른 책을 내 목록으로 가져옵니다(책 정보 복사).
+   pick 모드에서는 고른 책 한 권을 지금 쓰는 입력칸에 채웁니다. */
+async function openListBrowse(opts) {
+  const o = opts || {};
+  const pickMode = o.mode === 'pick';
+  let books = [];
+  let myLists = [];
+  try { books = await loadCatalog(); } catch (e) { books = []; }
+  try { myLists = await rpc('my_lists', targs()); } catch (e) { myLists = []; }
+  const myId = (store.teacher && store.teacher.id)
+    || ((books.find((b) => b.mine) || {}).owner_teacher_id) || null;
+  const nmTitle = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+
+  /* 목록(단계) 단위 — 공용 / 내 목록 / 다른 선생님 공유 */
+  const units = [];
+  const seen = new Set();
+  books.forEach((b) => {
+    const ownerId = b.owner_teacher_id || null;
+    const k = `${ownerId || ''}|${b.stage}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    const mine = !!ownerId && !!myId && String(ownerId) === String(myId);
+    units.push({ key: k, stage: b.stage, ownerId, ownerName: b.owner_name || '', mine, common: !ownerId, shared: !!ownerId && !mine });
+  });
+  myLists.forEach((l) => {
+    const k = `${myId || ''}|${l.name}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    units.push({ key: k, stage: l.name, ownerId: myId, ownerName: (store.teacher && store.teacher.name) || '나', mine: true, common: false, shared: false });
+  });
+  const rank = (u) => (u.common ? 0 : u.mine ? 1 : 2);
+  const orderIdx = (nm) => {
+    const i = listOrderNames().indexOf(nm);
+    if (i >= 0) return i;
+    const j = STAGE_ORDER.indexOf(nm);
+    return j < 0 ? 900 : j;
+  };
+  units.sort((a, b) => rank(a) - rank(b)
+    || orderIdx(a.stage) - orderIdx(b.stage)
+    || String(a.stage).localeCompare(String(b.stage), 'ko')
+    || String(a.ownerName).localeCompare(String(b.ownerName), 'ko'));
+  const unitOf = (b) => `${b.owner_teacher_id || ''}|${b.stage}`;
+  const labelOf = (u) => (u.common ? `📚 ${u.stage}` : u.mine ? `🗂 ${u.stage}` : `🌐 ${u.ownerName} 샘 · ${u.stage}`);
+
+  const state = { unit: '', q: '', picked: new Set() };
+  const targets = myLists.map((l) => ({ name: l.name, shared: !!l.is_shared }));
+
+  const m = modal(`
+    <h2 style="margin-bottom:2px">🌐 목록 둘러보기</h2>
+    <p class="small muted" style="margin-bottom:8px">${pickMode
+      ? '앱에 이미 들어 있는 책을 골라 지금 넣는 책으로 채웁니다.'
+      : '다른 선생님이 공유한 목록까지 모두 볼 수 있어요. 고른 책은 내 목록으로 가져갑니다.'}
+      다른 선생님 목록에서는 <b>책 정보만</b> 보이고 수업 메모·자료·아이들 글은 볼 수 없어요.</p>
+    <div class="chips" id="lb-units" style="margin:0 0 8px;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px"></div>
+    <div class="searchbox" style="margin-bottom:8px"><input id="lb-q" placeholder="제목·지은이·출판사로 찾기" autocomplete="off"></div>
+    <div class="lb-list" id="lb-list"></div>
+    ${pickMode ? '' : `<div class="row wrap" style="gap:8px;align-items:center;margin-top:10px">
+      <b class="small" id="lb-count">0권 선택</b>
+      <span class="small muted">→</span>
+      <select id="lb-target" style="width:auto;min-width:150px;max-width:52vw">
+        <option value="">내 목록 고르기…</option>
+        ${targets.map((t) => `<option value="${esc(t.name)}" ${o.targetStage === t.name ? 'selected' : ''}>${esc(t.name)}${t.shared ? ' (공유 중)' : ''}</option>`).join('')}
+      </select>
+      <button type="button" class="btn primary" id="lb-add" disabled>내 목록에 넣기</button>
+      <button type="button" class="btn ghost" data-close>닫기</button>
+    </div>
+    ${targets.length ? '' : `<p class="tiny muted" style="margin-top:8px">아직 내 목록이 없어요. 도서 목록에서 <b>＋ 내 목록</b>으로 먼저 만들어 주세요.</p>`}`}
+    `, {
+    sheetClass: 'sheet-browse',
+    onMount(wrap, close) {
+      const unitBox = $('#lb-units', wrap);
+      const listBox = $('#lb-list', wrap);
+      const qEl = $('#lb-q', wrap);
+      const target = $('#lb-target', wrap);
+      const addBtn = $('#lb-add', wrap);
+      const countEl = $('#lb-count', wrap);
+
+      const drawUnits = () => {
+        const chip = (key, label, n) => `<button type="button" class="chip${state.unit === key ? ' on' : ''}" data-lbunit="${esc(key)}" style="flex:none">${label} <span class="tiny muted">${n}</span></button>`;
+        unitBox.innerHTML = chip('', '전체', books.length)
+          + units.map((u) => chip(u.key, esc(labelOf(u)), books.filter((b) => unitOf(b) === u.key).length)).join('');
+        $$('[data-lbunit]', unitBox).forEach((b) => b.addEventListener('click', () => {
+          state.unit = b.dataset.lbunit;
+          drawUnits(); drawList();
+        }));
+      };
+
+      const shownBooks = () => books.filter((b) => {
+        if (state.unit && unitOf(b) !== state.unit) return false;
+        if (!state.q) return true;
+        const q = state.q.toLowerCase();
+        return (b.title || '').toLowerCase().includes(q) || (b.author || '').toLowerCase().includes(q)
+          || (b.publisher || '').toLowerCase().includes(q);
+      });
+
+      const paintCount = () => {
+        if (countEl) countEl.textContent = `${state.picked.size}권 선택`;
+        if (addBtn) addBtn.disabled = !state.picked.size || !(target && target.value);
+      };
+
+      const drawList = () => {
+        const list = shownBooks();
+        if (!list.length) {
+          listBox.innerHTML = '<div class="small muted" style="padding:10px 2px">찾는 책이 없어요.</div>';
+          return;
+        }
+        listBox.innerHTML = list.map((b) => {
+          const u = units.find((x) => x.key === unitOf(b)) || { stage: b.stage, common: !b.owner_teacher_id, mine: !!b.mine, ownerName: b.owner_name || '', shared: !!b.shared_by_other };
+          const on = state.picked.has(String(b.id));
+          return `<button type="button" class="lb-item${on ? ' on' : ''}" data-lbbook="${esc(String(b.id))}">
+            <span class="bs-cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+            <span class="bs-info"><b>${esc(b.title)}</b>
+              <span class="small muted">${esc(b.author || '지은이 미상')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+              <span class="tiny muted">${esc(labelOf(u))}</span>
+            </span>
+            <span class="lb-mark">${pickMode ? '이 책으로' : (on ? '✓' : '＋')}</span>
+          </button>`;
+        }).join('');
+        $$('[data-lbbook]', listBox).forEach((btn) => btn.addEventListener('click', () => {
+          const b = books.find((x) => String(x.id) === btn.dataset.lbbook);
+          if (!b) return;
+          if (pickMode) {
+            if (typeof o.onPick === 'function') o.onPick(b);
+            close();
+            return;
+          }
+          const k = String(b.id);
+          if (state.picked.has(k)) state.picked.delete(k); else state.picked.add(k);
+          btn.classList.toggle('on', state.picked.has(k));
+          const mark = $('.lb-mark', btn);
+          if (mark) mark.textContent = state.picked.has(k) ? '✓' : '＋';
+          paintCount();
+        }));
+        paintCount();
+      };
+
+      qEl.addEventListener('input', debounce(() => { state.q = qEl.value.trim(); drawList(); }, 150));
+      if (target) target.addEventListener('change', paintCount);
+      if (addBtn) addBtn.addEventListener('click', async () => {
+        const stage = target.value;
+        if (!stage) { toast('어느 내 목록에 넣을지 골라 주세요.', 'err'); target.focus(); return; }
+        const picked = books.filter((b) => state.picked.has(String(b.id)));
+        if (!picked.length) { toast('책을 먼저 골라 주세요.', 'err'); return; }
+        const t = targets.find((x) => x.name === stage) || { name: stage, shared: false };
+        const mode = t.shared ? 'teacher' : 'private';
+        const existing = new Set(books.filter((b) => b.stage === stage && b.mine).map((b) => nmTitle(b.title)));
+        let ok = 0, skipped = 0;
+        const fails = [];
+        busy(addBtn, true);
+        for (const b of picked) {
+          if (existing.has(nmTitle(b.title))) { skipped += 1; continue; }
+          try {
+            await rpc('book_create', targs({
+              p_stage: stage, p_title: b.title || '', p_author: b.author || '',
+              p_publisher: b.publisher || '', p_pages: b.pages || null,
+              p_cover_url: b.cover_url || '', p_link: b.link || '', p_note: '',
+              p_genre: b.genre || '', p_share_mode: mode,
+            }));
+            existing.add(nmTitle(b.title));
+            ok += 1;
+          } catch (e) { fails.push(`${b.title} — ${e.message}`); }
+          if (addBtn) addBtn.textContent = `넣는 중… ${ok + fails.length + skipped}/${picked.length}`;
+        }
+        clearCatalogCache();
+        if (addBtn) { addBtn.textContent = '내 목록에 넣기'; busy(addBtn, false); }
+        state.picked.clear();
+        close();
+        toast(`${ok}권을 '${stage}' 목록에 넣었어요${skipped ? ` · 이미 있던 ${skipped}권은 건너뛰었어요` : ''}${fails.length ? ` · ${fails.length}권 실패` : ''}`, fails.length ? 'err' : undefined);
+        if (fails.length) console.warn('못 넣은 책:', fails);
+        render();
+      });
+      drawUnits(); drawList();
+    }
+  });
+  return m;
 }
 
 async function viewBook(bookId, query) {
@@ -3504,6 +3775,20 @@ async function viewBook(bookId, query) {
   if (b.stage && !stageOptions.includes(b.stage)) stageOptions.push(b.stage);
   if (!stageOptions.length) stageOptions = STAGE_ORDER.slice();
   stageOptions = orderStages(stageOptions);
+
+  /* 이 책이 들어 있는 내 반들 — 반별 글쓰기 주제를 불러와 고칠 수 있게 모읍니다. */
+  const topicRows = [];
+  for (const c of (quizClasses || [])) {
+    try {
+      const cbs = await rpc('class_books_list', targs({ p_class_id: c.id }));
+      (cbs || []).filter((x) => String(x.book_id || '') === String(b.id)
+        || (!x.book_id && String(x.title || '') === String(b.title || '')))
+        .forEach((cb) => topicRows.push({ classId: c.id, className: c.name, cb }));
+    } catch (e) { /* 한 반을 못 불러와도 나머지는 보여 줍니다 */ }
+  }
+  topicRows.sort((a, b2) => (String(a.classId) === String(classParam) ? -1 : 0)
+    - (String(b2.classId) === String(classParam) ? -1 : 0)
+    || a.className.localeCompare(b2.className, 'ko'));
 
   const matHtml = mats.map((m) => {
     const img = isImageUrl(m.url) ? m.url : '';
@@ -3567,6 +3852,42 @@ async function viewBook(bookId, query) {
           </div>
         </div>
       </div>
+    </div>
+
+    ${fromClass ? `<div class="card" style="margin-top:16px" id="cb-edit">
+      <div class="spread wrap" style="gap:8px">
+        <h3 style="margin:0">📚 ${esc(fromClass.name)} 읽은 책</h3>
+        ${classBook ? '<span class="tag gold">이 반 책</span>' : '<span class="tag">이 반 책 아님</span>'}
+      </div>
+      ${classBook ? `
+      <div class="row wrap" style="gap:10px;align-items:flex-end;margin-top:10px">
+        <label class="field" style="max-width:200px;margin:0"><span>읽은 날짜</span>
+          <input type="date" id="cb-date" value="${classBook.read_on ? String(classBook.read_on).slice(0, 10) : ''}"></label>
+        <button type="button" class="btn sm primary" id="cb-save">날짜 저장</button>
+        <button type="button" class="btn sm ghost" id="cb-del" style="color:var(--rose)">이 반에서 빼기</button>
+        <a class="btn sm ghost" href="#/teacher/class/${fromClass.id}?tab=writings&book=${b.id}&group=date">이 책 질문·글</a>
+      </div>
+      <p class="tiny muted" style="margin:8px 0 0">읽은 날짜를 고치거나 반에서 빼는 건 이 책 안에서 합니다. 아이들이 남긴 글은 그대로 남아요.</p>`
+        : `<p class="small muted" style="margin:8px 0 0">이 책은 아직 ${esc(fromClass.name)}의 읽은 책에 없어요. <a href="#/teacher/class/${fromClass.id}?tab=books">반 읽은 책</a>에서 <b>＋ 책 추가</b>로 넣을 수 있어요.</p>`}
+    </div>` : ''}
+
+    <div class="card" style="margin-top:16px" id="topic-card">
+      <div class="spread wrap" style="gap:8px;margin-bottom:8px">
+        <h3 style="margin:0">✍️ 글쓰기 주제</h3>
+        <span class="small muted">반별로 저장돼요${topicRows.length > 1 ? ` · ${topicRows.length}개 반` : ''}</span>
+      </div>
+      ${topicRows.length ? topicRows.map((r, i) => `
+        <div class="topic-row" data-topic-row="${esc(r.cb.id)}">
+          <div class="spread wrap" style="gap:6px;margin-bottom:4px">
+            <b class="small">${esc(r.className)}</b>
+            ${r.cb.read_on ? `<span class="tag gold">${fmtDate(r.cb.read_on)}</span>` : ''}
+          </div>
+          <textarea class="topic-input" data-topic-input="${esc(r.cb.id)}" style="min-height:82px" placeholder="이 책으로 낸 글쓰기 주제를 적어 두세요">${esc(r.cb.writing_topic || '')}</textarea>
+          <div class="row" style="justify-content:flex-end;margin-top:4px">
+            <button type="button" class="btn sm primary" data-topic-save="${esc(r.cb.id)}">저장</button>
+          </div>
+        </div>`).join('')
+        : `<p class="small muted" style="margin:0">이 책이 들어 있는 내 반이 없어요. 반의 <b>📚 읽은 책</b>에 책을 먼저 넣으면 여기에서 글쓰기 주제를 쓸 수 있어요.</p>`}
     </div>
 
     <div class="card" style="margin-top:16px" id="book-writings">
@@ -3769,6 +4090,49 @@ async function viewBook(bookId, query) {
       toast('공용 목록에서 지웠어요'); location.hash = '#/teacher/catalog';
     } catch (e) { toast(e.message, 'err'); }
   });
+  /* 반 읽은 책: 이 책 안에서 읽은 날짜 고치기 · 반에서 빼기 */
+  const cbSave = $('#cb-save');
+  if (cbSave && classBook && fromClass) cbSave.addEventListener('click', async () => {
+    const dateEl = $('#cb-date');
+    const v = (dateEl && dateEl.value) || null;
+    busy(cbSave, true);
+    try {
+      await rpc('teacher_book_update', targs({
+        p_class_book_id: classBook.id,
+        p_title: classBook.title || b.title,
+        p_read_on: v,
+        p_writing_topic: classBook.writing_topic || '',
+        p_archived: false,
+      }));
+      toast(v ? `읽은 날짜를 ${fmtDate(v)}로 저장했어요` : '읽은 날짜를 비웠어요');
+      render();
+    } catch (e) { toast(e.message, 'err'); busy(cbSave, false); }
+  });
+  const cbDel = $('#cb-del');
+  if (cbDel && classBook && fromClass) cbDel.addEventListener('click', async () => {
+    if (!confirm(`'${b.title}'을(를) ${fromClass.name} 읽은 책에서 뺄까요?\n\n아이들이 남긴 질문·글은 그대로 남습니다.`)) return;
+    try {
+      await rpc('teacher_book_delete', targs({ p_class_book_id: classBook.id }));
+      toast('반 읽은 책에서 뺐어요');
+      location.hash = `#/teacher/class/${fromClass.id}?tab=books`;
+    } catch (e) { toast(e.message, 'err'); }
+  });
+
+  /* 글쓰기 주제 — 반별로 저장 */
+  $$('[data-topic-save]').forEach((btn) => btn.addEventListener('click', async () => {
+    const id = btn.dataset.topicSave;
+    const ta = $(`[data-topic-input="${id}"]`);
+    const v = ta ? ta.value.trim() : '';
+    busy(btn, true);
+    try {
+      await rpc('teacher_book_topic', targs({ p_class_book_id: id, p_topic: v }));
+      const row = topicRows.find((r) => String(r.cb.id) === String(id));
+      if (row) row.cb.writing_topic = v;
+      toast(v ? '글쓰기 주제를 저장했어요' : '글쓰기 주제를 비웠어요');
+      busy(btn, false);
+    } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+  }));
+
   $('#add-mat').addEventListener('click', () => openMaterialModal(b.id));
   $$('[data-editmat]').forEach((x) => x.addEventListener('click', () => {
     const m = mats.find((y) => String(y.id) === x.dataset.editmat);
@@ -4472,7 +4836,7 @@ async function viewAnthology(query) {
           <select id="a-book"><option value="">전체 책</option>
             ${Object.keys(bookMap).sort().map((b) => `<option>${esc(b)}</option>`).join('')}</select>
         </label>
-        <label class="field"><span>문집 제목</span><input id="a-title" placeholder="예: 2026 대방 북클럽 문집"></label>
+        <label class="field"><span>문집 제목</span><input id="a-title" placeholder="예: 2026년 북클럽 문집"></label>
       </div>
       <div class="row wrap" style="margin-top:6px">
         <button class="btn primary" id="a-preview">미리보기</button>
@@ -4557,22 +4921,25 @@ async function viewAnthology(query) {
 }
 
 function labelFor(name) {
-  return name === '공통' ? '함께 나눈 질문' : name;
+  /* 선생님이 함께 남긴 질문은 학생 이름 대신 '교사 질문'으로 묶어 보여 준다. */
+  return (name === '공통' || name === TEACHER_WRITER) ? TEACHER_WRITER : name;
 }
 
 function groupEntries(data) {
   const byStudent = new Map();
   data.entries.forEach((e) => {
-    if (!byStudent.has(e.student_name)) byStudent.set(e.student_name, []);
-    byStudent.get(e.student_name).push(e);
+    const who = (e.student_name === '공통') ? TEACHER_WRITER : e.student_name;
+    if (!byStudent.has(who)) byStudent.set(who, []);
+    byStudent.get(who).push(Object.assign({}, e, { student_name: who }));
   });
   const arr = Array.from(byStudent.entries()).map(([name, entries]) => ({
     name,
     entries: entries.slice().sort((a, b) => String(a.d).localeCompare(String(b.d))),
   }));
+  /* 교사 질문은 맨 뒤에 */
   arr.sort((a, b) => {
-    if (a.name === '공통') return 1;
-    if (b.name === '공통') return -1;
+    if (a.name === TEACHER_WRITER) return 1;
+    if (b.name === TEACHER_WRITER) return -1;
     return a.name.localeCompare(b.name, 'ko');
   });
   return arr.map((g) => Object.assign({}, g, { label: labelFor(g.name) }));
@@ -4602,6 +4969,29 @@ function anthologyBooks(data) {
     b.entries.push(e);
   });
   return order;
+}
+
+/* 한 학생의 질문·글을 책별로 묶는다. 같은 책의 질문과 글은 한 페이지 흐름으로
+   이어지고, 책이 바뀔 때마다 새 페이지(인쇄) · 새 파일(EPUB)로 넘어간다. */
+function bookPartsOf(entries, books) {
+  const order = new Map();
+  (books || []).forEach((b, i) => { if (b && !order.has(b.title)) order.set(b.title, i); });
+  const map = new Map();
+  (entries || []).forEach((e) => {
+    const t = String(e.book_title || '').trim() || '함께 읽은 책';
+    if (!map.has(t)) map.set(t, { title: t, entries: [] });
+    map.get(t).entries.push(e);
+  });
+  const arr = Array.from(map.values());
+  arr.forEach((p) => p.entries.sort((a, b) =>
+    String(a.d || '').localeCompare(String(b.d || ''))
+    || String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')));
+  arr.sort((a, b) => {
+    const ia = order.has(a.title) ? order.get(a.title) : 9999;
+    const ib = order.has(b.title) ? order.get(b.title) : 9999;
+    return ia - ib || a.title.localeCompare(b.title, 'ko');
+  });
+  return arr;
 }
 
 /* "함께 읽은 책장" — 나무 선반 위에 이 기간에 읽은 책 표지를 진열한 페이지 */
@@ -4732,11 +5122,15 @@ function renderPrint(data) {
     ${groups.map((g, gi) => `
       <section class="student">
         <h2 class="sec">${esc(g.label || g.name)}</h2>
-        ${g.entries.map((e) => `
-          <div class="entry" id="w-${esc(e.id || '')}">
-            <div class="eh">${e.book_title ? esc(e.book_title) : '함께 읽은 책'}${e.kind ? ' · ' + esc(e.kind) : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}${e.page ? ' · ' + esc(e.page) : ''}</div>
-            ${e.kind === '글쓰기' && e.topic ? `<div class="etopic">${esc(e.topic)}</div>` : ''}
-            <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
+        ${bookPartsOf(g.entries, books).map((bp, bi) => `
+          <div class="bookpart${bi ? ' newpage' : ''}">
+            <div class="bp-head">${esc(bp.title)}</div>
+            ${bp.entries.map((e) => `
+              <div class="entry" id="w-${esc(e.id || '')}">
+                <div class="eh">${e.kind ? esc(e.kind) : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}${e.page ? ' · ' + esc(e.page) : ''}</div>
+                ${e.kind === '글쓰기' && e.topic ? `<div class="etopic">${esc(e.topic)}</div>` : ''}
+                <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
+              </div>`).join('')}
           </div>`).join('')}
         ${gi === groups.length - 1 ? '<div class="p-foot">인문고전 북클럽으로 만든 문집</div>' : ''}
       </section>`).join('')}`;
@@ -4771,6 +5165,8 @@ async function buildEpub(data) {
 body{margin:0;padding:0;font-family:"Gowun Dodum","Apple SD Gothic Neo","Malgun Gothic",serif;color:#28313f;line-height:1.8}
 h1{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.9em;margin:.4em 0 .2em}
 h2{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.4em;border-bottom:1px solid #C59B48;padding-bottom:.25em;margin:1.2em 0 .8em}
+h1.who{font-size:1.55em;margin:.2em 0 .1em}
+h2.bp{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.18em;border-bottom:1px solid #E3D6BC;padding-bottom:.2em;margin:.2em 0 .9em}
 p{margin:.5em 0;text-indent:0}
 .title-page{text-align:center;padding:22% 8% 0}
 .title-page .sub{color:#8A7F68;letter-spacing:.12em;font-size:.95em}
@@ -4875,10 +5271,13 @@ p{margin:.5em 0;text-indent:0}
   }
 
   // 3) 차례 — 책 제목만 깔끔하게 (책을 누르면 그 책 첫 글로 이동)
+  //    학생 한 명의 글도 책이 바뀌면 다른 파일(다른 페이지)로 나눕니다.
+  const groupParts = groups.map((g) => bookPartsOf(g.entries, books));
+  const partHref = (gi, bi) => `ch-${gi + 1}-${bi + 1}.xhtml`;
   const entryHref = {};
-  groups.forEach((g, gi) => {
-    g.entries.forEach((e) => { if (e.id) entryHref[e.id] = `chap-${gi + 1}.xhtml#w-${e.id}`; });
-  });
+  groupParts.forEach((parts, gi) => parts.forEach((p, bi) => {
+    p.entries.forEach((e) => { if (e.id) entryHref[e.id] = `${partHref(gi, bi)}#w-${e.id}`; });
+  }));
   const tocBookLines = books.filter((x) => x.entries.length).map((b) => {
     const es = b.entries.slice().sort((a, b2) => String(a.student_name || '').localeCompare(String(b2.student_name || ''), 'ko') || String(a.d || '').localeCompare(String(b2.d || '')));
     const first = es.find((e) => e.id && entryHref[e.id]);
@@ -4896,19 +5295,26 @@ ${tocBookLines}
   zip.file('OEBPS/toc.xhtml', tocHtml);
   files.push({ id: 'toc', href: 'toc.xhtml', title: '차례' });
 
-  // 4) 학생별 장
-  groups.forEach((g, idx) => {
-    const name = `chap-${idx + 1}`;
-    const html = xhead(g.label || g.name) + `
-<h2>${xesc(g.label || g.name)}</h2>
-${g.entries.map((e) => `<div class="entry" id="w-${xesc(e.id || '')}">
-  <div class="eh">${xesc(e.book_title || '함께 읽은 책')}${e.kind ? ' · ' + xesc(e.kind) : ''}${e.d ? ' · ' + xesc(fmtDate(e.d)) : ''}${e.page ? ' · ' + xesc(e.page) : ''}</div>
+  // 4) 학생별 장 — 그 학생이 쓴 책마다 파일을 따로 만들어 책이 바뀌면 페이지가 바뀝니다.
+  const navGroups = [];
+  groups.forEach((g, gi) => {
+    const kids = [];
+    groupParts[gi].forEach((p, bi) => {
+      const name = `ch-${gi + 1}-${bi + 1}`;
+      const html = xhead(g.label || g.name) + `
+<h1 class="who">${xesc(g.label || g.name)}</h1>
+<h2 class="bp">${xesc(p.title)}</h2>
+${p.entries.map((e) => `<div class="entry" id="w-${xesc(e.id || '')}">
+  <div class="eh">${e.kind ? xesc(e.kind) : ''}${e.d ? ' · ' + xesc(fmtDate(e.d)) : ''}${e.page ? ' · ' + xesc(e.page) : ''}</div>
   ${e.kind === '글쓰기' && e.topic ? `<p class="etopic">${xesc(e.topic)}</p>` : ''}
   ${String(e.content || '').split(/\n+/).filter((x) => x.trim()).map((par, pi) => `<p>${pi === 0 ? `<span class="q">${e.kind === '질문' ? 'Q.' : '✎'}</span>` : ''}${xesc(par)}</p>`).join('')}
 </div>`).join('')}
 </body></html>`;
-    zip.file(`OEBPS/${name}.xhtml`, html);
-    files.push({ id: name, href: `${name}.xhtml`, title: g.label || g.name });
+      zip.file(`OEBPS/${name}.xhtml`, html);
+      files.push({ id: name, href: `${name}.xhtml`, title: `${p.title}` });
+      kids.push({ href: `${name}.xhtml`, title: p.title });
+    });
+    navGroups.push({ title: g.label || g.name, kids });
   });
 
   const today = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -4936,9 +5342,16 @@ ${g.entries.map((e) => `<div class="entry" id="w-${xesc(e.id || '')}">
 </package>`;
   zip.file('OEBPS/content.opf', opf);
 
+  const frontFiles = files.filter((f) => ['title', 'shelf', 'toc'].indexOf(f.id) >= 0);
   const nav = xhead('차례') + `
 <nav epub:type="toc" id="toc"><h2>차례</h2><ol>
-${files.map((f) => `<li><a href="${xesc(f.href)}">${xesc(f.title)}</a></li>`).join('\n')}
+${frontFiles.map((f) => `<li><a href="${xesc(f.href)}">${xesc(f.title)}</a></li>`).join('\n')}
+${navGroups.map((g) => {
+  const first = g.kids[0] ? g.kids[0].href : 'toc.xhtml';
+  const sub = g.kids.length > 1
+    ? `<ol>${g.kids.map((k) => `<li><a href="${xesc(k.href)}">${xesc(k.title)}</a></li>`).join('')}</ol>` : '';
+  return `<li><a href="${xesc(first)}">${xesc(g.title)}</a>${sub}</li>`;
+}).join('\n')}
 </ol></nav></body></html>`;
   zip.file('OEBPS/nav.xhtml', nav);
 
@@ -4979,8 +5392,10 @@ function viewStudentLogin(query) {
     busy(btn, true);
     try {
       const code = f.code.value.trim().toUpperCase();
-      const info = await rpc('student_join', { p_code: code, p_name: f.name.value.trim() });
-      loginStudent(code, f.name.value.trim(), info);
+      const nm = f.name.value.trim();
+      if (isNonStudentName(nm)) { toast(`'${nm}'은(는) 학생 이름으로 쓸 수 없어요.`, 'err'); busy(btn, false); return; }
+      const info = await rpc('student_join', { p_code: code, p_name: nm });
+      loginStudent(code, nm, info);
       toast(`${classNick(info.class_name)} 반에 들어왔어요`);
       location.hash = '#/student';
     } catch (err) { toast(err.message, 'err'); }
@@ -5542,7 +5957,7 @@ async function viewStudentAnthology(query) {
         <label class="field"><span>시작일 (선택)</span><input type="date" id="sa-from"></label>
         <label class="field"><span>끝일 (선택)</span><input type="date" id="sa-to"></label>
       </div>
-      <label class="field"><span>문집 제목</span><input id="sa-title" placeholder="예: ${esc(st.name)}의 2026 북클럽 문집"></label>
+      <label class="field"><span>문집 제목</span><input id="sa-title" placeholder="2026년 북클럽 문집"></label>
       <div class="row wrap" style="margin-top:6px">
         <button class="btn primary" id="sa-preview">미리보기</button>
         <button class="btn" id="sa-print">🖨️ 인쇄용 PDF</button>
