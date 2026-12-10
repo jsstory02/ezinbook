@@ -2055,13 +2055,15 @@ async function classRoster(body, cls) {
         </form>
       </div>
       ${roster.length ? `<table class="table">
-        <thead><tr><th>이름</th><th>남긴 글</th><th></th></tr></thead>
+        <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
-          <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td><td>${r.writing_count}편</td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
+          <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td>
+          <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
+          <td>${r.writing_count}편</td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
         </tbody></table>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
-      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다.</p>
+      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요.</p>
     </div>`;
 
   $('#add-student', body).addEventListener('submit', async (e) => {
@@ -2095,6 +2097,34 @@ async function classRoster(body, cls) {
             close(); toast('이름을 바꿨어요'); render();
           } catch (e) { toast(e.message, 'err'); busy(btn, false); }
         });
+      }
+    });
+  }));
+  $$('[data-start]', body).forEach((b) => b.addEventListener('click', () => {
+    const name = b.dataset.name || '';
+    modal(`
+      <h2 style="margin-bottom:2px">수업 시작일</h2>
+      <p class="small muted" style="margin-bottom:10px"><b>${esc(name)}</b> 학생은 이 날 이후에 읽은 책만 '우리 반 책'에서 봅니다. 비우면 반 전체 책을 봅니다.</p>
+      <label class="field"><span>수업 시작한 날</span><input type="date" id="start-date" value="${b.dataset.on || ''}"></label>
+      <div class="row" style="justify-content:flex-end;margin-top:10px">
+        <button class="btn ghost" data-close>취소</button>
+        <button class="btn ghost" id="start-clear" style="color:var(--rose)">시작일 없애기</button>
+        <button class="btn primary" id="start-save">저장</button>
+      </div>`, {
+      onMount(wrap, close) {
+        const inp = $('#start-date', wrap);
+        const save = async (value) => {
+          const btn = $('#start-save', wrap);
+          busy(btn, true);
+          try {
+            await rpc('teacher_student_set_started_on', targs({ p_student_id: b.dataset.start, p_started_on: value }));
+            close();
+            toast(value ? `${name} · ${fmtDate(value)}부터 보여요` : `${name} · 시작일을 없앴어요`);
+            render();
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+        };
+        $('#start-save', wrap).addEventListener('click', () => save(inp.value || null));
+        $('#start-clear', wrap).addEventListener('click', () => save(null));
       }
     });
   }));
@@ -4186,7 +4216,7 @@ async function viewStudentHome() {
   const st = store.student;
   const [info, read, mineList, lookup] = await Promise.all([
     rpc('student_join', { p_code: st.code, p_name: st.name }),
-    rpc('student_class_books', { p_code: st.code }),
+    rpc('student_class_books', { p_code: st.code, p_student_name: st.name }),
     rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
@@ -4237,7 +4267,9 @@ async function viewStudentHome() {
       <h2>우리 반 책</h2>
       <span class="small muted"><span id="rb-count">${read.length}</span>권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
-    <p class="small muted" style="margin:-4px 0 10px">이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.</p>
+    <p class="small muted" style="margin:-4px 0 10px">${info.started_on
+      ? `<b>${fmtDate(info.started_on)} 수업 시작</b> 이후에 함께 읽은 책만 보여요. 책을 누르면 기본 정보를 볼 수 있어요.`
+      : '이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.'}</p>
     <div class="spread wrap" style="margin-bottom:10px;gap:8px">
       <div class="chips" id="rb-years"></div>
       <div class="chips" id="rb-view">

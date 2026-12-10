@@ -2864,3 +2864,152 @@ grant execute on function public.student_books(text, text) to anon;
 -- ---------- 확인 ----------
 -- select name, visible_stages from public.classes order by name;
 -- select count(*) from public.books;
+
+
+-- ============================================================
+--  ezinbook · 2026-12-10 (3) 학생별 수업 시작일(started_on) 필터
+--
+--  같은 반이라도 학생마다 수업을 시작한 날이 다를 수 있어,
+--  학생 화면의 '우리 반 책'을 그 학생의 started_on 이후 책만 보이게 한다.
+--  - students.started_on date (기본 null = 전체 보기, 기존 학생 그대로)
+--  - 한길 2026-08-27, 석주 2026-09-17 (zoom 반, 나머지는 null 유지)
+--  - student_class_books(p_code, p_student_name default null)
+--  - class_roster ... 'started_on' 포함
+--  - student_join ... 'started_on' 포함 (학생 홈 안내 문구용)
+--  - teacher_student_set_started_on(...) 교사 설정/해제
+-- ============================================================
+
+alter table public.students add column if not exists started_on date;
+
+-- ---------- 한길·석주만 시작일 지정 ----------
+update public.students
+   set started_on = date '2026-08-27'
+ where id = '0811ffdf-cb6a-4439-b85a-31e6ff05252f'::uuid
+   and class_id = '626e9d60-2b81-4727-9925-cf748de5476f'::uuid;
+
+update public.students
+   set started_on = date '2026-09-17'
+ where id = '26ea8e80-fc18-4662-a438-fc280bc70e93'::uuid
+   and class_id = '626e9d60-2b81-4727-9925-cf748de5476f'::uuid;
+
+-- ---------- 우리 반 책: 학생 시작일 이후만 ----------
+-- 1인자 함수는 지우고 2인자(default null)로 하나만 남긴다.
+drop function if exists public.student_class_books(text);
+
+create or replace function public.student_class_books(p_code text, p_student_name text default null)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes; v_started_on date;
+begin
+  c := public._class_by_code(p_code);
+  if p_student_name is not null and length(trim(p_student_name)) > 0 then
+    select s.started_on into v_started_on
+      from public.students s
+     where s.class_id = c.id
+       and lower(trim(s.name)) = lower(trim(p_student_name))
+     limit 1;
+  end if;
+  if exists (select 1 from public.class_books where class_id = c.id) then
+    return coalesce((
+      select json_agg(json_build_object(
+        'id', cb.id, 'seq', cb.seq, 'read_on', cb.read_on, 'note', cb.note,
+        'writing_topic', coalesce(cb.writing_topic, ''),
+        'book_id', coalesce(cb.book_id, b.id), 'title', coalesce(nullif(b.title,''), cb.title),
+        'author', b.author, 'publisher', b.publisher, 'pages', b.pages, 'genre', b.genre,
+        'cover_url', b.cover_url, 'stage', b.stage
+      ) order by cb.seq nulls last, cb.read_on nulls last, cb.title)
+      from public.class_books cb left join public.books b on b.id = cb.book_id
+      where cb.class_id = c.id and not cb.archived
+        and (v_started_on is null or cb.read_on is null or cb.read_on >= v_started_on)), '[]'::json);
+  end if;
+  -- 반별 목록이 없으면 글쓰기 기록에서 읽은 책을 뽑아 씁니다.
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', b.id, 'seq', x.seq, 'read_on', x.first_date, 'note', '', 'writing_topic', '',
+      'book_id', b.id, 'title', b.title, 'author', b.author, 'publisher', b.publisher,
+      'pages', b.pages, 'genre', b.genre, 'cover_url', b.cover_url, 'stage', b.stage
+    ) order by x.first_date nulls last, b.title)
+    from (
+      select w.book_id, min(coalesce(w.session_date, w.created_at::date)) as first_date,
+             row_number() over (order by min(coalesce(w.session_date, w.created_at::date))) as seq
+        from public.writings w
+       where w.class_id = c.id and w.book_id is not null
+       group by w.book_id) x
+    join public.books b on b.id = x.book_id
+    where (v_started_on is null or x.first_date is null or x.first_date >= v_started_on)), '[]'::json);
+end $$;
+
+grant execute on function public.student_class_books(text, text) to anon, authenticated;
+
+-- ---------- 학생 홈: 시작일 함께 돌려주기 ----------
+create or replace function public.student_join(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes; t public.teachers;
+begin
+  c := public._class_by_code(p_code);
+  if length(trim(coalesce(p_name,''))) < 1 then
+    raise exception '이름을 입력해 주세요.' using errcode='P0001';
+  end if;
+  insert into public.students (class_id, name) values (c.id, trim(p_name))
+  on conflict (class_id, name) do nothing;
+  select * into t from public.teachers where id = c.teacher_id;
+  return json_build_object(
+    'class_id', c.id, 'class_name', c.name, 'description', c.description,
+    'schedule', c.schedule, 'teacher_name', t.name,
+    'started_on', (select s.started_on from public.students s
+                    where s.class_id = c.id
+                      and lower(trim(s.name)) = lower(trim(p_name)) limit 1),
+    'writing_count', (select count(*) from public.writings w where w.class_id = c.id),
+    'students', coalesce((select json_agg(s.name order by s.name) from public.students s where s.class_id = c.id), '[]'::json)
+  );
+end $$;
+
+grant execute on function public.student_join(text, text) to anon, authenticated;
+
+-- ---------- 명단: 시작일 포함 ----------
+create or replace function public.class_roster(p_name text, p_code text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes where id = p_class_id and teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode='P0001';
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', s.id, 'name', s.name, 'created_at', s.created_at, 'started_on', s.started_on,
+      'writing_count', (select count(*) from public.writings w
+                         where w.class_id = s.class_id and w.student_name = s.name)
+    ) order by s.name)
+    from public.students s where s.class_id = p_class_id), '[]'::json);
+end $$;
+
+grant execute on function public.class_roster(text, text, uuid) to anon, authenticated;
+
+-- ---------- 교사: 학생 수업 시작일 설정 / 해제(null) ----------
+create or replace function public.teacher_student_set_started_on(
+  p_name text, p_code text, p_student_id uuid, p_started_on date)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; s public.students;
+begin
+  t := public.t_check(p_name, p_code);
+  update public.students s2
+     set started_on = p_started_on
+    from public.classes c
+   where s2.id = p_student_id and c.id = s2.class_id and c.teacher_id = t.id
+   returning s2.* into s;
+  if s.id is null then raise exception '학생을 찾을 수 없습니다.' using errcode='P0001'; end if;
+  return json_build_object('id', s.id, 'name', s.name, 'started_on', s.started_on);
+end $$;
+
+grant execute on function public.teacher_student_set_started_on(text, text, uuid, date) to anon, authenticated;
+
+-- ---------- 확인 ----------
+-- select name, started_on from public.students
+--  where class_id = '626e9d60-2b81-4727-9925-cf748de5476f' order by name;
+-- select json_array_length(public.student_class_books('ON021', '한길'));  -- 4
+-- select json_array_length(public.student_class_books('ON021', '석주'));  -- 3
+-- select json_array_length(public.student_class_books('ON021', '채이'));  -- 53
