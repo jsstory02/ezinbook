@@ -236,13 +236,107 @@ async function copyText(text) {
 }
 function modal(html, opts) {
   const root = $('#modal-root');
-  const wrap = el(`<div class="backdrop"><div class="sheet">${html}</div></div>`);
+  const cls = opts && opts.sheetClass ? ` ${opts.sheetClass}` : '';
+  const wrap = el(`<div class="backdrop"><div class="sheet${cls}">${html}</div></div>`);
   root.appendChild(wrap);
   const close = () => wrap.remove();
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   $$('[data-close]', wrap).forEach((b) => b.addEventListener('click', close));
   if (opts && opts.onMount) opts.onMount(wrap, close);
   return { close, wrap };
+}
+
+/* ---------- 글쓰기 칸: 쓴 만큼 늘어나기 ----------
+   짧은 글은 기본 높이 그대로, 길게 쓰면 화면을 너무 넘지 않는 선까지 늘어나
+   스크롤 없이 앞뒤를 함께 보며 쓸 수 있게 합니다. */
+function growTextarea(ta, maxPx) {
+  if (!ta) return;
+  const fit = () => {
+    if (!ta.offsetParent) return;            /* 숨어 있는 칸은 건드리지 않음 */
+    const base = ta.dataset.baseH ? Number(ta.dataset.baseH) : ta.offsetHeight;
+    if (!ta.dataset.baseH) ta.dataset.baseH = String(base || 0);
+    const max = maxPx || Math.round((window.innerHeight || 800) * 0.55);
+    ta.style.height = 'auto';
+    const need = ta.scrollHeight + 2;
+    ta.style.height = `${Math.min(Math.max(need, base), max)}px`;
+    ta.style.overflowY = need > max ? 'auto' : 'hidden';
+  };
+  ta.addEventListener('input', fit);
+  ta._grow = fit;
+  fit();
+}
+
+/* ---------- 글쓰기 전체화면 (⛶) ----------
+   폰 화면에서도 글 전체를 한눈에 보며 쓸 수 있게, 원래 입력칸과
+   글자 하나하나 바로 맞춰지는 전체 화면 글쓰기 창을 엽니다. */
+let fswOpen = null;
+function openFullscreenWriter(ta, info) {
+  if (!ta) return null;
+  if (fswOpen) fswOpen.close();
+  const opt = info || {};
+  const root = el(`<div class="fsw" role="dialog" aria-modal="true" aria-label="전체화면 글쓰기">
+    <div class="fsw-head">
+      <div class="fsw-info">
+        <div class="fsw-title">${esc(opt.title || '글쓰기')}</div>
+        ${opt.sub ? `<div class="fsw-sub">${esc(opt.sub)}</div>` : ''}
+      </div>
+      <span class="fsw-count">0자</span>
+      <button type="button" class="btn primary fsw-close" data-fsw-close aria-label="전체화면 닫기">✓<span class="lbl"> 전체화면 닫기</span></button>
+    </div>
+    <div class="fsw-body">
+      <textarea spellcheck="false" placeholder="${esc(ta.getAttribute('placeholder') || '')}"></textarea>
+    </div>
+  </div>`);
+  const fsTa = $('.fsw-body textarea', root);
+  const count = $('.fsw-count', root);
+  const paint = () => { count.textContent = `${fsTa.value.length.toLocaleString('ko-KR')}자`; };
+  fsTa.value = ta.value;
+  paint();
+  fsTa.addEventListener('input', () => {
+    ta.value = fsTa.value;                        /* 원래 칸과 바로 맞춤 */
+    paint();
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  /* 폰 키보드가 올라오면 보이는 화면 높이에 맞춰 줄입니다(넘침·가림 방지). */
+  const vv = window.visualViewport;
+  const fitView = () => {
+    if (!vv) return;
+    root.style.top = `${Math.round(vv.offsetTop)}px`;
+    root.style.height = `${Math.round(vv.height)}px`;
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+
+  document.body.appendChild(root);
+  document.body.classList.add('fsw-lock');
+  if (vv) { vv.addEventListener('resize', fitView); vv.addEventListener('scroll', fitView); fitView(); }
+  document.addEventListener('keydown', onKey, true);
+
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (vv) { vv.removeEventListener('resize', fitView); vv.removeEventListener('scroll', fitView); }
+    document.removeEventListener('keydown', onKey, true);
+    root.remove();
+    document.body.classList.remove('fsw-lock');
+    if (fswOpen && fswOpen.root === root) fswOpen = null;
+    try {
+      ta.focus();
+      const n = ta.value.length;
+      ta.setSelectionRange(n, n);
+    } catch (e) { /* 포커스가 안 되는 곳이면 그냥 둡니다 */ }
+  };
+  $$('[data-fsw-close]', root).forEach((b) => b.addEventListener('click', close));
+
+  try {
+    const n = fsTa.value.length;
+    fsTa.focus();
+    fsTa.setSelectionRange(n, n);
+  } catch (e) { /* 무시 */ }
+
+  fswOpen = { root, close };
+  return fswOpen;
 }
 
 /* ---------------- rpc ---------------- */
@@ -4753,11 +4847,14 @@ async function openEditWriting(w) {
     </div>
     <label class="field" id="e-topic-wrap"><span>글쓰기 주제 <b style="color:var(--rose)">*</b></span><input id="e-topic" value="${esc(w.topic || '')}" placeholder="예: 내가 살고 싶은 삶은?"></label>
     <p class="tiny muted" id="e-ver" style="margin:-4px 0 10px"></p>
-    <label class="field"><span>내용</span><textarea id="e-content">${esc(w.content || '')}</textarea></label>
+    <div class="field"><div class="field-head"><span>내용</span>
+      <button type="button" class="fs-open" id="e-fs">⛶ 전체화면</button></div>
+      <textarea id="e-content" class="write-content">${esc(w.content || '')}</textarea></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="e-save">저장</button>
     </div>`, {
+    sheetClass: 'sheet-write',
     onMount(wrap, close) {
       const kindSel = $('#e-kind', wrap);
       const pageWrap = $('#e-page-wrap', wrap);
@@ -4778,6 +4875,23 @@ async function openEditWriting(w) {
       };
       kindSel.addEventListener('change', syncKind);
       syncKind();
+
+      /* 내용 칸 — 쓴 만큼 늘어나고, ⛶ 로 화면 전체에 띄워 쓸 수 있어요. */
+      const contentTa = $('#e-content', wrap);
+      growTextarea(contentTa, Math.round((window.innerHeight || 800) * 0.5));
+      $('#e-fs', wrap).addEventListener('click', () => {
+        const bkSel = $('#e-book', wrap);
+        const bk = bkSel.value ? sorted.find((b) => String(b.id) === bkSel.value) : null;
+        const bkTitle = bk ? bk.title : (w.book_title || '');
+        const kind = kindSel.value;
+        const topic = $('#e-topic', wrap).value.trim();
+        const page = $('#e-page', wrap).value.trim();
+        openFullscreenWriter(contentTa, {
+          title: bkTitle ? `《${bkTitle}》` : '내 글 고치기',
+          sub: [kind, kind === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기 주제 없음'),
+            $('#e-date', wrap).value ? fmtLong($('#e-date', wrap).value) : ''].filter(Boolean).join(' · '),
+        });
+      });
 
       $('#e-save', wrap).addEventListener('click', async () => {
         const kind = kindSel.value;
@@ -5089,9 +5203,10 @@ async function viewStudentWrite(query) {
           ? `<label class="field"><span>쪽수 <b style="color:var(--rose)">*</b></span><input data-f="page" inputmode="numeric" placeholder="예: 48"></label>`
           : `<label class="field" style="flex:2"><span>글쓰기 주제 <b style="color:var(--rose)">*</b></span><input data-f="topic" placeholder="예: 내가 살고 싶은 삶은?"></label>`}
       </div>
-      <label class="field" style="margin-bottom:6px"><span>내용</span>
+      <div class="field" style="margin-bottom:6px"><div class="field-head"><span>내용</span>
+        <button type="button" class="fs-open" data-fs>⛶ 전체화면</button></div>
         <textarea data-f="content" placeholder="${m === '질문' ? '예: 왜 주인공은 그렇게 했을까요?' : '오늘 읽은 부분에서 든 생각을 적어 주세요.'}"></textarea>
-      </label>
+      </div>
       <div class="row" style="justify-content:flex-end"><button type="button" class="btn sm ghost" data-rm-entry style="color:var(--rose)">이 칸 빼기</button></div>
     </div>`;
 
@@ -5104,7 +5219,26 @@ async function viewStudentWrite(query) {
     const box = boxFor(m);
     box.insertAdjacentHTML('beforeend', entryHTML(m));
     renumber(box);
-    if (focus) { const last = $$('[data-entry]', box).pop(); const ta = $('[data-f="content"]', last); if (ta) ta.focus(); }
+    const last = $$('[data-entry]', box).pop();
+    if (last) {
+      const ta = $('[data-f="content"]', last);
+      growTextarea(ta);
+      const fsBtn = $('[data-fs]', last);
+      if (fsBtn) fsBtn.addEventListener('click', () => {
+        const b = fsBtn.closest('[data-entry]');
+        const date = $('[data-f="date"]', b) ? $('[data-f="date"]', b).value : '';
+        const page = $('[data-f="page"]', b) ? $('[data-f="page"]', b).value.trim() : '';
+        const topic = $('[data-f="topic"]', b) ? $('[data-f="topic"]', b).value.trim() : '';
+        const pb = books.find((x) => String(x.id) === String(picked));
+        openFullscreenWriter(ta, {
+          title: pb ? `《${pb.title}》` : (picked ? '오늘 읽은 책' : '책을 아직 고르지 않았어요'),
+          sub: [m === '질문' ? '오늘의 질문' : '오늘의 글쓰기',
+            m === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기 주제 없음'),
+            date ? fmtLong(date) : ''].filter(Boolean).join(' · '),
+        });
+      });
+    }
+    if (focus && last) { const ta = $('[data-f="content"]', last); if (ta) ta.focus(); }
   };
   [$('#entries-q'), $('#entries-w')].forEach((box) => box.addEventListener('click', (e) => {
     const rm = e.target.closest('[data-rm-entry]');
@@ -5120,6 +5254,7 @@ async function viewStudentWrite(query) {
     $$('[data-mode]').forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
     $('#entries-q').classList.toggle('hide', mode !== '질문');
     $('#entries-w').classList.toggle('hide', mode !== '글쓰기');
+    $$('textarea[data-f="content"]', boxFor(mode)).forEach((t) => { if (t._grow) t._grow(); });
     $('#mode-hint').textContent = mode === '질문'
       ? '궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.'
       : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고, 글쓰기 주제를 꼭 넣어 주세요.';
