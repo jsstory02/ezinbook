@@ -446,6 +446,14 @@ body.fsw-lock{overflow:hidden}
 .bt-thumb .ph.mini{font-size:16px;color:#B9AE97}
 @media (max-width:560px){
   .bt-table th:nth-child(4),.bt-table td:nth-child(4){display:none}
+  /* 좁은 화면: 쪽수 칸을 접고 제목·지은이가 한 줄에 읽히게 (2026-12-11) */
+  .bt-table{font-size:13px}
+  .bt-table th,.bt-table td{padding:8px 6px}
+  .bt-table th:nth-child(6),.bt-table td:nth-child(6){display:none}
+  .bt-table td:nth-child(1),.bt-table th:nth-child(1){width:44px}
+  .bt-table td:nth-child(2){min-width:104px}
+  .bt-table td:nth-child(3){min-width:76px}
+  .bt-table td .tag{white-space:nowrap}
 }
 
 /* ---------- 내 목록 · 시리즈 묶음 ---------- */
