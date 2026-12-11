@@ -6053,8 +6053,9 @@ async function viewStudentHome() {
         <span class="th">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
         <span class="info">
           <span class="t">${esc(b.title)}</span>
-          <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
         </span>
+        ${b.read_on ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
       </button>`).join('')}</div>`
       : `<div class="card empty"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
     bindBooks(grid);

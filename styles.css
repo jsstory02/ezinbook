@@ -506,6 +506,7 @@ body.fsw-lock{overflow:hidden}
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis
 }
 .mini-book .a{font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.mini-book .d{flex:none; font-size:11.5px; color:var(--muted); white-space:nowrap; padding-left:6px}
 
 /* 읽은 책 목록: 제목이 한 글자씩 세로로 꺾이던 문제 수정 */
 .rb-row{
@@ -524,11 +525,16 @@ body.fsw-lock{overflow:hidden}
 .rb-topic{font-size:12.5px; color:var(--gold); word-break:keep-all; display:block}
 .rb-date{white-space:nowrap; flex:none}
 .rb-actions{display:flex; gap:4px; flex:none}
+/* 좁은 화면에서도 표지·제목·지은이·읽은 날짜가 한 줄에 나란히 (2026-12-11) */
 @media(max-width:640px){
-  .rb-row{flex-wrap:wrap; align-items:flex-start; gap:8px; padding:10px 11px}
-  .rb-main{flex:1 1 calc(100% - 62px)}
-  .rb-date{margin-left:32px; font-size:12px}
-  .rb-actions{width:100%; justify-content:flex-end; flex-wrap:wrap; margin-top:2px}
+  .rb-row{flex-wrap:nowrap; align-items:center; gap:8px; padding:9px 10px}
+  .rb-row .wnum{min-width:12px; font-size:12px; text-align:center}
+  .rb-cover{width:30px; height:42px}
+  .rb-main{flex:1 1 auto; min-width:0}
+  .rb-title{font-size:15px; line-height:1.3}
+  .rb-sub,.rb-topic{font-size:11.5px}
+  .rb-date{flex:none; margin-left:auto; font-size:11.5px; align-self:center}
+  .rb-actions{flex:none; flex-wrap:nowrap; margin-top:0}
   .rb-actions .btn{padding:4px 8px; font-size:12.5px}
 }
 .bookcard .t{word-break:keep-all; overflow-wrap:anywhere}
