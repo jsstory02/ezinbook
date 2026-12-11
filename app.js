@@ -856,15 +856,14 @@ function openTeacherSettings() {
       </div>
     </div>
     <div class="card flat" style="background:#F7F3E7;border:1px solid #E6DCC5;margin-top:14px">
-      <div class="spread" style="gap:10px;align-items:flex-start">
-        <div>
-          <b class="small">💾 전체 자료 백업</b>
-          <p class="tiny muted" style="margin:4px 0 0">반·학생 명단·질문과 글·읽은 책·공지·도서 목록·퀴즈와 결과·수업 자료를 한 파일로 내려받아 보관할 수 있어요.</p>
-        </div>
+      <b class="small">💾 전체 자료 백업 · 내보내기</b>
+      <p class="tiny muted" style="margin:4px 0 0">반·학생 명단·질문과 글·읽은 책·공지·도서 목록·퀴즈와 결과·수업 자료를 원하는 모양으로 내려받아 보관할 수 있어요.</p>
+      <div class="row wrap" style="margin-top:10px;gap:8px">
+        <button type="button" class="btn sm primary" id="t-backup-csv">📊 구글 드라이브 · 엑셀용 (CSV)</button>
+        <button type="button" class="btn sm" id="t-backup-md">📝 노션 가져오기용 (Markdown)</button>
+        <button type="button" class="btn sm ghost" id="t-backup-json">💾 전체 복원용 (JSON)</button>
       </div>
-      <div class="row" style="margin-top:10px">
-        <button type="button" class="btn sm primary" id="t-backup">💾 전체 자료 백업 내려받기</button>
-      </div>
+      <div class="tiny muted" style="margin-top:8px">구글 드라이브엔 CSV 파일을 올리고, 노션에선 '가져오기 → Markdown'으로 MD 파일을 불러오면 바로 정리됩니다.</div>
       <div class="tiny muted" id="t-backup-status" style="margin-top:6px;min-height:1em"></div>
     </div>
     <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
@@ -874,7 +873,11 @@ function openTeacherSettings() {
     onMount(wrap, close) {
       $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
       $('#t-delete', wrap).addEventListener('click', () => { close(); openTeacherDelete(); });
-      $('#t-backup', wrap).addEventListener('click', () => runFullBackup($('#t-backup', wrap), $('#t-backup-status', wrap)));
+      const statusEl = $('#t-backup-status', wrap);
+      [['csv', '#t-backup-csv'], ['md', '#t-backup-md'], ['json', '#t-backup-json']].forEach(([kind, sel]) => {
+        const b = $(sel, wrap);
+        if (b) b.addEventListener('click', () => runBackupExport(kind, b, statusEl));
+      });
       $('#t-save', wrap).addEventListener('click', async () => {
         const name = $('#t-name', wrap).value.trim();
         const c1 = $('#t-code', wrap).value;
@@ -998,23 +1001,214 @@ function downloadJsonFile(filename, data) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function runFullBackup(btn, statusEl) {
+function downloadTextFile(filename, text, mime) {
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/* 구글 스프레드시트·엑셀에서 바로 열리는 CSV.
+   엑셀에서 한글이 깨지지 않도록 맨 앞에 UTF-8 BOM(\uFEFF)을 붙입니다. */
+function csvCell(v) {
+  const t = String(v == null ? '' : v).replace(/\r\n?/g, '\n');
+  return `"${t.replace(/"/g, '""')}"`;
+}
+function buildWritingsCsv(backup) {
+  const head = ['반', '학생', '종류', '회차', '수업날짜', '책', '쪽', '질문/글', '선생님 한마디', '책 주제', '올린 때'];
+  const lines = [head.map(csvCell).join(',')];
+  (backup.classes || []).forEach((part) => {
+    const className = (part.class && part.class.name) || '';
+    const topicOf = {};
+    (part.books || []).forEach((b) => { if (b && b.title) topicOf[b.title] = b.writing_topic || ''; });
+    const rows = (part.writings || []).slice().sort((a, b) =>
+      String(a.session_date || a.created_at || '').localeCompare(String(b.session_date || b.created_at || ''))
+      || String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko'));
+    rows.forEach((w) => {
+      lines.push([
+        className,
+        w.student_name || '',
+        w.kind || '',
+        w.round || '',
+        w.session_date || '',
+        w.book_title || '',
+        w.page || '',
+        w.content || '',
+        w.teacher_comment || '',
+        w.topic || topicOf[w.book_title] || '',
+        String(w.created_at || '').slice(0, 16).replace('T', ' '),
+      ].map(csvCell).join(','));
+    });
+  });
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+/* 노션 '가져오기 → Markdown'으로 그대로 불러올 수 있는 문서. */
+function mdCell(v) {
+  return String(v == null ? '' : v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+function buildNotionMarkdown(backup) {
+  const c = backup.counts || {};
+  const out = [];
+  out.push(`# 인문고전 북클럽 자료`);
+  out.push('');
+  out.push(`- 내려받은 날: ${todayISO()}`);
+  out.push(`- 반 ${c.classes || 0}개 · 학생 ${c.students || 0}명 · 질문·글 ${c.writings || 0}편 · 읽은 책 ${(backup.classes || []).reduce((n, p) => n + (p.books || []).length, 0)}권`);
+  out.push(`- 도서 목록 ${c.catalog_books || 0}권 · 수업 자료 ${c.materials || 0}건 · 퀴즈 ${c.quizzes || 0}개`);
+  out.push('');
+
+  out.push('## 반 한눈에');
+  out.push('');
+  out.push('| 반 | 반 코드 | 수업 일정 | 설명 | 학생 | 질문·글 | 읽은 책 |');
+  out.push('|---|---|---|---|---|---|---|');
+  (backup.classes || []).forEach((part) => {
+    const k = part.class || {};
+    out.push(`| ${mdCell(k.name)} | ${mdCell(k.join_code)} | ${mdCell(k.schedule)} | ${mdCell(k.description)} | ${(part.roster || []).length}명 | ${(part.writings || []).length}편 | ${(part.books || []).length}권 |`);
+  });
+  out.push('');
+
+  (backup.classes || []).forEach((part) => {
+    const k = part.class || {};
+    out.push(`## ${k.name || '이름 없는 반'}`);
+    out.push('');
+    out.push(`- 반 코드: ${k.join_code || ''}`);
+    out.push(`- 수업 일정: ${k.schedule || '미정'}`);
+    if ((k.description || '').trim()) out.push(`- 소개: ${k.description.trim()}`);
+    out.push('');
+
+    out.push('### 명단');
+    out.push('');
+    (part.roster || []).forEach((r) => {
+      out.push(`- ${r.name}${r.started_on ? ` (${String(r.started_on).slice(0, 10)} 시작)` : ''} · 글 ${r.writing_count || 0}편`);
+    });
+    if (!(part.roster || []).length) out.push('- (없음)');
+    out.push('');
+
+    out.push('### 읽은 책');
+    out.push('');
+    out.push('| # | 읽은 날 | 책 | 지은이 | 출판사 | 쪽 | 단계 | 글쓰기 주제 |');
+    out.push('|---|---|---|---|---|---|---|---|');
+    (part.books || []).forEach((b, i) => {
+      out.push(`| ${b.seq || i + 1} | ${mdCell(b.read_on || '')} | ${mdCell(b.title)} | ${mdCell(b.author)} | ${mdCell(b.publisher)} | ${mdCell(b.pages || '')} | ${mdCell(b.stage || '')} | ${mdCell(b.writing_topic || b.note || '')} |`);
+    });
+    if (!(part.books || []).length) out.push('| | | (없음) | | | | | |');
+    out.push('');
+
+    out.push('### 책별 질문·글');
+    out.push('');
+    const byBook = new Map();
+    (part.writings || []).forEach((w) => {
+      const key = w.book_title || '책 미지정';
+      if (!byBook.has(key)) byBook.set(key, []);
+      byBook.get(key).push(w);
+    });
+    Array.from(byBook.keys()).sort((a, b) => a.localeCompare(b, 'ko')).forEach((title) => {
+      out.push(`#### ${title}`);
+      out.push('');
+      byBook.get(title)
+        .slice()
+        .sort((a, b) => String(a.session_date || a.created_at || '').localeCompare(String(b.session_date || b.created_at || '')))
+        .forEach((w) => {
+          const when = [w.round, w.session_date, w.page].filter(Boolean).join(' · ');
+          out.push(`- **${w.student_name || ''} · ${w.kind || ''}${when ? ` (${when})` : ''}**`);
+          String(w.content || '').split(/\r?\n/).forEach((line) => out.push(`  ${line}`));
+          if ((w.teacher_comment || '').trim()) {
+            out.push(`  - ✏️ 선생님 한마디: ${String(w.teacher_comment).replace(/\r?\n/g, ' ')}`);
+          }
+        });
+      out.push('');
+    });
+    if (!byBook.size) { out.push('(없음)'); out.push(''); }
+
+    if ((part.notices || []).length) {
+      out.push('### 공지');
+      out.push('');
+      (part.notices || []).forEach((n) => {
+        const body = String(n.body || '').replace(/!\[notice-img\]\([^)]+\)/g, '').trim();
+        out.push(`- ${n.pinned ? '📌 ' : ''}**${n.title || '공지'}** (${String(n.created_at || '').slice(0, 10)})`);
+        if (body) String(body).split(/\r?\n/).forEach((line) => out.push(`  ${line}`));
+      });
+      out.push('');
+    }
+  });
+
+  out.push('## 도서 목록');
+  out.push('');
+  out.push('| 단계 | # | 제목 | 지은이 | 출판사 | 쪽 | 장르 |');
+  out.push('|---|---|---|---|---|---|---|');
+  (backup.catalog || []).forEach((b, i) => {
+    out.push(`| ${mdCell(b.stage || '')} | ${b.seq || i + 1} | ${mdCell(b.title)} | ${mdCell(b.author)} | ${mdCell(b.publisher)} | ${mdCell(b.pages || '')} | ${mdCell(b.genre || '')} |`);
+  });
+  out.push('');
+
+  const matBook = {};
+  (backup.catalog || []).forEach((b) => { matBook[String(b.id)] = b.title || ''; });
+  const matRows = [];
+  Object.keys(backup.materials_by_book || {}).forEach((bookId) => {
+    (backup.materials_by_book[bookId] || []).forEach((m) => {
+      matRows.push({ book: matBook[String(bookId)] || '', m });
+    });
+  });
+  if (matRows.length) {
+    out.push('## 수업 자료');
+    out.push('');
+    out.push('| 책 | 자료 | 종류 | 주소·내용 |');
+    out.push('|---|---|---|---|');
+    matRows.forEach(({ book, m }) => {
+      const kind = m.kind === 'file' ? '파일' : m.kind === 'note' ? '메모' : '링크';
+      out.push(`| ${mdCell(book)} | ${mdCell(m.title)} | ${kind} | ${mdCell(m.url || m.body || '')} |`);
+    });
+    out.push('');
+  }
+
+  if ((backup.quizzes || []).length) {
+    out.push('## 퀴즈');
+    out.push('');
+    out.push('| 퀴즈 | 책 | 문항 수 |');
+    out.push('|---|---|---|');
+    (backup.quizzes || []).forEach((q) => {
+      out.push(`| ${mdCell(q.title)} | ${mdCell(q.book_title)} | ${q.question_count || ''} |`);
+    });
+    out.push('');
+  }
+
+  return out.join('\n');
+}
+
+async function runBackupExport(kind, btn, statusEl) {
   if (!btn || btn.disabled) return;
   const label = btn.textContent;
   btn.disabled = true;
   const say = (s) => { if (statusEl) statusEl.textContent = s; };
   try {
+    const building = kind === 'json' ? '전체 복원용 파일 만드는 중…'
+      : kind === 'csv' ? '엑셀용 표 만드는 중…' : '노션용 문서 만드는 중…';
     btn.textContent = '자료 모으는 중…';
     const backup = await collectBackup(say);
-    const name = `인문고전북클럽-백업-${todayISO()}.json`;
-    say('파일로 내려받는 중…');
-    downloadJsonFile(name, backup);
     const c = backup.counts;
-    say(`${name} · 반 ${c.classes}개 · 학생 ${c.students}명 · 글 ${c.writings}편 · 책 ${c.catalog_books}권`);
-    toast(`백업 파일을 내려받았어요 (반 ${c.classes}개 · 글 ${c.writings}편)`);
+    say(building);
+    let name = '';
+    if (kind === 'json') {
+      name = `인문고전북클럽-백업-${todayISO()}.json`;
+      downloadJsonFile(name, backup);
+    } else if (kind === 'csv') {
+      name = `인문고전북클럽-질문글-${todayISO()}.csv`;
+      downloadTextFile(name, buildWritingsCsv(backup), 'text/csv');
+    } else {
+      name = `인문고전북클럽-노션용-${todayISO()}.md`;
+      downloadTextFile(name, buildNotionMarkdown(backup), 'text/markdown');
+    }
+    say(`${name} · 반 ${c.classes}개 · 학생 ${c.students}명 · 글 ${c.writings}편`);
+    toast(`내려받았어요 · ${name}`);
   } catch (e) {
     say('');
-    toast(e.message || '백업을 만들지 못했어요.', 'err');
+    toast(e.message || '파일을 만들지 못했어요.', 'err');
   } finally {
     btn.disabled = false;
     btn.textContent = label;
