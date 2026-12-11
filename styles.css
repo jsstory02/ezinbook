@@ -892,6 +892,7 @@ body.fsw-lock{overflow:hidden}
   /* 휴대폰에서는 사진을 잘라 내지 않고 두 장씩 온전히 보여 줍니다 */
   .notice-img{width:calc(50% - 4px); height:auto; aspect-ratio:auto}
   .notice-img img{height:auto; object-fit:contain; background:var(--ivory-2)}
+  .notice-imgs .notice-img:only-child{width:100%}
   #modal-root .sheet.sheet-img{padding:10px}
 }
 @media (max-width:560px){
