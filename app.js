@@ -415,11 +415,12 @@ function openFullscreenWriter(ta, info) {
 /* ---------------- rpc ---------------- */
 const RPC_TIMEOUT_MS = 8000;
 
-async function rpc(fn, args) {
+async function rpc(fn, args, timeoutMs) {
   // 서버나 통신이 멈춰도 화면이 '불러오는 중…'에 갇히지 않게 8초에서 끊습니다.
+  // (자료 백업처럼 한 번에 많이 받아 오는 일은 timeoutMs로 더 길게 줍니다.)
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('서버 응답이 늦어요. 다시 시도해 주세요.')), RPC_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error('서버 응답이 늦어요. 다시 시도해 주세요.')), timeoutMs || RPC_TIMEOUT_MS);
   });
   try {
     const { data, error } = await Promise.race([sb.rpc(fn, args), timeout]);
@@ -854,6 +855,18 @@ function openTeacherSettings() {
         <button class="btn primary" id="t-save">저장</button>
       </div>
     </div>
+    <div class="card flat" style="background:#F7F3E7;border:1px solid #E6DCC5;margin-top:14px">
+      <div class="spread" style="gap:10px;align-items:flex-start">
+        <div>
+          <b class="small">💾 전체 자료 백업</b>
+          <p class="tiny muted" style="margin:4px 0 0">반·학생 명단·질문과 글·읽은 책·공지·도서 목록·퀴즈와 결과·수업 자료를 한 파일로 내려받아 보관할 수 있어요.</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="btn sm primary" id="t-backup">💾 전체 자료 백업 내려받기</button>
+      </div>
+      <div class="tiny muted" id="t-backup-status" style="margin-top:6px;min-height:1em"></div>
+    </div>
     <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
       <button type="button" class="linkbtn small" id="t-delete" style="color:#9A5A52">계정 탈퇴</button>
       <div class="tiny muted">탈퇴해도 아이들의 질문·글은 보관돼요. 선생님 개인 자료(퀴즈·수업 자료·개인 목록)만 정리됩니다.</div>
@@ -861,6 +874,7 @@ function openTeacherSettings() {
     onMount(wrap, close) {
       $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
       $('#t-delete', wrap).addEventListener('click', () => { close(); openTeacherDelete(); });
+      $('#t-backup', wrap).addEventListener('click', () => runFullBackup($('#t-backup', wrap), $('#t-backup-status', wrap)));
       $('#t-save', wrap).addEventListener('click', async () => {
         const name = $('#t-name', wrap).value.trim();
         const c1 = $('#t-code', wrap).value;
@@ -882,6 +896,129 @@ function openTeacherSettings() {
       });
     }
   });
+}
+
+/* ============================================================
+   전체 자료 백업 (교사 설정 → 💾 전체 자료 백업 내려받기)
+   기존 교사 RPC만으로 반·명단·질문과 글·읽은 책·공지·도서 목록·
+   퀴즈 결과·수업 자료를 한 번에 모아 JSON 파일로 내려받습니다.
+   (DB는 건드리지 않습니다 — 읽기만 합니다.)
+   ============================================================ */
+async function collectBackup(onStep) {
+  const step = (s) => { try { onStep(s); } catch (e) {} };
+  const soft = (p) => p.catch(() => []);
+
+  step('반 목록을 불러오는 중…');
+  const classes = (await rpc('class_list', targs(), 30000)) || [];
+
+  const classParts = [];
+  for (let i = 0; i < classes.length; i += 1) {
+    const c = classes[i];
+    step(`${c.name} 자료 모으는 중… (${i + 1}/${classes.length})`);
+    const [roster, books, writings, notices] = await Promise.all([
+      soft(rpc('class_roster', targs({ p_class_id: c.id }), 30000)),
+      soft(rpc('class_books_list', targs({ p_class_id: c.id }), 30000)),
+      soft(rpc('class_writings', targs({ p_class_id: c.id }), 45000)),
+      soft(rpc('teacher_notice_list', targs({ p_class_id: c.id }), 30000)),
+    ]);
+    classParts.push({
+      class: c,
+      roster: roster || [],
+      books: books || [],
+      writings: writings || [],
+      notices: notices || [],
+    });
+  }
+
+  step('도서 목록을 불러오는 중…');
+  const [catalog, lists, quizzes, quizHistory] = await Promise.all([
+    soft(rpc('catalog', targs(), 45000)),
+    soft(rpc('my_lists', targs(), 30000)),
+    soft(rpc('quiz_list', targs(), 30000)),
+    soft(rpc('quiz_history', targs(), 30000)),
+  ]);
+
+  /* 수업 자료 — 자료가 붙은 책만 골라 book_detail을 병렬로 가져옵니다. */
+  const materialBookIds = (catalog || [])
+    .filter((b) => Number(b.material_count) > 0)
+    .map((b) => String(b.id));
+  const materials = {};
+  const BATCH = 6;
+  for (let i = 0; i < materialBookIds.length; i += BATCH) {
+    step(`수업 자료 모으는 중… (${Math.min(i + BATCH, materialBookIds.length)}/${materialBookIds.length})`);
+    const chunk = materialBookIds.slice(i, i + BATCH);
+    const rows = await Promise.all(chunk.map((id) => rpc('book_detail', targs({ p_book_id: id }), 30000).catch(() => null)));
+    rows.forEach((d, j) => {
+      if (d && Array.isArray(d.materials) && d.materials.length) materials[chunk[j]] = d.materials;
+    });
+  }
+
+  const writingsTotal = classParts.reduce((n, p) => n + p.writings.length, 0);
+  const studentsTotal = classParts.reduce((n, p) => n + p.roster.length, 0);
+  const materialsTotal = Object.values(materials).reduce((n, arr) => n + arr.length, 0);
+
+  const backup = {
+    app: '인문고전 북클럽',
+    format: 'inbook-backup',
+    version: 1,
+    exported_at: new Date().toISOString(),
+    exported_by: { teacher_name: store.teacher.name, teacher_id: store.teacher.id || null },
+    counts: {
+      classes: classParts.length,
+      students: studentsTotal,
+      writings: writingsTotal,
+      class_books: classParts.reduce((n, p) => n + p.books.length, 0),
+      notices: classParts.reduce((n, p) => n + p.notices.length, 0),
+      catalog_books: (catalog || []).length,
+      lists: (lists || []).length,
+      quizzes: (quizzes || []).length,
+      quiz_history: (quizHistory || []).length,
+      materials: materialsTotal,
+    },
+    classes: classParts,
+    catalog: catalog || [],
+    lists: lists || [],
+    quizzes: quizzes || [],
+    quiz_history: quizHistory || [],
+    materials_by_book: materials,
+  };
+  return backup;
+}
+
+function downloadJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function runFullBackup(btn, statusEl) {
+  if (!btn || btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  const say = (s) => { if (statusEl) statusEl.textContent = s; };
+  try {
+    btn.textContent = '자료 모으는 중…';
+    const backup = await collectBackup(say);
+    const name = `인문고전북클럽-백업-${todayISO()}.json`;
+    say('파일로 내려받는 중…');
+    downloadJsonFile(name, backup);
+    const c = backup.counts;
+    say(`${name} · 반 ${c.classes}개 · 학생 ${c.students}명 · 글 ${c.writings}편 · 책 ${c.catalog_books}권`);
+    toast(`백업 파일을 내려받았어요 (반 ${c.classes}개 · 글 ${c.writings}편)`);
+  } catch (e) {
+    say('');
+    toast(e.message || '백업을 만들지 못했어요.', 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
 }
 
 function openTeacherDelete() {
