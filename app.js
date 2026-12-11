@@ -482,30 +482,53 @@ function renderTopbar(active) {
     nav.push(`<a href="#/student/quizzes" class="${active === 'quizzes' ? 'on' : ''}">퀴즈</a>`);
     nav.push(`<a href="#/student/anthology" class="${active === 'anthology' ? 'on' : ''}">문집</a>`);
   }
+  /* 링크 메뉴(.topnav)는 좁은 화면에서 접히지만, 이름과 로그아웃 버튼은
+     `.top-actions`에 따로 두어 폰에서도 상단바 오른쪽에 늘 보이게 합니다. */
+  const who = isTeacher
+    ? `${esc(t.name)}<span class="who-sub"> 선생님</span>`
+    : isStudent
+      ? `${esc(s.name)}${s.info && s.info.class_name ? `<span class="who-sub"> · ${esc(classNick(s.info.class_name))}</span>` : ''}`
+      : '';
   bar.innerHTML = `
     <div class="topbar-in">
-      <a class="logo" href="#/"><span class="mark">북</span><span>인문고전 북클럽</span></a>
-      <nav class="topnav">
-        ${nav.join('')}
+      <a class="logo" href="#/"><span class="mark">북</span><span class="logo-txt">인문고전 북클럽</span></a>
+      <nav class="topnav">${nav.join('')}</nav>
+      <div class="top-actions">
         ${isTeacher
-          ? `<span class="who">${esc(t.name)} 선생님</span><button class="btn sm ghost" id="btn-logout">나가기</button>`
+          ? `<span class="who">${who}</span><button type="button" class="btn sm logout" data-logout="teacher">로그아웃</button>`
           : isStudent
-            ? `<span class="who">${esc(s.name)}${s.info && s.info.class_name ? ' · ' + esc(classNick(s.info.class_name)) : ''}</span><button class="btn sm ghost" id="btn-slogout">나가기</button>`
+            ? `<span class="who">${who}</span><button type="button" class="btn sm logout" data-logout="student">로그아웃</button>`
             : `<a href="#/teacher/login">선생님</a><a href="#/student/login">학생</a>`}
-      </nav>
+      </div>
     </div>`;
-  const lo = $('#btn-logout');
-  if (lo) lo.addEventListener('click', () => {
-    if (!confirm('로그아웃할까요? (저장된 반·글은 그대로 남아 있어요)')) return;
-    clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
-  });
-  const slo = $('#btn-slogout');
-  if (slo) slo.addEventListener('click', () => {
-    if (!confirm('나갈까요? 다시 들어오려면 반 코드와 이름을 넣으면 됩니다.')) return;
-    saveStudent(null); location.hash = '#/'; render();
-  });
   renderClassBar();
   renderTabbar(active, role);
+}
+
+/* ---------- 로그아웃 ----------
+   window.confirm은 삼성 인터넷·카카오톡 같은 인앱 브라우저에서 막히거나 잘 보이지
+   않아서, 앱 자체 확인 창(modal)으로 한 번 더 묻고 나갑니다. */
+function logoutTeacher() {
+  clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
+}
+function logoutStudent() {
+  saveStudent(null); location.hash = '#/'; render();
+}
+function askLogout(kind) {
+  const isTeacher = kind === 'teacher';
+  const m = modal(`
+    <h2 style="margin-bottom:4px">로그아웃할까요?</h2>
+    <p class="small muted" style="margin:0 0 16px">${isTeacher
+      ? '다시 들어오려면 이름과 선생님 코드를 넣으면 됩니다. 반·학생·아이들 글은 그대로 남아 있어요.'
+      : '다시 들어오려면 반 코드와 이름을 넣으면 됩니다. 남긴 질문과 글은 그대로 남아 있어요.'}</p>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button type="button" class="btn ghost" data-close>취소</button>
+      <button type="button" class="btn primary" id="ask-logout-ok">로그아웃</button>
+    </div>`);
+  $('#ask-logout-ok', m.wrap).addEventListener('click', () => {
+    m.close();
+    if (isTeacher) logoutTeacher(); else logoutStudent();
+  });
 }
 
 /* 학생 화면 상단의 '내 반' 띠 — 연결된 반을 로그아웃 없이 오갑니다. */
@@ -791,7 +814,7 @@ async function viewTeacherHome() {
   const classes = await rpc('class_list', targs());
   store.classes = classes;
   const cards = classes.map((c) => `
-    <a class="card classcard" href="#/teacher/class/${c.id}">
+    <a class="card classcard" href="#/teacher/class/${c.id}?tab=notice">
       <div class="spread">
         <h3>${esc(c.name)}</h3>
         <span class="tag navy">${esc(c.schedule || '일정 미정')}</span>
@@ -1288,7 +1311,7 @@ function openNewClass() {
           }));
           close();
           toast(`반을 만들었어요 · 코드 ${r.join_code}`);
-          location.hash = `#/teacher/class/${r.id}`;
+          location.hash = `#/teacher/class/${r.id}?tab=notice`;
           if (location.hash.includes(r.id)) render();
         } catch (err) { toast(err.message, 'err'); }
         busy(btn, false);
@@ -6134,6 +6157,15 @@ async function viewStudentHome() {
     rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
+  /* 우리 반 책은 최근에 함께 읽은 책부터 — read_on 최신순, 날짜가 없는 책은 맨 뒤.
+     (연도 칩 '전체/2026년/2025년'과 크게·작게 보기 모두 이 순서를 그대로 씁니다) */
+  read.sort((a, b) => {
+    const da = String(a.read_on || ''), db = String(b.read_on || '');
+    if (!da && !db) return 0;
+    if (!da) return 1;
+    if (!db) return -1;
+    return db.localeCompare(da);
+  });
   saveStudent(Object.assign({}, st, { info }));
   // 처음 그린 상단바·'내 반' 칩은 저장해 둔 옛 이름일 수 있으니,
   // 서버에서 받은 새 반 이름으로 바로 다시 그립니다.
@@ -6163,6 +6195,7 @@ async function viewStudentHome() {
         <h1 style="margin-top:2px">안녕, ${esc(st.name)}!</h1>
         ${multi ? `<p class="small muted" style="margin:6px 0 0">지금 <b>${esc(classNick(info.class_name))}</b> 반 · 연결된 반 ${entries.length}개 — 맨 위 <b>내 반</b>에서 눌러 바꿔요.</p>` : ''}
       </div>
+      <button type="button" class="btn sm logout" data-logout="student">로그아웃</button>
     </div>
 
     ${active ? `<a class="card" href="#/student/quiz/${active.id}" style="display:block;border-color:var(--gold);background:#FFF9EC;margin:14px 0">
@@ -7120,6 +7153,14 @@ async function viewStudentQuiz(sessionId) {
    boot
    ============================================================ */
 window.addEventListener('DOMContentLoaded', () => {
+  // 로그아웃 버튼은 상단바·학생 홈 어디에 있든 화면을 다시 그려도 계속 동작하도록
+  //(버튼마다 리스너를 붙이지 않고) 한 곳에서 받습니다.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-logout]');
+    if (!b) return;
+    e.preventDefault();
+    askLogout(b.dataset.logout === 'teacher' ? 'teacher' : 'student');
+  });
   if (!location.hash) location.hash = '#/';
   render();
   // 홈 화면에 추가(PWA) — 오프라인 첫 화면용 서비스 워커

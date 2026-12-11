@@ -62,8 +62,9 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
   background:rgba(250,247,240,.93); backdrop-filter:blur(12px);
   border-bottom:1px solid var(--line);
 }
-.topbar-in{max-width:1120px; margin:0 auto; padding:10px 18px; display:flex; align-items:center; gap:14px}
-.logo{display:flex; align-items:center; gap:9px; font-family:'Jua',sans-serif; font-size:22px; color:var(--navy)}
+.topbar-in{max-width:1120px; margin:0 auto; padding:10px 18px; display:flex; align-items:center; gap:10px}
+.logo{display:flex; align-items:center; gap:9px; font-family:'Jua',sans-serif; font-size:22px; color:var(--navy); min-width:0}
+.logo .logo-txt{white-space:nowrap}
 .logo .mark{
   width:34px;height:34px;border-radius:11px;background:var(--navy);color:var(--gold);
   display:grid;place-items:center;font-size:17px;box-shadow:var(--shadow-sm)
@@ -76,6 +77,17 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
 .topnav a:hover{background:var(--ivory-2)}
 .topnav a.on{background:var(--navy); color:#fff}
 .who{font-size:13px; color:var(--muted); margin-left:6px}
+/* 오른쪽 끝: 이름 + 로그아웃 버튼 — 폰에서도 접히지 않고 늘 보입니다. */
+.top-actions{display:flex; align-items:center; gap:8px; margin-left:4px; flex:none}
+.top-actions .who{margin-left:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:26vw; color:var(--navy-2); font-weight:600}
+.top-actions .who-sub{color:var(--muted)}
+.top-actions > a{padding:7px 12px; border-radius:999px; font-size:14.5px; color:var(--navy-2)}
+.top-actions > a:hover{background:var(--ivory-2)}
+.btn.logout{
+  background:#fff; border:1px solid var(--navy); color:var(--navy);
+  font-weight:700; white-space:nowrap; letter-spacing:.01em;
+}
+.btn.logout:hover{background:var(--navy); border-color:var(--navy); color:#fff}
 
 /* ---------- 학생 '내 반' 띠 (연결된 반 전환) ---------- */
 .classbar{background:rgba(247,242,231,.96); border-bottom:1px solid var(--line)}
@@ -396,6 +408,14 @@ body.fsw-lock{overflow:hidden}
 .tabbar a.on{color:var(--navy); background:var(--ivory-2)}
 @media(max-width:720px){
   .topnav{display:none}
+  .topbar-in{padding:8px 12px; gap:8px}
+  .logo{font-size:17.5px; gap:7px}
+  .logo .mark{width:28px; height:28px; border-radius:9px; font-size:14px}
+  .top-actions{margin-left:auto; gap:6px}
+  .top-actions .who{font-size:12.5px; max-width:32vw}
+  /* 좁은 화면에서는 이름만 — 반 이름은 바로 아래 '내 반' 띠에 있습니다. */
+  .top-actions .who-sub{display:none}
+  .btn.logout{padding:7px 12px; min-height:36px; font-size:13.5px}
   .tabbar{display:flex}
   .view{padding:16px 14px 92px}
   .hero{padding:30px 22px 26px; border-radius:22px}
