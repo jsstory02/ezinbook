@@ -2379,14 +2379,14 @@ async function classRoster(body, cls) {
           <button class="btn sm primary" type="submit">추가</button>
         </form>
       </div>
-      ${roster.length ? `<table class="table">
+      ${roster.length ? `<div style="overflow-x:auto"><table class="table">
         <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
           <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td>
           <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
           <td>${r.writing_count}편</td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
-        </tbody></table>`
+          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
+        </tbody></table></div>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
       <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
     </div>`;
@@ -2426,6 +2426,9 @@ async function classRoster(body, cls) {
       }
     });
   }));
+  $$('[data-move]', body).forEach((b) => b.addEventListener('click', () => openStudentMove(cls, {
+    id: b.dataset.move, name: b.dataset.name || '', startedOn: b.dataset.on || '',
+  })));
   $$('[data-start]', body).forEach((b) => b.addEventListener('click', () => {
     const name = b.dataset.name || '';
     modal(`
@@ -2459,6 +2462,67 @@ async function classRoster(body, cls) {
     try { await rpc('student_remove', targs({ p_student_id: b.dataset.rm })); toast('뺐어요'); render(); }
     catch (err) { toast(err.message, 'err'); }
   }));
+}
+
+/* 명단의 학생을 다른 반으로 옮기거나, 두 반에 함께 넣습니다.
+   질문·글은 반과 학생 이름으로 저장되어 있어서 어느 쪽이든 원래 반에 그대로 남습니다. */
+async function openStudentMove(cls, st) {
+  let classes = store.classes;
+  if (!classes) {
+    try { classes = await rpc('class_list', targs()); store.classes = classes; }
+    catch (e) { toast(e.message, 'err'); return; }
+  }
+  const others = (classes || []).filter((c) => c.id !== cls.id);
+  if (!others.length) {
+    modal(`
+      <h2 style="margin-bottom:4px">반 옮기기</h2>
+      <p class="small muted">옮길 다른 반이 아직 없어요. 새 반을 먼저 만들어 주세요.</p>
+      <div class="row" style="justify-content:flex-end;margin-top:10px">
+        <button class="btn ghost" data-close>닫기</button>
+      </div>`);
+    return;
+  }
+  const name = st.name || '';
+  const optLabel = (c) => `${c.name} (${c.student_count || 0}명)`;
+  const modeRow = (value, title, desc, checked) => `
+    <label class="row" style="align-items:flex-start;gap:8px;background:#FAF7F0;border:1px solid #E7DFCE;border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer">
+      <input type="radio" name="mv-mode" value="${value}"${checked ? ' checked' : ''} style="width:18px;margin-top:3px">
+      <span style="flex:1"><b>${title}</b><span class="tiny muted" style="display:block">${desc}</span></span>
+    </label>`;
+  modal(`
+    <h2 style="margin-bottom:4px">반 옮기기</h2>
+    <p class="small muted" style="margin-bottom:10px"><b>${esc(name)}</b> 학생을 '${esc(cls.name)}' 반 명단에서 다른 반으로 옮깁니다.</p>
+    <label class="field"><span>옮길 반</span>
+      <select id="mv-class">${others.map((c) => `<option value="${esc(c.id)}">${esc(optLabel(c))}</option>`).join('')}</select>
+    </label>
+    <div class="field"><span>처리 방식</span>
+      ${modeRow('move', '반 옮기기', '이 반 명단에서 빼고, 고른 반으로 보냅니다.', true)}
+      ${modeRow('both', '다른 반에도 함께 넣기', '두 반 명단에 모두 남습니다.', false)}
+    </div>
+    <p class="small muted">기존 반에 남긴 질문과 글은 그대로 보관됩니다.${st.startedOn ? ' 시작일은 옮긴 반 명단에서 다시 정해 주세요.' : ''}</p>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn primary" id="mv-go">옮기기</button>
+    </div>`, {
+    onMount(wrap, close) {
+      $('#mv-go', wrap).addEventListener('click', async () => {
+        const btn = $('#mv-go', wrap);
+        const targetId = $('#mv-class', wrap).value;
+        const mode = ($('input[name="mv-mode"]:checked', wrap) || {}).value || 'move';
+        const target = others.find((c) => c.id === targetId);
+        if (!target) { toast('옮길 반을 골라 주세요.', 'err'); return; }
+        busy(btn, true);
+        try {
+          await rpc('student_add', targs({ p_class_id: targetId, p_student: name }));
+          if (mode === 'move') await rpc('student_remove', targs({ p_student_id: st.id }));
+          store.classes = null;
+          close();
+          toast(`${name} → ${target.name} 반${mode === 'move' ? '으로 옮겼어요' : '에도 함께 넣었어요'}`);
+          render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
 }
 
 async function classQuiz(body, cls) {
