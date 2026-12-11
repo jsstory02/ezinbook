@@ -2307,7 +2307,7 @@ async function classBooks(body, cls) {
               toast('서점 정보를 넣었어요');
             }));
           } catch (e) {
-            bsOut.innerHTML = `<div class="small muted" style="padding:8px 2px">불러오지 못했어요: ${esc(e.message)}<br>서점 검색은 inbookclub.vercel.app·ezinbook.vercel.app 주소에서 열었을 때만 돼요.</div>`;
+            bsOut.innerHTML = `<div class="small muted" style="padding:8px 2px">불러오지 못했어요: ${esc(e.message)}<br>서점 검색은 inbookclub.vercel.app 주소에서 열었을 때만 돼요.</div>`;
           }
         };
         $('#bk-bs-go', wrap).addEventListener('click', searchBook);
@@ -4145,7 +4145,7 @@ function bindBookSearch(wrap, apply) {
         toast('서점 정보를 넣었어요');
       }));
     } catch (e) {
-      out.innerHTML = `<div class="small muted" style="padding:8px 2px">불러오지 못했어요: ${esc(e.message)}<br>인터넷 서점 검색은 ezinbook.vercel.app 주소에서 열었을 때만 돼요.</div>`;
+      out.innerHTML = `<div class="small muted" style="padding:8px 2px">불러오지 못했어요: ${esc(e.message)}<br>인터넷 서점 검색은 inbookclub.vercel.app 주소에서 열었을 때만 돼요.</div>`;
     }
   };
 

@@ -2,7 +2,7 @@
 
 아이들과 함께 읽는 책, 수업 자료, 실시간 퀴즈, 아이들의 질문과 글쓰기, 그리고 한 해의 글을 책으로 묶는 문집까지 한 곳에서 쓰는 웹앱입니다.
 
-- **앱 주소**: https://inbookclub.vercel.app (같은 앱: https://ezinbook.vercel.app)
+- **앱 주소**: https://inbookclub.vercel.app
 - **저장소**: https://github.com/jsstory02/ezinbook
 - **미러(백업) 주소**: https://jsstory02.github.io/ezinbook/ — 같은 코드가 GitHub Pages에도 올라가 있습니다.
 - 설치 없음 · 폰 브라우저(사파리·크롬)에서 링크만 열면 됩니다. 빌드 도구 없는 순수 HTML/CSS/JS.
@@ -52,7 +52,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 앱 | https://inbookclub.vercel.app · https://ezinbook.vercel.app |
+| 앱 | https://inbookclub.vercel.app |
 | GitHub | https://github.com/jsstory02/ezinbook |
 | Supabase 프로젝트 | `ezinbook` · ref `lijwolhwjbbsokodzrzm` · 리전 ap-northeast-2(서울) |
 | API URL | https://lijwolhwjbbsokodzrzm.supabase.co |
