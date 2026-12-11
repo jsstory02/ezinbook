@@ -1465,7 +1465,7 @@ async function classNotices(body, cls) {
       </div>
       <p class="small muted" style="margin:4px 0 12px">이 반 아이들 화면 맨 위에 <b>📢 우리 반 공지</b>로 보입니다. <b>📌 상단 고정</b>을 켜 두면 가장 위에 오래 남아요.</p>
       <label class="field"><span>제목 (선택)</span>
-        <input id="nt-title" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
+        <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
       <label class="field"><span>내용</span>
         <textarea id="nt-body" style="min-height:130px" placeholder="아이들에게 전할 내용을 적어 주세요. 줄바꿈도 그대로 보여요."></textarea></label>
       <div class="spread wrap" style="margin-top:2px">
