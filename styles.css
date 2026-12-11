@@ -836,3 +836,33 @@ body.fsw-lock{overflow:hidden}
   resize:vertical
 }
 .topic-input:focus{outline:none; border-color:var(--gold); box-shadow:0 0 0 2px rgba(197,155,72,.18)}
+
+/* ---------- 반별 공지 (교사 등록 · 학생 홈) ---------- */
+.notice-form textarea{min-height:130px}
+.checkline{
+  display:inline-flex; align-items:center; gap:8px; font-size:15px;
+  color:var(--navy); cursor:pointer; user-select:none; padding:4px 0
+}
+.checkline input{width:18px; height:18px; margin:0; accent-color:var(--navy); cursor:pointer}
+.notice-title{
+  font-family:'Jua',sans-serif; font-size:17px; color:var(--navy);
+  margin:4px 0 4px; line-height:1.4
+}
+.notice-card .notice-title{font-size:18px}
+.notice-card .btn.danger{color:var(--rose)}
+.notice-card .who{gap:10px}
+.notice-home{
+  border-color:#EBDCBA;
+  background:linear-gradient(180deg,#FFFDF8 0%,#FFF8EA 100%)
+}
+.notice-home h2{color:var(--navy)}
+.notice-item{border-top:1px dashed var(--line); padding:12px 0 6px}
+.notice-item:first-child{border-top:0; padding-top:2px}
+.notice-meta{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:2px}
+.notice-body{
+  white-space:pre-wrap; overflow-wrap:anywhere;
+  font-size:15px; line-height:1.75; color:var(--ink)
+}
+@media (max-width:560px){
+  .notice-card .who{gap:6px}
+}

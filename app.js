@@ -255,6 +255,14 @@ function fmtDate(d) {
   if (!y || !m || !dd) return s;
   return `${Number(y)}.${Number(m)}.${Number(dd)}`;
 }
+/* 공지 올린 시각 — 기기 시간대(한국)로 날짜와 시:분까지 */
+function fmtNoticeWhen(d) {
+  if (!d) return '';
+  const t = new Date(d);
+  if (isNaN(t.getTime())) return fmtDate(d);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}.${t.getMonth() + 1}.${t.getDate()} ${p(t.getHours())}:${p(t.getMinutes())}`;
+}
 function fmtLong(d) {
   if (!d) return '';
   const s = String(d).slice(0, 10);
@@ -990,6 +998,7 @@ async function viewClass(classId, query) {
       <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
       <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
+      <a class="chip ${tab === 'notice' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=notice">📢 공지</a>
       <a class="chip ${tab === 'anthology' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=anthology">📖 문집</a>
     </div>
     <div id="tab-body"></div>`;
@@ -1003,6 +1012,7 @@ async function viewClass(classId, query) {
   if (tab === 'roster') return classRoster(body, cls);
   if (tab === 'quiz') return classQuiz(body, cls);
   if (tab === 'books') return classBooks(body, cls);
+  if (tab === 'notice') return classNotices(body, cls);
   if (tab === 'anthology') return classAnthologyTab(body, cls);
 }
 
@@ -1431,6 +1441,148 @@ function bookGroupHTML(b, bi, isCol, opts) {
         </div>`;
       }).join('')}</div>`}
     </section>`;
+}
+
+/* ============================================================
+   반별 공지 (교사)
+   ============================================================ */
+async function classNotices(body, cls) {
+  body.innerHTML = '<div class="empty">불러오는 중…</div>';
+  let notices = [];
+  try {
+    notices = await rpc('teacher_notice_list', targs({ p_class_id: cls.id })) || [];
+  } catch (e) {
+    body.innerHTML = `<div class="card empty"><span class="ico">😥</span>${esc(e.message)}</div>`;
+    return;
+  }
+  let editing = null;   // 수정 중인 공지(없으면 새 공지)
+
+  body.innerHTML = `
+    <div class="card notice-form">
+      <div class="spread" style="margin-bottom:2px">
+        <h3 id="nt-form-title">새 공지 쓰기</h3>
+        <span class="tiny muted" id="nt-editing"></span>
+      </div>
+      <p class="small muted" style="margin:4px 0 12px">이 반 아이들 화면 맨 위에 <b>📢 우리 반 공지</b>로 보입니다. <b>📌 상단 고정</b>을 켜 두면 가장 위에 오래 남아요.</p>
+      <label class="field"><span>제목 (선택)</span>
+        <input id="nt-title" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
+      <label class="field"><span>내용</span>
+        <textarea id="nt-body" style="min-height:130px" placeholder="아이들에게 전할 내용을 적어 주세요. 줄바꿈도 그대로 보여요."></textarea></label>
+      <div class="spread wrap" style="margin-top:2px">
+        <label class="checkline"><input type="checkbox" id="nt-pinned"><span>📌 상단 고정</span></label>
+        <div class="row">
+          <button type="button" class="btn ghost hide" id="nt-cancel">수정 취소</button>
+          <button type="button" class="btn primary" id="nt-save">공지 올리기</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="spread" style="margin:22px 0 10px">
+      <h2>올린 공지</h2>
+      <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
+    </div>
+    <div class="stack" id="nt-list"></div>`;
+
+  const fTitle = $('#nt-title');
+  const fBody = $('#nt-body');
+  const fPin = $('#nt-pinned');
+  const btnSave = $('#nt-save');
+  const btnCancel = $('#nt-cancel');
+
+  const resetForm = () => {
+    editing = null;
+    fTitle.value = '';
+    fBody.value = '';
+    fPin.checked = false;
+    $('#nt-form-title').textContent = '새 공지 쓰기';
+    $('#nt-editing').textContent = '';
+    btnSave.textContent = '공지 올리기';
+    btnCancel.classList.add('hide');
+  };
+
+  const drawList = () => {
+    const box = $('#nt-list');
+    $('#nt-count').textContent = String(notices.length);
+    if (!notices.length) {
+      box.innerHTML = `<div class="card empty"><span class="ico">📢</span>아직 올린 공지가 없어요.<br><span class="tiny">위에서 첫 공지를 써 보세요. 아이 화면에는 공지 칸이 아예 보이지 않아요.</span></div>`;
+      return;
+    }
+    box.innerHTML = notices.map((n) => {
+      const edited = n.updated_at && n.created_at && String(n.updated_at) !== String(n.created_at);
+      return `<div class="wcard notice-card">
+        <div class="who">
+          ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
+          <span>${fmtNoticeWhen(n.created_at)}</span>
+          ${edited ? `<span class="tiny muted">· 수정 ${fmtNoticeWhen(n.updated_at)}</span>` : ''}
+          <span class="grow"></span>
+          <button type="button" class="btn sm ghost" data-edit="${n.id}">수정</button>
+          <button type="button" class="btn sm ghost danger" data-del="${n.id}">삭제</button>
+        </div>
+        ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
+        <div class="body">${esc(n.body)}</div>
+      </div>`;
+    }).join('');
+
+    $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => {
+      const n = notices.find((x) => String(x.id) === b.dataset.edit);
+      if (!n) return;
+      editing = n;
+      fTitle.value = n.title || '';
+      fBody.value = n.body || '';
+      fPin.checked = !!n.pinned;
+      $('#nt-form-title').textContent = '공지 수정';
+      $('#nt-editing').textContent = `${fmtNoticeWhen(n.created_at)}에 올린 공지`;
+      btnSave.textContent = '수정 저장';
+      btnCancel.classList.remove('hide');
+      $('.notice-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      fBody.focus();
+    }));
+
+    $$('[data-del]', box).forEach((b) => b.addEventListener('click', async () => {
+      const n = notices.find((x) => String(x.id) === b.dataset.del);
+      if (!n) return;
+      if (!confirm(`이 공지를 지울까요?\n\n${(n.title || '').trim() ? n.title + '\n' : ''}${String(n.body || '').slice(0, 60)}\n\n아이들 화면에서도 바로 사라집니다.`)) return;
+      busy(b, true);
+      try {
+        await rpc('teacher_notice_delete', targs({ p_notice_id: n.id }));
+        notices = notices.filter((x) => x.id !== n.id);
+        if (editing && editing.id === n.id) resetForm();
+        drawList();
+        toast('공지를 지웠어요');
+      } catch (err) {
+        toast(err.message, 'err');
+        busy(b, false);
+      }
+    }));
+  };
+
+  btnCancel.addEventListener('click', resetForm);
+
+  btnSave.addEventListener('click', async () => {
+    const title = fTitle.value.trim();
+    const text = fBody.value.trim();
+    if (!text) { toast('공지 내용을 적어 주세요.', 'err'); fBody.focus(); return; }
+    const wasEditing = !!editing;
+    busy(btnSave, true);
+    try {
+      const saved = await rpc('teacher_notice_save', targs({
+        p_class_id: cls.id,
+        p_notice_id: editing ? editing.id : null,
+        p_title: title,
+        p_body: text,
+        p_pinned: !!fPin.checked,
+      }));
+      notices = notices.filter((x) => x.id !== saved.id).concat([saved]);
+      notices.sort((a, b) => (b.pinned - a.pinned) || String(b.created_at).localeCompare(String(a.created_at)));
+      resetForm();
+      drawList();
+      toast(wasEditing ? '공지를 고쳤어요' : '공지를 올렸어요');
+    } catch (err) { toast(err.message, 'err'); }
+    btnSave.disabled = false;
+    btnSave.textContent = editing ? '수정 저장' : '공지 올리기';
+  });
+
+  drawList();
 }
 
 async function classBooks(body, cls) {
@@ -5488,6 +5640,15 @@ async function viewStudentHome() {
   const active = lookup && lookup.active;
   const entries = studentEntries();
   const multi = entries.length > 1;
+  const notices = Array.isArray(info.notices) ? info.notices : [];
+  const noticeHome = notices.length ? `<div class="card notice-home" style="margin:14px 0">
+      <div class="spread" style="margin-bottom:2px">
+        <h2 style="font-size:20px">📢 우리 반 공지</h2>
+        <span class="tiny muted">${esc(classNick(info.class_name))} 반 · ${notices.length}건</span>
+      </div>
+      <div class="stack" id="sh-notice-list" style="margin-top:10px;gap:0"></div>
+      ${notices.length > 2 ? `<div style="margin-top:10px"><button type="button" class="btn sm ghost" id="sh-notice-more">이전 공지 더 보기 (${notices.length - 2}개)</button></div>` : ''}
+    </div>` : '';
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:6px">
@@ -5504,6 +5665,8 @@ async function viewStudentHome() {
           <div class="small muted">${active.joined}명 참여 · 문제 ${active.question_count}개 · 눌러서 참여!</div></div>
         <span class="btn sm gold">참여하기 →</span>
       </div></a>` : ''}
+
+    ${noticeHome}
 
     <div class="grid c3" style="margin:14px 0">
       <a class="card" href="#/student/write">
@@ -5541,6 +5704,28 @@ async function viewStudentHome() {
 
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
+
+  /* 📢 우리 반 공지 — 고정·최신 2건을 먼저, 나머지는 펼쳐 보기 */
+  if (notices.length) {
+    const SHOW = 2;
+    const listEl = $('#sh-notice-list');
+    const moreBtn = $('#sh-notice-more');
+    let expanded = false;
+    const drawNotices = () => {
+      const shown = expanded ? notices : notices.slice(0, SHOW);
+      listEl.innerHTML = shown.map((n) => `<div class="notice-item${n.pinned ? ' pinned' : ''}">
+        <div class="notice-meta">
+          ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
+          <span class="tiny muted">${fmtNoticeWhen(n.created_at)}</span>
+        </div>
+        ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
+        <div class="notice-body">${esc(n.body)}</div>
+      </div>`).join('');
+      if (moreBtn) moreBtn.textContent = expanded ? '접기' : `이전 공지 더 보기 (${notices.length - SHOW}개)`;
+    };
+    if (moreBtn) moreBtn.addEventListener('click', () => { expanded = !expanded; drawNotices(); });
+    drawNotices();
+  }
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
   let year = 'all';

@@ -3898,3 +3898,136 @@ grant execute on function public.teacher_book_topic(text, text, uuid, text) to a
 -- select student_name, count(*) from public.writings where student_name in ('공통','교사 질문') group by 1;
 -- select name from public.students where name = '공통';
 
+
+-- ============================================================
+-- 2026-12-11 (2) 반별 공지사항 (class_notices)
+--   · 교사: teacher_notice_list / teacher_notice_save / teacher_notice_delete
+--   · 학생: student_join 응답의 'notices' 키
+-- ============================================================
+
+create table if not exists public.class_notices (
+  id         uuid primary key default gen_random_uuid(),
+  class_id   uuid not null references public.classes(id) on delete cascade,
+  title      text not null default '',
+  body       text not null,
+  pinned     boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists class_notices_class_idx
+  on public.class_notices (class_id, pinned desc, created_at desc);
+
+alter table public.class_notices enable row level security;
+revoke all on public.class_notices from anon, authenticated;
+
+create or replace function public.teacher_notice_list(p_name text, p_code text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes c where c.id = p_class_id and c.teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', n.id, 'title', n.title, 'body', n.body, 'pinned', n.pinned,
+      'created_at', n.created_at, 'updated_at', n.updated_at
+    ) order by n.pinned desc, n.created_at desc)
+    from public.class_notices n
+   where n.class_id = p_class_id), '[]'::json);
+end $$;
+
+grant execute on function public.teacher_notice_list(text, text, uuid) to anon, authenticated;
+
+create or replace function public.teacher_notice_save(
+  p_name text, p_code text, p_class_id uuid,
+  p_notice_id uuid default null, p_title text default '', p_body text default '',
+  p_pinned boolean default false)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; n public.class_notices;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes c where c.id = p_class_id and c.teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  if btrim(coalesce(p_body, '')) = '' then
+    raise exception '공지 내용을 입력해 주세요.' using errcode = 'P0001';
+  end if;
+  if p_notice_id is null then
+    insert into public.class_notices (class_id, title, body, pinned)
+    values (p_class_id, btrim(coalesce(p_title, '')), btrim(p_body), coalesce(p_pinned, false))
+    returning * into n;
+  else
+    update public.class_notices
+       set title = btrim(coalesce(p_title, '')),
+           body = btrim(p_body),
+           pinned = coalesce(p_pinned, false),
+           updated_at = now()
+     where id = p_notice_id and class_id = p_class_id
+     returning * into n;
+    if n.id is null then
+      raise exception '공지를 찾을 수 없습니다.' using errcode = 'P0001';
+    end if;
+  end if;
+  return json_build_object(
+    'id', n.id, 'title', n.title, 'body', n.body, 'pinned', n.pinned,
+    'created_at', n.created_at, 'updated_at', n.updated_at);
+end $$;
+
+grant execute on function public.teacher_notice_save(text, text, uuid, uuid, text, text, boolean)
+  to anon, authenticated;
+
+create or replace function public.teacher_notice_delete(p_name text, p_code text, p_notice_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; gone uuid;
+begin
+  t := public.t_check(p_name, p_code);
+  delete from public.class_notices n
+   using public.classes c
+   where n.id = p_notice_id
+     and c.id = n.class_id
+     and c.teacher_id = t.id
+  returning n.id into gone;
+  if gone is null then
+    raise exception '공지를 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  return json_build_object('ok', true, 'id', gone);
+end $$;
+
+grant execute on function public.teacher_notice_delete(text, text, uuid) to anon, authenticated;
+
+-- student_join: 'notices' 키 추가 (기존 키 그대로) — 위 2946줄 정의를 대체합니다.
+create or replace function public.student_join(p_code text, p_name text)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare c public.classes; t public.teachers;
+begin
+  c := public._class_by_code(p_code);
+  if length(trim(coalesce(p_name,''))) < 1 then
+    raise exception '이름을 입력해 주세요.' using errcode='P0001';
+  end if;
+  insert into public.students (class_id, name) values (c.id, trim(p_name))
+  on conflict (class_id, name) do nothing;
+  select * into t from public.teachers where id = c.teacher_id;
+  return json_build_object(
+    'class_id', c.id, 'class_name', c.name, 'description', c.description,
+    'schedule', c.schedule, 'teacher_name', t.name,
+    'started_on', (select s.started_on from public.students s
+                    where s.class_id = c.id
+                      and lower(trim(s.name)) = lower(trim(p_name)) limit 1),
+    'writing_count', (select count(*) from public.writings w where w.class_id = c.id),
+    'students', coalesce((select json_agg(s.name order by s.name) from public.students s where s.class_id = c.id), '[]'::json),
+    'notices', coalesce((select json_agg(json_build_object(
+                    'id', n.id, 'title', n.title, 'body', n.body, 'pinned', n.pinned,
+                    'created_at', n.created_at, 'updated_at', n.updated_at)
+                  order by n.pinned desc, n.created_at desc)
+                 from public.class_notices n
+                where n.class_id = c.id), '[]'::json)
+  );
+end $$;
+
+grant execute on function public.student_join(text, text) to anon, authenticated;
