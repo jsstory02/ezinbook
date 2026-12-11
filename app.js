@@ -1111,7 +1111,9 @@ async function viewClass(classId, query) {
   const classes = store.classes || await rpc('class_list', targs());
   const cls = classes.find((c) => c.id === classId);
   if (!cls) { $('#view').innerHTML = `<div class="card">반을 찾을 수 없어요.</div>`; return; }
-  const tab = query.get('tab') || 'writings';
+  /* 반에 들어오면 📢 공지가 먼저 보입니다 (2026-12-11 지영님 요청).
+     ?tab=… 로 들어오면 그 탭을 그대로 엽니다. */
+  const tab = query.get('tab') || 'notice';
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:8px">
