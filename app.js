@@ -1131,11 +1131,11 @@ async function viewClass(classId, query) {
       </div>
     </div>
     <div class="chips" style="margin:16px 0">
+      <a class="chip ${tab === 'notice' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=notice">📢 공지</a>
       <a class="chip ${tab === 'writings' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=writings">✍️ 질문·글 ${cls.writing_count}</a>
       <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
       <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
-      <a class="chip ${tab === 'notice' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=notice">📢 공지</a>
       <a class="chip ${tab === 'anthology' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=anthology">📖 문집</a>
     </div>
     <div id="tab-body"></div>`;
@@ -1581,6 +1581,88 @@ function bookGroupHTML(b, bi, isCol, opts) {
 }
 
 /* ============================================================
+   반별 공지 — 본문 파싱 · 이미지 갤러리 (교사·학생 공용)
+   ------------------------------------------------------------
+   공지 사진은 DB에 칸을 새로 만들지 않고 본문(body) 끝에
+   `![notice-img](주소)` 줄로 담습니다. 화면에서는 그 줄을 감추고
+   사진만 깔끔한 갤러리로 보여 주며, 누르면 크게 볼 수 있습니다.
+   사진 줄이 없는 예전 공지는 본문이 그대로 보입니다.
+   ============================================================ */
+const NOTICE_IMG_LINE = /^!\[notice-img\]\((https?:\/\/[^\s)]+)\)$/;
+
+function parseNoticeBody(body) {
+  const text = [];
+  const images = [];
+  String(body || '').split('\n').forEach((line) => {
+    const m = line.trim().match(NOTICE_IMG_LINE);
+    if (m) images.push(m[1]);
+    else text.push(line);
+  });
+  return {
+    text: text.join('\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(),
+    images,
+  };
+}
+function composeNoticeBody(text, images) {
+  return [String(text || '').trim()]
+    .concat((images || []).map((u) => `![notice-img](${u})`))
+    .filter((s) => !!s)
+    .join('\n');
+}
+function noticeImagesHTML(images) {
+  if (!images || !images.length) return '';
+  return `<div class="notice-imgs">${images.map((u, i) => `
+    <button type="button" class="notice-img" data-nimg="${esc(u)}" title="눌러서 크게 보기">
+      <img src="${esc(u)}" alt="공지 그림 ${i + 1}" loading="lazy">
+    </button>`).join('')}</div>`;
+}
+function noticeBodyHTML(body) {
+  const { text, images } = parseNoticeBody(body);
+  return `${text ? `<div class="notice-body">${esc(text)}</div>` : ''}${noticeImagesHTML(images)}`;
+}
+function bindNoticeImages(root) {
+  $$('[data-nimg]', root).forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openNoticeImage(b.dataset.nimg);
+  }));
+}
+function openNoticeImage(url) {
+  modal(`
+    <div class="notice-view"><img src="${esc(url)}" alt="공지 그림 크게 보기"></div>
+    <div class="row" style="justify-content:center;margin-top:12px">
+      <button type="button" class="btn ghost" data-close>닫기</button>
+    </div>`, { sheetClass: 'sheet-img' });
+}
+function noticeItemHTML(n) {
+  return `<div class="notice-item${n.pinned ? ' pinned' : ''}">
+    <div class="notice-meta">
+      ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
+      <span class="tiny muted">${fmtNoticeWhen(n.created_at)}</span>
+    </div>
+    ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
+    ${noticeBodyHTML(n.body)}
+  </div>`;
+}
+/* 학생 화면 ‘지난 공지 모두 보기’ — 날짜순(최근이 위)으로 모든 공지를 한 창에 */
+function openNoticeListModal(notices, className) {
+  const ordered = notices.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const box = modal(`
+    <div class="spread" style="margin-bottom:6px">
+      <h2 style="margin:0">📢 우리 반 공지</h2>
+      <span class="tiny muted">${esc(classNick(className))} 반 · 전체 ${ordered.length}건</span>
+    </div>
+    <p class="small muted" style="margin:0 0 10px">최근 공지부터 날짜순으로 모두 보여요. 사진을 누르면 크게 볼 수 있어요.</p>
+    <div class="stack notice-all-list" id="na-list"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button type="button" class="btn ghost" data-close>닫기</button>
+    </div>`, { sheetClass: 'sheet-notice' });
+  const list = $('#na-list', box.wrap);
+  list.innerHTML = ordered.map(noticeItemHTML).join('');
+  bindNoticeImages(list);
+}
+
+/* ============================================================
    반별 공지 (교사)
    ============================================================ */
 async function classNotices(body, cls) {
@@ -1592,7 +1674,10 @@ async function classNotices(body, cls) {
     body.innerHTML = `<div class="card empty"><span class="ico">😥</span>${esc(e.message)}</div>`;
     return;
   }
-  let editing = null;   // 수정 중인 공지(없으면 새 공지)
+  let editing = null;     // 수정 중인 공지(없으면 새 공지)
+  let savedImgs = [];     // 이미 올린 공지에 붙어 있던 사진 주소
+  let newFiles = [];      // 아직 스토리지에 올리지 않은 새 사진 파일
+  let blobUrls = [];      // 미리보기용 임시 주소(지울 때 정리)
 
   body.innerHTML = `
     <div class="card notice-form">
@@ -1605,6 +1690,15 @@ async function classNotices(body, cls) {
         <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
       <label class="field"><span>내용</span>
         <textarea id="nt-body" style="min-height:130px" placeholder="아이들에게 전할 내용을 적어 주세요. 줄바꿈도 그대로 보여요."></textarea></label>
+      <div class="field">
+        <span>🖼️ 이미지 첨부 (여러 장 가능)</span>
+        <div class="row wrap" style="gap:8px;align-items:center;margin-top:2px">
+          <button type="button" class="btn sm gold" id="nt-pick">🖼️ 이미지 고르기</button>
+          <input id="nt-files" type="file" accept="image/*" multiple class="hide">
+          <span class="tiny muted" id="nt-file-note">글 없이 사진만 올려도 돼요. 한 장에 20MB까지, 10장까지.</span>
+        </div>
+        <div class="notice-thumbs hide" id="nt-thumbs"></div>
+      </div>
       <div class="spread wrap" style="margin-top:2px">
         <label class="checkline"><input type="checkbox" id="nt-pinned"><span>📌 상단 고정</span></label>
         <div class="row">
@@ -1615,26 +1709,66 @@ async function classNotices(body, cls) {
     </div>
 
     <div class="spread" style="margin:22px 0 10px">
-      <h2>올린 공지</h2>
+      <h2>지난 공지</h2>
       <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
     </div>
+    <p class="small muted" style="margin:-4px 0 10px">올린 공지는 날짜순으로 모두 남아 있어요. 언제든 <b>수정</b>·<b>삭제</b>할 수 있습니다.</p>
     <div class="stack" id="nt-list"></div>`;
 
   const fTitle = $('#nt-title');
   const fBody = $('#nt-body');
   const fPin = $('#nt-pinned');
+  const fileInput = $('#nt-files');
   const btnSave = $('#nt-save');
   const btnCancel = $('#nt-cancel');
 
+  const clearBlobs = () => {
+    blobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    blobUrls = [];
+  };
+
+  const drawThumbs = () => {
+    const box = $('#nt-thumbs');
+    clearBlobs();
+    const items = [];
+    savedImgs.forEach((u, i) => items.push({ key: `s${i}`, url: u, saved: true }));
+    newFiles.forEach((f, i) => {
+      const u = URL.createObjectURL(f);
+      blobUrls.push(u);
+      items.push({ key: `n${i}`, url: u, saved: false });
+    });
+    box.classList.toggle('hide', !items.length);
+    box.innerHTML = items.map((it) => `
+      <div class="notice-thumb${it.saved ? ' saved' : ''}">
+        <img src="${esc(it.url)}" alt="첨부한 사진">
+        <button type="button" class="notice-thumb-x" data-rm="${it.key}" title="이 사진 빼기" aria-label="이 사진 빼기">×</button>
+      </div>`).join('');
+    $$('[data-rm]', box).forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.rm || '';
+      const idx = Number(k.slice(1));
+      if (k[0] === 's') savedImgs.splice(idx, 1);
+      else newFiles.splice(idx, 1);
+      drawThumbs();
+    }));
+    const note = $('#nt-file-note');
+    if (note) note.textContent = items.length
+      ? `사진 ${items.length}장이 붙어 있어요. × 를 누르면 뺄 수 있어요.`
+      : '글 없이 사진만 올려도 돼요. 한 장에 20MB까지, 10장까지.';
+  };
+
   const resetForm = () => {
     editing = null;
+    savedImgs = [];
+    newFiles = [];
     fTitle.value = '';
     fBody.value = '';
     fPin.checked = false;
+    fileInput.value = '';
     $('#nt-form-title').textContent = '새 공지 쓰기';
     $('#nt-editing').textContent = '';
     btnSave.textContent = '공지 올리기';
     btnCancel.classList.add('hide');
+    drawThumbs();
   };
 
   const drawList = () => {
@@ -1656,21 +1790,27 @@ async function classNotices(body, cls) {
           <button type="button" class="btn sm ghost danger" data-del="${n.id}">삭제</button>
         </div>
         ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
-        <div class="body">${esc(n.body)}</div>
+        <div class="body">${noticeBodyHTML(n.body)}</div>
       </div>`;
     }).join('');
+    bindNoticeImages(box);
 
     $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => {
       const n = notices.find((x) => String(x.id) === b.dataset.edit);
       if (!n) return;
+      const parsed = parseNoticeBody(n.body);
       editing = n;
+      savedImgs = parsed.images.slice();
+      newFiles = [];
+      fileInput.value = '';
       fTitle.value = n.title || '';
-      fBody.value = n.body || '';
+      fBody.value = parsed.text;
       fPin.checked = !!n.pinned;
       $('#nt-form-title').textContent = '공지 수정';
       $('#nt-editing').textContent = `${fmtNoticeWhen(n.created_at)}에 올린 공지`;
       btnSave.textContent = '수정 저장';
       btnCancel.classList.remove('hide');
+      drawThumbs();
       $('.notice-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
       fBody.focus();
     }));
@@ -1678,7 +1818,8 @@ async function classNotices(body, cls) {
     $$('[data-del]', box).forEach((b) => b.addEventListener('click', async () => {
       const n = notices.find((x) => String(x.id) === b.dataset.del);
       if (!n) return;
-      if (!confirm(`이 공지를 지울까요?\n\n${(n.title || '').trim() ? n.title + '\n' : ''}${String(n.body || '').slice(0, 60)}\n\n아이들 화면에서도 바로 사라집니다.`)) return;
+      const t = parseNoticeBody(n.body).text;
+      if (!confirm(`이 공지를 지울까요?\n\n${(n.title || '').trim() ? n.title + '\n' : ''}${t.slice(0, 60)}\n\n아이들 화면에서도 바로 사라집니다.`)) return;
       busy(b, true);
       try {
         await rpc('teacher_notice_delete', targs({ p_notice_id: n.id }));
@@ -1695,18 +1836,46 @@ async function classNotices(body, cls) {
 
   btnCancel.addEventListener('click', resetForm);
 
+  $('#nt-pick').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const picked = Array.from(fileInput.files || []);
+    for (const f of picked) {
+      if (!/^image\//.test(f.type || '')) { toast(`${f.name} — 사진 파일이 아니에요.`, 'err'); continue; }
+      if (f.size > 20 * 1024 * 1024) { toast(`${f.name} — 20MB가 넘어요.`, 'err'); continue; }
+      if (savedImgs.length + newFiles.length >= 10) { toast('사진은 한 공지에 10장까지 붙일 수 있어요.', 'err'); break; }
+      newFiles.push(f);
+    }
+    fileInput.value = '';
+    drawThumbs();
+  });
+
   btnSave.addEventListener('click', async () => {
     const title = fTitle.value.trim();
     const text = fBody.value.trim();
-    if (!text) { toast('공지 내용을 적어 주세요.', 'err'); fBody.focus(); return; }
+    if (!text && !savedImgs.length && !newFiles.length) {
+      toast('공지 내용이나 사진을 넣어 주세요.', 'err');
+      fBody.focus();
+      return;
+    }
     const wasEditing = !!editing;
     busy(btnSave, true);
     try {
+      const urls = savedImgs.slice();
+      for (let i = 0; i < newFiles.length; i++) {
+        const f = newFiles[i];
+        if (newFiles.length > 1) btnSave.textContent = `사진 올리는 중 ${i + 1}/${newFiles.length}`;
+        const safe = String(f.name || 'photo').replace(/[^\w.\-가-힣]+/g, '_').slice(-60);
+        const path = `notices/${cls.id}/${Date.now()}-${i}-${safe}`;
+        const { error } = await sb.storage.from('materials').upload(path, f, { upsert: false, contentType: f.type || undefined });
+        if (error) throw new Error('사진 올리기에 실패했어요: ' + error.message);
+        const { data } = sb.storage.from('materials').getPublicUrl(path);
+        urls.push(data.publicUrl);
+      }
       const saved = await rpc('teacher_notice_save', targs({
         p_class_id: cls.id,
         p_notice_id: editing ? editing.id : null,
         p_title: title,
-        p_body: text,
+        p_body: composeNoticeBody(text, urls),
         p_pinned: !!fPin.checked,
       }));
       notices = notices.filter((x) => x.id !== saved.id).concat([saved]);
@@ -1714,12 +1883,13 @@ async function classNotices(body, cls) {
       resetForm();
       drawList();
       toast(wasEditing ? '공지를 고쳤어요' : '공지를 올렸어요');
-    } catch (err) { toast(err.message, 'err'); }
+    } catch (err) { toast(err.message || String(err), 'err'); }
     btnSave.disabled = false;
     btnSave.textContent = editing ? '수정 저장' : '공지 올리기';
   });
 
   drawList();
+  drawThumbs();
 }
 
 async function classBooks(body, cls) {
@@ -5778,13 +5948,16 @@ async function viewStudentHome() {
   const entries = studentEntries();
   const multi = entries.length > 1;
   const notices = Array.isArray(info.notices) ? info.notices : [];
+  /* 📢 우리 반 공지 — 고정·최신 두 건을 먼저 보여 주고, 그 뒤 지난 공지는 버튼으로 모두 봅니다. */
   const noticeHome = notices.length ? `<div class="card notice-home" style="margin:14px 0">
       <div class="spread" style="margin-bottom:2px">
         <h2 style="font-size:20px">📢 우리 반 공지</h2>
-        <span class="tiny muted">${esc(classNick(info.class_name))} 반 · ${notices.length}건</span>
+        <span class="tiny muted">${esc(classNick(info.class_name))} 반 · 전체 ${notices.length}건</span>
       </div>
       <div class="stack" id="sh-notice-list" style="margin-top:10px;gap:0"></div>
-      ${notices.length > 2 ? `<div style="margin-top:10px"><button type="button" class="btn sm ghost" id="sh-notice-more">이전 공지 더 보기 (${notices.length - 2}개)</button></div>` : ''}
+      ${notices.length >= 2 ? `<div style="margin-top:12px">
+        <button type="button" class="btn sm ghost notice-all-btn" id="sh-notice-all">📋 지난 공지 모두 보기 (전체 ${notices.length}건)</button>
+      </div>` : ''}
     </div>` : '';
 
   $('#view').innerHTML = `
@@ -5842,26 +6015,14 @@ async function viewStudentHome() {
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
 
-  /* 📢 우리 반 공지 — 고정·최신 2건을 먼저, 나머지는 펼쳐 보기 */
+  /* 📢 우리 반 공지 — 고정·최신 2건을 먼저, 나머지는 ‘지난 공지 모두 보기’ 창에서 */
   if (notices.length) {
     const SHOW = 2;
     const listEl = $('#sh-notice-list');
-    const moreBtn = $('#sh-notice-more');
-    let expanded = false;
-    const drawNotices = () => {
-      const shown = expanded ? notices : notices.slice(0, SHOW);
-      listEl.innerHTML = shown.map((n) => `<div class="notice-item${n.pinned ? ' pinned' : ''}">
-        <div class="notice-meta">
-          ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
-          <span class="tiny muted">${fmtNoticeWhen(n.created_at)}</span>
-        </div>
-        ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
-        <div class="notice-body">${esc(n.body)}</div>
-      </div>`).join('');
-      if (moreBtn) moreBtn.textContent = expanded ? '접기' : `이전 공지 더 보기 (${notices.length - SHOW}개)`;
-    };
-    if (moreBtn) moreBtn.addEventListener('click', () => { expanded = !expanded; drawNotices(); });
-    drawNotices();
+    listEl.innerHTML = notices.slice(0, SHOW).map(noticeItemHTML).join('');
+    bindNoticeImages(listEl);
+    const allBtn = $('#sh-notice-all');
+    if (allBtn) allBtn.addEventListener('click', () => openNoticeListModal(notices, info.class_name));
   }
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));

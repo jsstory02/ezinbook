@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v27)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v28)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -6,7 +6,7 @@
    직접 받아 오고, 이 서비스 워커는 홈 화면 추가(PWA) 등록용으로만 남깁니다.
    예전에 쌓인 캐시(munhwa-bookclub-v1, v2 …)는 activate에서 모두 지웁니다. */
 
-const CACHE = 'munhwa-bookclub-v27';
+const CACHE = 'munhwa-bookclub-v28';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
