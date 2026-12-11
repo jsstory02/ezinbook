@@ -2388,7 +2388,7 @@ async function classRoster(body, cls) {
           <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></td></tr>`).join('')}
         </tbody></table>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
-      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요.</p>
+      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
     </div>`;
 
   $('#add-student', body).addEventListener('submit', async (e) => {
@@ -5473,10 +5473,7 @@ async function viewStudentHome() {
       </div>
     </div>
     <div class="grid books" id="rb-grid"></div>
-    <div id="rb-list" class="hide"></div>
-    <div class="center" style="margin:26px 0 4px">
-      <button type="button" class="linkbtn small" id="btn-withdraw" style="color:#9A5A52">${multi ? '이 반에서 나가기 (탈퇴)' : '반 나가기 (탈퇴)'}</button>
-    </div>`;
+    <div id="rb-list" class="hide"></div>`;
 
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
@@ -5530,56 +5527,6 @@ async function viewStudentHome() {
     $$('#rb-view [data-rbview]').forEach((x) => x.classList.toggle('on', x === b));
     drawBooks();
   }));
-  $('#btn-withdraw').addEventListener('click', openStudentWithdraw);
-}
-
-function openStudentWithdraw() {
-  const st = store.student;
-  if (!st) return;
-  const entries = studentEntries();
-  const remain = entries.filter((e) => e.code !== st.code);
-  const multi = entries.length > 1;
-  const cls = (st.info && st.info.class_name) || '이 반';
-  modal(`
-    <h2 style="margin-bottom:4px;color:#9A5A52">${multi ? '이 반에서 나갈까요?' : '반에서 나갈까요?'}</h2>
-    <p class="small muted">'${esc(cls)}' 반 명단에서 <b>${esc(st.name)}</b> 이름이 빠지고, 이 기기에서도 이 반이 빠집니다.</p>
-    <div class="card flat" style="background:#EFF5EF;border:1px solid #D9E6D9">
-      <b class="small">내가 쓴 질문·글은 반에 그대로 남아요</b>
-      <span class="small muted" style="display:block">반 명단에서 이름이 빠지고 퀴즈 참여 기록만 지워지며, 내가 쓴 질문·글은 반에 그대로 남아요.</span>
-    </div>
-    ${multi
-      ? `<p class="small muted" style="margin-top:10px">나가도 <b>${esc(remain.map((e) => e.nick).join(' · '))}</b> 반은 그대로 남아 있고, 그 반으로 넘어갑니다.</p>`
-      : `<p class="small muted" style="margin-top:10px">다시 들어오려면 선생님께 받은 반 코드와 내 이름을 넣으면 됩니다.</p>`}
-    <div class="row" style="justify-content:flex-end;margin-top:10px">
-      <button class="btn ghost" data-close>취소</button>
-      <button class="btn" id="wd-go" style="background:#9A5A52;color:#fff">반 나가기</button>
-    </div>`, {
-    onMount(wrap, close) {
-      $('#wd-go', wrap).addEventListener('click', async () => {
-        const btn = $('#wd-go', wrap);
-        busy(btn, true);
-        try {
-          const r = await rpc('student_withdraw', {
-            p_code: st.code, p_name: st.name, p_delete_writings: false,
-          });
-          const left = studentEntries().filter((e) => e.code !== st.code);
-          close();
-          if (left.length) {
-            saveStudentEntries(left);
-            saveStudent({ code: left[0].code, name: left[0].name, info: left[0].info });
-            toast(`이 반에서 나갔어요 · ${left[0].nick} 반으로 넘어갔어요`);
-            if (location.hash === '#/student') render(); else location.hash = '#/student';
-          } else {
-            saveStudent(null);
-            toast(r.writings_kept
-              ? `반에서 나갔어요 · 글 ${r.writings_kept}편은 반에 남아요`
-              : '반에서 나갔어요');
-            location.hash = '#/'; render();
-          }
-        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
-      });
-    }
-  });
 }
 
 /* ---------- 학생: 도서 목록 ---------- */
