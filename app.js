@@ -27,14 +27,14 @@ const store = {
   timers: [],
 };
 
-const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', '목록외도서'];
+const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', '세계사', '목록외도서'];
 /* 새싹·나무·열매는 공용 목록(owner 없음)과 내가 추가·고친 책(owner = 나)을
    한 칩 안에 함께 보여 준다. 예전에는 owner 가 달라 '새싹 42'와 '🔒 새싹 2'로
    칩이 갈라져, 내가 옮긴 책이 새싹 칩에서 안 보이는 일이 있었다. */
-/* 한국사는 2026-12-11부터, 우리고전은 2026-12-13부터 대표 선생님 개인 목록이 아니라
+/* 한국사는 2026-12-11부터, 우리고전·세계사는 2026-12-13부터 대표 선생님 개인 목록이 아니라
    새싹·나무·열매와 같은 기본 공용 목록입니다.
    (DB: books.owner_teacher_id = null, source = 'common', teacher_lists 행 없음) */
-const MERGED_STAGES = ['새싹', '나무', '열매', '우리고전', '한국사'];
+const MERGED_STAGES = ['새싹', '나무', '열매', '우리고전', '한국사', '세계사'];
 /* 학생 명단에 없는 이름 — 선생님이 함께 남긴 질문의 작성자 표시.
    '공통'은 예전 이름이라 화면·명단 어디에도 새로 쓰지 않습니다. */
 const TEACHER_WRITER = '교사 질문';
@@ -44,13 +44,13 @@ function isNonStudentName(n) {
 }
 
 /* 목록(단계) 순서 — 선생님이 '⇅ 목록 순서'에서 바꾼 순서(teachers.list_order).
-   비어 있으면 예전처럼 새싹·나무·열매·우리고전·한국사·목록외도서 순서입니다. */
+   비어 있으면 예전처럼 새싹·나무·열매·우리고전·한국사·세계사·목록외도서 순서입니다. */
 function listOrderNames() {
   const o = store.teacher && store.teacher.list_order;
   if (!Array.isArray(o)) return [];
   return o.map((x) => String(x || '').trim()).filter(Boolean);
 }
-/* 공용 목록(새싹·나무·열매·우리고전·한국사의 기본 책)을 직접 고칠 수 있는 대표 선생님인지.
+/* 공용 목록(새싹·나무·열매·우리고전·한국사·세계사의 기본 책)을 직접 고칠 수 있는 대표 선생님인지.
    서버(teachers.is_admin)가 최종 판단이고, 여기서는 화면에 무엇을 보여 줄지만 정한다. */
 function isListAdmin() {
   const t = store.teacher;
@@ -4533,7 +4533,7 @@ function openBookAdd(stageName, opts) {
   const admin = isListAdmin();
   const commonStage = MERGED_STAGES.includes(stageName);
   const shareOn = !!o.sharedInit;
-  /* 대표 선생님이 공용 단계(새싹·나무·열매·우리고전·한국사)에 넣는 책은 기본이 '내 이름으로 공유'(전체에 보임).
+  /* 대표 선생님이 공용 단계(새싹·나무·열매·우리고전·한국사·세계사)에 넣는 책은 기본이 '내 이름으로 공유'(전체에 보임).
      다른 선생님과 내 개인 목록은 지금처럼 '나만 보기'가 기본. */
   const modes = admin
     ? (commonStage ? ['teacher', 'common', 'private'] : ['teacher', 'private'])
@@ -5075,7 +5075,7 @@ async function viewBook(bookId, query) {
           e.preventDefault();
           const toStage = (f.stage_new.value.trim() || f.stage.value.trim());
           if (mode.mode === 'common' && !MERGED_STAGES.includes(toStage)) {
-            toast('이름 없이 기본 목록에 넣는 건 새싹·나무·열매·우리고전·한국사에서만 할 수 있어요.', 'err');
+            toast('이름 없이 기본 목록에 넣는 건 새싹·나무·열매·우리고전·한국사·세계사에서만 할 수 있어요.', 'err');
             return;
           }
           const btn = $('button[type=submit]', f);
@@ -6468,7 +6468,7 @@ function viewStudentLogin(query) {
       <p class="small muted" style="margin-bottom:16px">선생님께 받은 <b>반 코드</b>와 내 이름만 넣으면 돼요. 가입은 없습니다.</p>
       <form class="card" id="s-login">
         <label class="field"><span>반 코드</span>
-          <input name="code" required maxlength="6" placeholder="예: DB7H2K" value="${esc(pre)}"
+          <input name="code" required maxlength="6" placeholder="예: AB12CD" value="${esc(pre)}"
             style="text-transform:uppercase;letter-spacing:.18em;font-family:'Jua',sans-serif;font-size:20px;text-align:center">
         </label>
         <label class="field"><span>내 이름</span><input name="name" required placeholder="예: 서우"></label>
