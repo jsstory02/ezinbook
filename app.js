@@ -214,6 +214,28 @@ function refreshClassNames(skipCodes) {
   return classSyncPromise;
 }
 
+/* 앱을 다시 켤 때(백그라운드 → 앞으로)도 반 이름을 서버에서 새로 받아 옵니다.
+   선생님이 수업 중에 반 이름을 바꿔도, 학생이 앱을 켜 둔 채였다가 다시 열면
+   예전 이름이 남지 않게 하는 것이 목적입니다. */
+let lastResumeSync = 0;
+function syncClassNamesOnResume() {
+  if (!store.student || currentRole() !== 'student') return;
+  const now = Date.now();
+  if (now - lastResumeSync < 20000) return;   // 잦은 focus·visibility 이벤트는 한 번으로 합칩니다
+  lastResumeSync = now;
+  const before = (store.student.info && store.student.info.class_name) || '';
+  refreshClassNames().then((changed) => {
+    if (!changed || !store.student) return;
+    const after = (store.student.info && store.student.info.class_name) || '';
+    const { parts } = parseHash();
+    const onHome = parts.length === 1 && parts[0] === 'student';
+    /* 홈은 제목·안내 문구에 반 이름을 직접 그리므로 통째로 다시 그립니다.
+       (글쓰기 창이나 확인 창이 열려 있으면 입력 내용을 잃지 않도록 상단바만) */
+    if (onHome && before !== after && !$('.backdrop') && !$('.fsw')) render();
+    else repaintTopbar();
+  }).catch(() => {});
+}
+
 /* 새로 들어올 때: 다른 아이 이름이면 앞사람이 연결해 둔 반을 지웁니다.
    (한 기기를 여러 아이가 쓰는 경우 다른 아이 반이 보이지 않게) */
 function loginStudent(code, name, info) {
@@ -7165,6 +7187,12 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   if (!location.hash) location.hash = '#/';
   render();
+  /* 앱을 켜 둔 채였다가 다시 열 때도 반 이름을 새로 맞춥니다 (수업 중 반 이름 변경 반영) */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncClassNamesOnResume();
+  });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) syncClassNamesOnResume(); });
+  window.addEventListener('focus', syncClassNamesOnResume);
   // 홈 화면에 추가(PWA) — 오프라인 첫 화면용 서비스 워커
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
