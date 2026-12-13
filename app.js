@@ -1755,19 +1755,26 @@ function groupByBook(list) {
     || a.title.localeCompare(b.title, 'ko'));
 }
 
-function groupByStudent(items) {
+function groupByStudent(items, order) {
   const map = new Map();
   items.forEach((w) => {
     const k = w.student_name || '이름 없음';
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(w);
   });
+  /* 쪽수순·이름순일 때는 한 학생 안에서도 쪽수대로 읽습니다. */
+  const byPage = order === 'page' || order === 'name';
   return Array.from(map.entries()).map(([name, arr]) => {
-    const sorted = arr.slice().sort((a, b) => cmpDateText(dateSortValue(a), dateSortValue(b), dateSortDir)
-      || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    const sorted = byPage
+      ? sortWritingItems(arr, 'page')
+      : arr.slice().sort((a, b) => cmpDateText(dateSortValue(a), dateSortValue(b), dateSortDir)
+        || String(a.created_at || '').localeCompare(String(b.created_at || '')));
     return { name, items: sorted, repDate: repDateOf(arr, dateSortDir) };
-  }).sort((a, b) => cmpDateText(a.repDate, b.repDate, dateSortDir)
-    || a.name.localeCompare(b.name, 'ko'));
+  }).sort((a, b) => {
+    if (order === 'name') return cmpWriterName(a.name, b.name);
+    return cmpDateText(a.repDate, b.repDate, dateSortDir)
+      || a.name.localeCompare(b.name, 'ko');
+  });
 }
 
 /* ---------- 날짜별 묶기 (그날 아이들이 넣은 질문·글을 수업 중에 바로 보기) ---------- */
@@ -1783,7 +1790,7 @@ function dateHeadLabel(d) {
   const wd = WEEKDAYS[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()];
   return `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')} (${wd})`;
 }
-function groupByDate(list) {
+function groupByDate(list, order) {
   const map = new Map();
   list.forEach((w) => {
     const k = dateKeyOf(w) || '__none';
@@ -1792,17 +1799,21 @@ function groupByDate(list) {
   });
   const arr = Array.from(map.values());
   /* 그날 모인 질문은 책 쪽수 순서대로 — 날짜를 눌러 펼치면 페이지 순서대로 읽힙니다.
-     쪽수가 없는 글(글쓰기)은 뒤에 두고, 같은 쪽수면 이름·쓴 시각 순서입니다. */
-  arr.forEach((g) => g.items.sort((a, b) => {
-    const pa = pageNumOf(a), pb = pageNumOf(b);
-    if (pa !== pb) {
-      if (pa === null) return 1;
-      if (pb === null) return -1;
-      return pa - pb;
-    }
-    return String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')
-      || String(a.created_at || '').localeCompare(String(b.created_at || ''));
-  }));
+     쪽수가 없는 글(글쓰기)은 뒤에 두고, 같은 쪽수면 이름·쓴 시각 순서입니다.
+     이름순을 고르면 같은 날 안에서도 이름 가나다순, 이름이 같으면 쪽수순입니다. */
+  arr.forEach((g) => {
+    if (order === 'name') { g.items = sortWritingItems(g.items, 'name'); return; }
+    g.items.sort((a, b) => {
+      const pa = pageNumOf(a), pb = pageNumOf(b);
+      if (pa !== pb) {
+        if (pa === null) return 1;
+        if (pb === null) return -1;
+        return pa - pb;
+      }
+      return String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ko')
+        || String(a.created_at || '').localeCompare(String(b.created_at || ''));
+    });
+  });
   return arr.sort((a, b) => cmpDateText(a.date, b.date, dateSortDir));
 }
 /* '12', '12-15쪽', 'p.12~15' 같은 쪽수에서 첫 숫자만 뽑아 정렬에 씁니다. */
@@ -1810,6 +1821,38 @@ function pageNumOf(w) {
   if (!w || String(w.kind || '') === '글쓰기') return null;
   const m = String(w.page || '').match(/(\d+)/);
   return m ? Number(m[1]) : null;
+}
+/* 작성자 이름 차례 — 선생님이 남긴 '교사 질문'은 늘 맨 앞, 나머지는 가나다순. */
+function cmpWriterName(a, b) {
+  const A = String(a || ''), B = String(b || '');
+  const ta = A === TEACHER_WRITER ? 0 : 1, tb = B === TEACHER_WRITER ? 0 : 1;
+  if (ta !== tb) return ta - tb;
+  return A.localeCompare(B, 'ko');
+}
+/* 묶음 안 차례 — 📖 쪽수순 · 가 이름순. 쪽수가 없는 글(글쓰기)은 뒤로 보냅니다. */
+function cmpPageThen(a, b) {
+  const pa = pageNumOf(a), pb = pageNumOf(b);
+  if (pa !== pb) {
+    if (pa === null) return 1;
+    if (pb === null) return -1;
+    return pa - pb;
+  }
+  return 0;
+}
+function sortWritingItems(items, order) {
+  const arr = (items || []).slice();
+  if (order === 'page') {
+    /* 쪽수 오름차순 → 같은 쪽수면 이름순 → 쓴 시각 */
+    arr.sort((a, b) => cmpPageThen(a, b)
+      || cmpWriterName(a.student_name, b.student_name)
+      || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  } else if (order === 'name') {
+    /* 이름 가나다순 → 같은 이름이면 쪽수순 → 쓴 시각 */
+    arr.sort((a, b) => cmpWriterName(a.student_name, b.student_name)
+      || cmpPageThen(a, b)
+      || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+  return arr;
 }
 
 /* 질문·글 한 편(item) 모양 — 날짜별·학생별 보기에서 함께 씁니다. */
@@ -1845,7 +1888,7 @@ function writingItemHTML(w, i, o) {
 /* 날짜별 묶음 — 📅 2026-12-09 (수) · 질문 3 · 글쓰기 1 */
 function dateGroupsHTML(list, o) {
   const opts = o || {};
-  return groupByDate(list).map((g) => {
+  return groupByDate(list, opts.itemOrder).map((g) => {
     const nQ = g.items.filter((w) => w.kind === '질문').length;
     const nW = g.items.length - nQ;
     return `
@@ -1864,7 +1907,9 @@ function dateGroupsHTML(list, o) {
 /* 학생별 묶음 — 아이 한 명의 질문·글을 날짜와 함께 */
 function studentGroupsHTML(list, o) {
   const opts = o || {};
-  return groupByStudent(list).map((g) => {
+  /* 쪽수순·이름순에서는 위에서부터 쪽수대로 읽도록 뒤집지 않습니다. */
+  const keepOrder = opts.itemOrder === 'page' || opts.itemOrder === 'name';
+  return groupByStudent(list, opts.itemOrder).map((g) => {
     const nQ = g.items.filter((w) => w.kind === '질문').length;
     const nW = g.items.length - nQ;
     return `
@@ -1878,9 +1923,17 @@ function studentGroupsHTML(list, o) {
           ${nW ? `<span class="tag gold">글쓰기 ${nW}</span>` : ''}
           ${opts.mineTag && g.items.some((w) => w.mine) ? '<span class="tag green">내 글</span>' : ''}
         </div>
-        <ol class="witems">${g.items.slice().reverse().map((w, i) => writingItemHTML(w, i, Object.assign({}, opts, { showDate: true }))).join('')}</ol>
+        <ol class="witems">${(keepOrder ? g.items : g.items.slice().reverse()).map((w, i) => writingItemHTML(w, i, Object.assign({}, opts, { showDate: true }))).join('')}</ol>
       </div>`;
   }).join('');
+}
+
+/* 쪽수순 한 줄 — 묶음 없이 책 쪽수대로 훑어보기 (쪽수 없는 글은 뒤로) */
+function pageListHTML(list, o) {
+  const opts = o || {};
+  return `<ol class="witems">${sortWritingItems(list, 'page')
+    .map((w, i) => writingItemHTML(w, i, Object.assign({}, opts, { showStudent: true, showDate: true })))
+    .join('')}</ol>`;
 }
 
 function verLabel(v) {
@@ -1944,7 +1997,9 @@ function bindBookTable(root) {
 
 function bookGroupHTML(b, bi, isCol, opts) {
   const o = opts || {};
-  const groups = groupByStudent(b.items);
+  /* 쪽수순을 고르면 학생별로 나누지 않고 그 책의 질문을 쪽수대로 한 줄로 보여 줍니다. */
+  const byPage = o.itemOrder === 'page';
+  const groups = byPage ? [] : groupByStudent(b.items, o.itemOrder);
   const nQ = b.items.filter((w) => w.kind === '질문').length;
   const nW = b.items.length - nQ;
   const sum = `${b.items.length}편${nQ ? ` · 질문 ${nQ}` : ''}${nW ? ` · 글쓰기 ${nW}` : ''}`;
@@ -1955,38 +2010,11 @@ function bookGroupHTML(b, bi, isCol, opts) {
     const digits = String(w.round).replace(/[^0-9]/g, '');
     return digits === `${m}${d}` || digits === `${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
   };
-  return `
-    <section class="bookgroup">
-      <header class="bg-head">
-        <span class="bg-cover">${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : `<span class="ph">📕</span>`}</span>
-        <div class="bg-info">
-          ${o.teach
-            ? `<h3><button type="button" class="linkbtn bg-title" data-bkview="${bi}" title="이 책 질문·글만 보기">${esc(b.title)}</button></h3>`
-            : `<h3>${esc(b.title)}</h3>`}
-          <div class="small muted">${sum}</div>
-        </div>
-        <button type="button" class="btn sm ghost" data-bk="${bi}">${isCol ? '펼치기 ▾' : '접기 ▴'}</button>
-      </header>
-      ${isCol ? '' : `<div class="bg-body">${groups.map((g) => {
-        const q = g.items.filter((w) => w.kind === '질문').length;
-        const wr = g.items.length - q;
-        const kinds = [q ? `질문 ${q}개` : '', wr ? `글쓰기 ${wr}개` : ''].filter(Boolean)
-          .map((t) => `<span class="tag ${t.indexOf('질문') === 0 ? 'navy' : 'gold'}">${t}</span>`).join('');
-        return `
-        <div class="wgroup">
-          <div class="wg-head">
-            <span class="avatar">${esc(g.name.slice(0, 1))}</span>
-            ${o.teach
-              ? `<button type="button" class="linkbtn wg-name" data-student="${esc(g.name)}" title="${esc(g.name)} 글만 보기">${esc(g.name)}</button>`
-              : `<b class="wg-name">${esc(g.name)}</b>`}
-            ${kinds || `<span class="tag">${g.items.length}편</span>`}
-            ${o.mineTag && g.items.some((w) => w.mine) ? '<span class="tag green">내 글</span>' : ''}
-          </div>
-          <ol class="witems">
-            ${g.items.map((w, i) => `
+  const itemHTML = (w, i, showStudent) => `
               <li class="witem">
                 <div class="wmeta">
                   <span class="wnum">${i + 1}</span>
+                  ${showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
                   <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
                   ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
                   ${o.showClass && w.class_label ? `<span class="tag cls">${esc(w.class_label)}</span>` : ''}
@@ -2003,7 +2031,38 @@ function bookGroupHTML(b, bi, isCol, opts) {
                 ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
                 <div class="wbody">${nl2br(w.content)}</div>
                 ${commentBlockHTML(w, o)}
-              </li>`).join('')}
+              </li>`;
+  return `
+    <section class="bookgroup">
+      <header class="bg-head">
+        <span class="bg-cover">${b.cover ? `<img src="${esc(b.cover)}" alt="" loading="lazy">` : `<span class="ph">📕</span>`}</span>
+        <div class="bg-info">
+          ${o.teach
+            ? `<h3><button type="button" class="linkbtn bg-title" data-bkview="${bi}" title="이 책 질문·글만 보기">${esc(b.title)}</button></h3>`
+            : `<h3>${esc(b.title)}</h3>`}
+          <div class="small muted">${sum}</div>
+        </div>
+        <button type="button" class="btn sm ghost" data-bk="${bi}">${isCol ? '펼치기 ▾' : '접기 ▴'}</button>
+      </header>
+      ${isCol ? '' : `<div class="bg-body">${byPage
+        ? `<ol class="witems">${sortWritingItems(b.items, 'page').map((w, i) => itemHTML(w, i, true)).join('')}</ol>`
+        : groups.map((g) => {
+        const q = g.items.filter((w) => w.kind === '질문').length;
+        const wr = g.items.length - q;
+        const kinds = [q ? `질문 ${q}개` : '', wr ? `글쓰기 ${wr}개` : ''].filter(Boolean)
+          .map((t) => `<span class="tag ${t.indexOf('질문') === 0 ? 'navy' : 'gold'}">${t}</span>`).join('');
+        return `
+        <div class="wgroup">
+          <div class="wg-head">
+            <span class="avatar">${esc(g.name.slice(0, 1))}</span>
+            ${o.teach
+              ? `<button type="button" class="linkbtn wg-name" data-student="${esc(g.name)}" title="${esc(g.name)} 글만 보기">${esc(g.name)}</button>`
+              : `<b class="wg-name">${esc(g.name)}</b>`}
+            ${kinds || `<span class="tag">${g.items.length}편</span>`}
+            ${o.mineTag && g.items.some((w) => w.mine) ? '<span class="tag green">내 글</span>' : ''}
+          </div>
+          <ol class="witems">
+            ${g.items.map((w, i) => itemHTML(w, i, false)).join('')}
           </ol>
         </div>`;
       }).join('')}</div>`}
@@ -2905,6 +2964,7 @@ async function classWritings(body, cls, query) {
   const qBookTitle = (query && query.get('bookTitle')) || '';
   const qStudent = (query && query.get('student')) || '';
   const qGroup = (query && query.get('group')) || '';
+  const qSort = (query && query.get('sort')) || '';
   const qYear = (query && query.get('year')) || '';
   const filterState = { student: '', kind: '', q: '', book: '', bookId: '', year: '' };
   const startBook = qBook ? writings.find((w) => String(w.book_id) === qBook) : null;
@@ -2918,6 +2978,8 @@ async function classWritings(body, cls, query) {
   let groupMode = qGroup === 'student' ? 'student'
     : (qGroup === 'date' || qGroup === 'book') ? qGroup
     : (filterState.bookId || qBookTitle ? 'date' : 'book');
+  /* 묶음 안 차례: 최신순·수업순(날짜) · 쪽수순 · 이름순 */
+  let itemSort = (qSort === 'page' || qSort === 'name') ? qSort : 'date';
   // 기본은 책 묶음이 모두 접힌 상태입니다. 펼친 책만 기억합니다.
   const expanded = new Set();
   const autoOpen = new Set();
@@ -2952,9 +3014,12 @@ async function classWritings(body, cls, query) {
           <button type="button" class="chip" data-group="date">📅 날짜별</button>
           <button type="button" class="chip" data-group="student">👤 학생별</button>
         </div>
-        <div class="chips" id="f-sort" style="margin:0">
+        <span class="small muted">차례</span>
+        <div class="chips" id="f-sort" style="margin:0" title="펼쳤을 때 안의 차례">
           <button type="button" class="chip" data-sort="desc">↓ 최신순</button>
           <button type="button" class="chip" data-sort="asc">↑ 수업순</button>
+          <button type="button" class="chip" data-isort="page">📖 쪽수순</button>
+          <button type="button" class="chip" data-isort="name">가 이름순</button>
         </div>
         ${cls.is_goyeose
           ? `<button type="button" class="btn sm gold" id="f-goyeose" style="margin-left:auto">📚 고여세 전체 질문</button>
@@ -3283,7 +3348,8 @@ async function classWritings(body, cls, query) {
     const foldBtn = $('#f-fold', body);
     showOnfilter();
     $$('[data-group]', body).forEach((btn) => btn.classList.toggle('on', btn.dataset.group === groupMode));
-    $$('[data-sort]', body).forEach((btn) => btn.classList.toggle('on', btn.dataset.sort === dateSortDir));
+    $$('[data-sort]', body).forEach((btn) => btn.classList.toggle('on', itemSort === 'date' && btn.dataset.sort === dateSortDir));
+    $$('[data-isort]', body).forEach((btn) => btn.classList.toggle('on', btn.dataset.isort === itemSort));
 
     if (!list.length) {
       if (countEl) countEl.textContent = '0편';
@@ -3295,7 +3361,7 @@ async function classWritings(body, cls, query) {
     if (groupMode === 'date') {
       if (countEl) countEl.textContent = `${list.length}편 · 날짜 ${groupByDate(list).length}일`;
       if (foldBtn) foldBtn.classList.add('hide');
-      wl.innerHTML = `<div class="stack">${dateGroupsHTML(list, { deletable: true, teach: true })}</div>`;
+      wl.innerHTML = `<div class="stack">${dateGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort })}</div>`;
       bindItemEvents(wl);
       return;
     }
@@ -3303,7 +3369,7 @@ async function classWritings(body, cls, query) {
     if (groupMode === 'student') {
       if (countEl) countEl.textContent = `${list.length}편 · 학생 ${groupByStudent(list).length}명`;
       if (foldBtn) foldBtn.classList.add('hide');
-      wl.innerHTML = `<div class="stack">${studentGroupsHTML(list, { deletable: true, teach: true })}</div>`;
+      wl.innerHTML = `<div class="stack">${studentGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort })}</div>`;
       bindItemEvents(wl);
       return;
     }
@@ -3329,7 +3395,7 @@ async function classWritings(body, cls, query) {
       };
     }
     const isCollapsed = (b) => !expanded.has(b.key) && !autoOpen.has(b.key);
-    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, isCollapsed(b), { deletable: true, teach: true })).join('');
+    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, isCollapsed(b), { deletable: true, teach: true, itemOrder: itemSort })).join('');
     $$('[data-bk]', wl).forEach((btn) => btn.addEventListener('click', () => {
       const key = books[Number(btn.dataset.bk)].key;
       if (expanded.has(key) || autoOpen.has(key)) { expanded.delete(key); autoOpen.delete(key); }
@@ -3350,13 +3416,15 @@ async function classWritings(body, cls, query) {
     bindItemEvents(wl);
   };
 
-  // 보기 버튼 (책별 · 날짜별 · 학생별) — 주소의 group=도 함께 맞춰 둔다
+  // 보기 버튼 (책별 · 날짜별 · 학생별)과 차례(쪽수순·이름순) — 주소의 group=·sort= 도 함께 맞춰 둔다
   const syncGroupHash = () => {
     try {
       const u = new URL(location.href);
       const hp = u.hash.split('?');
       const p = new URLSearchParams(hp[1] || '');
       p.set('group', groupMode);
+      if (itemSort === 'page' || itemSort === 'name') p.set('sort', itemSort);
+      else p.delete('sort');
       u.hash = `${hp[0]}?${p.toString()}`;
       history.replaceState(null, '', u.toString());
     } catch (e) { /* 주소를 못 바꿔도 화면은 그대로 */ }
@@ -3368,7 +3436,14 @@ async function classWritings(body, cls, query) {
     draw();
   }));
   $$('[data-sort]', body).forEach((btn) => btn.addEventListener('click', () => {
+    itemSort = 'date';
     dateSortDir = btn.dataset.sort === 'asc' ? 'asc' : 'desc';
+    syncGroupHash();
+    draw();
+  }));
+  $$('[data-isort]', body).forEach((btn) => btn.addEventListener('click', () => {
+    itemSort = btn.dataset.isort === 'name' ? 'name' : 'page';
+    syncGroupHash();
     draw();
   }));
   $('#f-year', body).addEventListener('change', (e) => { filterState.year = e.target.value; draw(); });
@@ -4980,9 +5055,12 @@ async function viewBook(bookId, query) {
             <option value="">모든 해</option>
             ${Array.from(new Set(bookWritings.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))).sort((a, b) => b.localeCompare(a)).map((y) => `<option value="${y}">${y}년</option>`).join('')}
           </select>
+          <span class="small muted">차례</span>
           <div class="chips" id="bw-sort" style="margin:0">
             <button type="button" class="chip on" data-bwsort="desc">↓ 최신순</button>
             <button type="button" class="chip" data-bwsort="asc">↑ 수업순</button>
+            <button type="button" class="chip" data-bwisort="page">📖 쪽수순</button>
+            <button type="button" class="chip" data-bwisort="name">가 이름순</button>
           </div>
           <div class="chips" id="bw-group" style="margin:0">
             <button type="button" class="chip on" data-bwgroup="date">📅 날짜별</button>
@@ -5259,6 +5337,8 @@ function mountBookWritings(bookId, list, o) {
     byClass.get(w.class_id).items.push(w);
   });
   let mode = 'date';
+  /* 정렬: 최신순·수업순(날짜) · 쪽수순 · 이름순 */
+  let itemOrder = 'date';
   const draw = () => {
     const shown = list.filter((w) => !yearSel || !yearSel.value || String(dateSortValue(w)).slice(0, 4) === yearSel.value);
     if (!shown.length) {
@@ -5285,18 +5365,21 @@ function mountBookWritings(bookId, list, o) {
           <div class="spread wrap" style="margin-bottom:8px;gap:8px">
             <b>${esc(s.name)} <span class="tiny muted">${s.items.length}편${nQ ? ` · 질문 ${nQ}` : ''}${nW ? ` · 글쓰기 ${nW}` : ''}</span>
               ${sel ? '<span class="tag green">이 반</span>' : ''}</b>
-            <a class="btn sm ghost" href="#/teacher/class/${s.id}?tab=writings&book=${bookId}&group=date">이 반 질문·글에서 수정·관리 →</a>
+            <a class="btn sm ghost" href="#/teacher/class/${s.id}?tab=writings&book=${bookId}&group=date${itemOrder === 'page' || itemOrder === 'name' ? `&sort=${itemOrder}` : ''}">이 반 질문·글에서 수정·관리 →</a>
           </div>
-          ${mode === 'date'
-            ? `<div class="stack">${dateGroupsHTML(s.items, {})}</div>`
-            : `<div class="stack">${studentGroupsHTML(s.items, {})}</div>`}
+          ${itemOrder === 'page'
+            ? pageListHTML(s.items, {})
+            : (mode === 'date'
+              ? `<div class="stack">${dateGroupsHTML(s.items, { itemOrder })}</div>`
+              : `<div class="stack">${studentGroupsHTML(s.items, { itemOrder })}</div>`)}
         </div>`;
     }).join('');
     if (toggle) {
       $$('[data-bwgroup]', toggle).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwgroup === mode));
     }
     if (sortBox) {
-      $$('[data-bwsort]', sortBox).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwsort === dateSortDir));
+      $$('[data-bwsort]', sortBox).forEach((btn) => btn.classList.toggle('on', itemOrder === 'date' && btn.dataset.bwsort === dateSortDir));
+      $$('[data-bwisort]', sortBox).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwisort === itemOrder));
     }
   };
   if (toggle) {
@@ -5307,7 +5390,12 @@ function mountBookWritings(bookId, list, o) {
   }
   if (sortBox) {
     $$('[data-bwsort]', sortBox).forEach((btn) => btn.addEventListener('click', () => {
+      itemOrder = 'date';
       dateSortDir = btn.dataset.bwsort === 'asc' ? 'asc' : 'desc';
+      draw();
+    }));
+    $$('[data-bwisort]', sortBox).forEach((btn) => btn.addEventListener('click', () => {
+      itemOrder = btn.dataset.bwisort === 'name' ? 'name' : 'page';
       draw();
     }));
   }
