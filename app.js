@@ -831,7 +831,7 @@ function viewTeacherLogin() {
           <label class="field"><span>선생님 이름</span><input type="text" name="name" required minlength="2" placeholder="예: 김하늘"></label>
           <label class="field"><span>쓸 코드 (6자 이상)</span><input type="password" name="code" required minlength="6"></label>
           <label class="field"><span>한 번 더</span><input type="password" name="code2" required minlength="6"></label>
-          <button class="btn gold wide" type="submit">등록하고 시작</button>
+          <button class="btn gold wide" type="submit">등록 신청</button>
         </form>
       </div>
     </div>`;
@@ -881,6 +881,7 @@ function viewTeacherLogin() {
 async function viewTeacherHome() {
   renderTopbar('classes');
   await syncTeacherFlags();
+  if (!store.teacher) return;
   const classes = await rpc('class_list', targs());
   store.classes = classes;
   /* [내 북클럽]과 [고여세 독서모임]을 나눠 봅니다. 기존 반은 모두 내 북클럽에 그대로 있고,
@@ -2808,7 +2809,9 @@ async function openGoyeoseQuestions(opts) {
         if (!books.length) {
           body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${data.length
             ? '찾는 질문이 없어요. 다른 말로 찾아보세요.'
-            : '아직 고여세 반의 교사 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 작성자를 <b>교사 질문</b>으로 남기면 여기에 책별로 모입니다.</span>'}</div>`;
+            : (o.bookId
+              ? '이 책으로는 고여세 반의 교사 질문이 아직 없어요.<br><span class="small muted">다른 책은 위의 찾기 칸을 비우고 다시 열어 보세요.</span>'
+              : '아직 고여세 반의 교사 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 작성자를 <b>교사 질문</b>으로 남기면 여기에 책별로 모입니다.</span>')}</div>`;
           return;
         }
         body.innerHTML = `
@@ -3702,6 +3705,7 @@ function seriesCovers(books) {
 async function viewCatalog() {
   renderTopbar('catalog');
   await syncTeacherFlags();
+  if (!store.teacher) return;
   const [books, myLists] = await Promise.all([
     loadCatalog(),
     rpc('my_lists', targs()).catch(() => []),
@@ -4793,6 +4797,7 @@ async function openListBrowse(opts) {
 async function viewBook(bookId, query) {
   renderTopbar('catalog');
   await syncTeacherFlags();
+  if (!store.teacher) return;
   const qs = query || new URLSearchParams();
   const classParam = qs.get('class') || '';
   let detail;
