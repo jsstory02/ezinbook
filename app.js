@@ -31,9 +31,10 @@ const STAGE_ORDER = ['새싹', '나무', '열매', '우리고전', '한국사', 
 /* 새싹·나무·열매는 공용 목록(owner 없음)과 내가 추가·고친 책(owner = 나)을
    한 칩 안에 함께 보여 준다. 예전에는 owner 가 달라 '새싹 42'와 '🔒 새싹 2'로
    칩이 갈라져, 내가 옮긴 책이 새싹 칩에서 안 보이는 일이 있었다. */
-/* 한국사도 2026-12-11부터 대표 선생님 개인 목록이 아니라 새싹·나무·열매와 같은
-   기본 공용 목록입니다. (DB: books.owner_teacher_id = null, teacher_lists 행 없음) */
-const MERGED_STAGES = ['새싹', '나무', '열매', '한국사'];
+/* 한국사는 2026-12-11부터, 우리고전은 2026-12-13부터 대표 선생님 개인 목록이 아니라
+   새싹·나무·열매와 같은 기본 공용 목록입니다.
+   (DB: books.owner_teacher_id = null, source = 'common', teacher_lists 행 없음) */
+const MERGED_STAGES = ['새싹', '나무', '열매', '우리고전', '한국사'];
 /* 학생 명단에 없는 이름 — 선생님이 함께 남긴 질문의 작성자 표시.
    '공통'은 예전 이름이라 화면·명단 어디에도 새로 쓰지 않습니다. */
 const TEACHER_WRITER = '교사 질문';
@@ -49,7 +50,7 @@ function listOrderNames() {
   if (!Array.isArray(o)) return [];
   return o.map((x) => String(x || '').trim()).filter(Boolean);
 }
-/* 공용 목록(새싹·나무·열매의 기본 책)을 직접 고칠 수 있는 대표 선생님인지.
+/* 공용 목록(새싹·나무·열매·우리고전·한국사의 기본 책)을 직접 고칠 수 있는 대표 선생님인지.
    서버(teachers.is_admin)가 최종 판단이고, 여기서는 화면에 무엇을 보여 줄지만 정한다. */
 function isListAdmin() {
   const t = store.teacher;
@@ -4532,7 +4533,7 @@ function openBookAdd(stageName, opts) {
   const admin = isListAdmin();
   const commonStage = MERGED_STAGES.includes(stageName);
   const shareOn = !!o.sharedInit;
-  /* 대표 선생님이 공용 단계(새싹·나무·열매)에 넣는 책은 기본이 '내 이름으로 공유'(전체에 보임).
+  /* 대표 선생님이 공용 단계(새싹·나무·열매·우리고전·한국사)에 넣는 책은 기본이 '내 이름으로 공유'(전체에 보임).
      다른 선생님과 내 개인 목록은 지금처럼 '나만 보기'가 기본. */
   const modes = admin
     ? (commonStage ? ['teacher', 'common', 'private'] : ['teacher', 'private'])
@@ -5074,7 +5075,7 @@ async function viewBook(bookId, query) {
           e.preventDefault();
           const toStage = (f.stage_new.value.trim() || f.stage.value.trim());
           if (mode.mode === 'common' && !MERGED_STAGES.includes(toStage)) {
-            toast('이름 없이 기본 목록에 넣는 건 새싹·나무·열매에서만 할 수 있어요.', 'err');
+            toast('이름 없이 기본 목록에 넣는 건 새싹·나무·열매·우리고전·한국사에서만 할 수 있어요.', 'err');
             return;
           }
           const btn = $('button[type=submit]', f);
