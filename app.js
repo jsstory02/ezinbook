@@ -5369,13 +5369,17 @@ function mountBookWritings(bookId, list, o) {
           </div>
           ${itemOrder === 'page'
             ? pageListHTML(s.items, {})
-            : (mode === 'date'
-              ? `<div class="stack">${dateGroupsHTML(s.items, { itemOrder })}</div>`
-              : `<div class="stack">${studentGroupsHTML(s.items, { itemOrder })}</div>`)}
+            : itemOrder === 'name'
+              ? `<div class="stack">${studentGroupsHTML(s.items, { itemOrder: 'name' })}</div>`
+              : (mode === 'date'
+                ? `<div class="stack">${dateGroupsHTML(s.items, {})}</div>`
+                : `<div class="stack">${studentGroupsHTML(s.items, {})}</div>`)}
         </div>`;
     }).join('');
     if (toggle) {
       $$('[data-bwgroup]', toggle).forEach((btn) => btn.classList.toggle('on', btn.dataset.bwgroup === mode));
+      /* 쪽수순·이름순에서는 묶음 보기(날짜별·학생별)를 숨깁니다 — 차례가 보기를 대신해요. */
+      toggle.classList.toggle('hide', itemOrder !== 'date');
     }
     if (sortBox) {
       $$('[data-bwsort]', sortBox).forEach((btn) => btn.classList.toggle('on', itemOrder === 'date' && btn.dataset.bwsort === dateSortDir));
