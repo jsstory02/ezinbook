@@ -68,6 +68,38 @@ function orderStages(names) {
     return (sa < 0 ? 99 : sa) - (sb < 0 ? 99 : sb) || String(a).localeCompare(String(b), 'ko');
   });
 }
+/* 고여세 그룹(테이블리더)인지. 서버(teachers.is_goyeose)가 최종 판단이고,
+   여기서는 고여세 질문 모아 보기 같은 화면을 열지 정합니다. */
+function isGoyeoseTeacher() {
+  const t = store.teacher;
+  if (!t) return false;
+  if (t.is_goyeose === true || t.is_admin === true) return true;
+  return false;
+}
+
+/* 가입 승인 대기 안내 — 승인 전에는 앱 안으로 들여보내지 않습니다. */
+function teacherPendingNotice(name) {
+  const view = $('#view');
+  if (view) {
+    view.innerHTML = `<div class="card" style="max-width:520px;margin:24px auto;text-align:center">
+      <div style="font-size:40px;line-height:1.2">⏳</div>
+      <h2 style="margin:8px 0 4px">가입 승인 대기 중입니다</h2>
+      <p class="small muted" style="margin:0">관리자 승인 후 이용하실 수 있습니다.</p>
+      <p class="tiny muted" style="margin:6px 0 0">${name ? esc(name) + ' 선생님 · ' : ''}승인되면 같은 이름과 코드로 다시 들어와 주세요.</p>
+      <div class="row" style="justify-content:center;margin-top:16px">
+        <a class="btn ghost" href="#/">처음으로</a>
+      </div>
+    </div>`;
+  }
+  modal(`
+    <h2 style="margin-bottom:4px">가입 승인 대기 중입니다</h2>
+    <p class="small muted" style="margin:0 0 6px">관리자 승인 후 이용하실 수 있습니다.</p>
+    <p class="tiny muted" style="margin:0">${name ? esc(name) + ' 선생님의 가입 신청이 접수됐어요. ' : ''}승인이 되면 같은 이름과 코드로 다시 들어와 주세요.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn primary" data-close>확인</button>
+    </div>`);
+}
+
 /* 선생님 권한·목록 순서를 서버에서 한 번 받아 옵니다(예전에 로그인한 기기 대비). */
 let teacherFlagsSynced = false;
 async function syncTeacherFlags() {
@@ -80,8 +112,15 @@ async function syncTeacherFlags() {
         name: info.name || store.teacher.name,
         id: info.id,
         is_admin: !!info.is_admin,
+        is_approved: info.is_approved !== false,
+        is_goyeose: !!info.is_goyeose,
         list_order: Array.isArray(info.list_order) ? info.list_order : null,
       }));
+      if (info.is_approved === false) {
+        saveTeacher(null);
+        teacherFlagsSynced = false;
+        teacherPendingNotice(info.name || '');
+      }
     }
   } catch (e) { /* 오프라인이거나 코드가 바뀌었으면 지금 값을 그대로 씁니다 */ }
 }
@@ -456,7 +495,8 @@ async function rpc(fn, args, timeoutMs) {
   }
 }
 function targs(extra) {
-  return Object.assign({ p_name: store.teacher.name, p_code: store.teacher.code }, extra || {});
+  const t = store.teacher || {};
+  return Object.assign({ p_name: t.name || '', p_code: t.code || '' }, extra || {});
 }
 function sargs(extra) {
   return Object.assign({ p_code: store.student.code, p_name: store.student.name }, extra || {});
@@ -465,6 +505,12 @@ function sargs(extra) {
 /* ---------------- shell ---------------- */
 function guardTeacher() {
   if (!store.teacher) { location.hash = '#/teacher/login'; return false; }
+  /* 승인 전 선생님(예전에 저장된 로그인)은 앱 안으로 들어오지 못하게 합니다. */
+  if (store.teacher.is_approved === false) {
+    teacherPendingNotice(store.teacher.name || '');
+    saveTeacher(null);
+    return false;
+  }
   return true;
 }
 function guardStudent() {
@@ -780,7 +826,7 @@ function viewTeacherLogin() {
       </form>
       <div class="card flat" id="register-box" style="display:none;margin-top:14px">
         <h3>선생님 등록</h3>
-        <p class="small muted">이름과 내 코드를 정하면 바로 시작할 수 있어요. 코드는 나중에 바꿀 수 있습니다.</p>
+        <p class="small muted">이름과 내 코드를 정하면 가입 신청이 됩니다. <b>대표 선생님 승인 후</b> 이용할 수 있어요. 코드는 나중에 바꿀 수 있습니다.</p>
         <form id="register-form">
           <label class="field"><span>선생님 이름</span><input type="text" name="name" required minlength="2" placeholder="예: 김하늘"></label>
           <label class="field"><span>쓸 코드 (6자 이상)</span><input type="password" name="code" required minlength="6"></label>
@@ -802,10 +848,12 @@ function viewTeacherLogin() {
     busy(btn, true);
     try {
       const info = await rpc('teacher_login', { p_name: f.name.value.trim(), p_code: f.code.value });
+      if (info.is_approved === false) { busy(btn, false); teacherPendingNotice(info.name || f.name.value.trim()); return; }
       clearCatalogCache();
       teacherFlagsSynced = true;
       saveTeacher({ name: info.name, code: f.code.value, id: info.id,
-        is_admin: !!info.is_admin, list_order: Array.isArray(info.list_order) ? info.list_order : null });
+        is_admin: !!info.is_admin, is_approved: true, is_goyeose: !!info.is_goyeose,
+        list_order: Array.isArray(info.list_order) ? info.list_order : null });
       toast(`${info.name} 선생님, 반가워요!`);
       location.hash = '#/teacher';
     } catch (err) { toast(err.message, 'err'); }
@@ -820,11 +868,8 @@ function viewTeacherLogin() {
     busy(btn, true);
     try {
       const info = await rpc('teacher_register', { p_name: f.name.value.trim(), p_code: f.code.value });
-      clearCatalogCache();
-      teacherFlagsSynced = true;
-      saveTeacher({ name: info.name, code: f.code.value, id: info.id, is_admin: false, list_order: null });
-      toast('등록됐어요. 시작해 볼까요?');
-      location.hash = '#/teacher';
+      /* 새로 가입하면 곷 승인 대기 — 대표 선생님이 승인하기 전에는 들어가지 않습니다. */
+      teacherPendingNotice(info.name || f.name.value.trim());
     } catch (err) { toast(err.message, 'err'); }
     busy(btn, false);
   });
@@ -835,14 +880,22 @@ function viewTeacherLogin() {
    ============================================================ */
 async function viewTeacherHome() {
   renderTopbar('classes');
+  await syncTeacherFlags();
   const classes = await rpc('class_list', targs());
   store.classes = classes;
-  const cards = classes.map((c) => `
+  /* [내 북클럽]과 [고여세 독서모임]을 나눠 봅니다. 기존 반은 모두 내 북클럽에 그대로 있고,
+     반 정보 수정에서 '고여세 그룹 반으로 지정'을 켜면 고여세 쪽으로 옮겨집니다. */
+  const mine = classes.filter((c) => !c.is_goyeose);
+  const goy = classes.filter((c) => c.is_goyeose);
+  let tab = (mine.length || !goy.length) ? 'mine' : 'goyeose';
+
+  const classCard = (c) => `
     <a class="card classcard" href="#/teacher/class/${c.id}?tab=notice">
       <div class="spread">
         <h3>${esc(c.name)}</h3>
-        <span class="tag navy">${esc(c.schedule || '일정 미정')}</span>
+        <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? '🌿 고여세' : esc(c.schedule || '일정 미정')}</span>
       </div>
+      ${c.is_goyeose && (c.schedule || '').trim() ? `<p class="tiny muted" style="margin:-2px 0 4px">🕒 ${esc(c.schedule)}</p>` : ''}
       ${(c.description || '').trim() ? `<p class="small muted class-desc">${esc(c.description)}</p>` : ''}
       <div class="row wrap" style="gap:8px">
         <span class="codechip">${esc(c.join_code)}<button class="btn sm ghost" data-copy="${esc(c.join_code)}" title="반 코드 복사">복사</button></span>
@@ -853,25 +906,29 @@ async function viewTeacherHome() {
         <div><b>${c.quiz_count}</b>퀴즈</div>
       </div>
       <div class="tiny muted" style="margin-top:8px">📚 학생에게 보여줄 책: ${visibleStagesLabel(c.visible_stages)}</div>
-    </a>`).join('');
+    </a>`;
 
   $('#view').innerHTML = `
-    <div class="spread" style="margin-bottom:18px">
+    <div class="spread" style="margin-bottom:14px">
       <div>
         <span class="kicker muted small">${esc((store.teacher.name || '') + ' 선생님의 반')}</span>
         <h1 style="margin-top:2px">내 반</h1>
       </div>
-      <div class="row">
+      <div class="row wrap">
+        ${isListAdmin() ? '<button class="btn ghost sm" id="btn-teacher-admin">👥 선생님 관리</button>' : ''}
         <button class="btn ghost sm" id="btn-teacher-set">선생님 설정</button>
         <button class="btn primary" id="btn-new-class">+ 새 반 만들기</button>
       </div>
     </div>
-    <div class="grid c2">${cards || ''}</div>
-    ${classes.length ? '' : `<div class="card empty"><span class="ico">🌱</span>아직 반이 없어요. <b>새 반 만들기</b>로 시작해 보세요.</div>`}
+    <div class="chips" id="th-tabs" style="margin:0 0 14px">
+      <button type="button" class="chip" data-thtab="mine">🏫 내 북클럽 <b>${mine.length}</b></button>
+      <button type="button" class="chip" data-thtab="goyeose">🌿 고여세 독서모임 <b>${goy.length}</b></button>
+    </div>
+    <div id="th-list"></div>
     <div class="card flat" style="margin-top:18px">
-      <div class="spread">
+      <div class="spread wrap" style="gap:8px">
         <p class="small muted" style="margin:0">학생에게는 <b>반 코드</b>만 알려 주세요. 학생은 가입 없이 이름만 넣고 들어옵니다.</p>
-        <div class="row">
+        <div class="row wrap">
           <a class="btn sm" href="#/teacher/catalog">도서 목록</a>
           <a class="btn sm" href="#/teacher/quizzes">퀴즈</a>
           <a class="btn sm" href="#/teacher/anthology">문집</a>
@@ -879,19 +936,125 @@ async function viewTeacherHome() {
       </div>
     </div>`;
 
-  $$('[data-copy]').forEach((b) => b.addEventListener('click', (e) => {
-    e.preventDefault(); e.stopPropagation(); copyText(b.dataset.copy);
+  const draw = () => {
+    $$('#th-tabs [data-thtab]', $('#view')).forEach((b) => b.classList.toggle('on', b.dataset.thtab === tab));
+    const box = $('#th-list', $('#view'));
+    if (!box) return;
+    if (tab === 'goyeose') {
+      box.innerHTML = goy.length
+        ? `<p class="small muted" style="margin:0 0 12px">🌿 고여세 독서모임 반들이에요. 고여세 반끼리는 선생님 질문을 책별로 모아 보고, 다른 시즌 질문을 이 반에 담아 쓸 수 있어요.</p>
+           <div class="grid c2">${goy.map(classCard).join('')}</div>`
+        : `<div class="card empty"><span class="ico">🌿</span>아직 고여세 그룹으로 지정한 반이 없어요.<br>
+             <span class="small muted">반을 열고 <b>반 정보 수정</b>에서 <b>고여세 그룹 반으로 지정</b>을 켜면 여기에 모입니다.</span></div>`;
+    } else {
+      box.innerHTML = mine.length
+        ? `<div class="grid c2">${mine.map(classCard).join('')}</div>`
+        : `<div class="card empty"><span class="ico">🌱</span>아직 반이 없어요. <b>새 반 만들기</b>로 시작해 보세요.</div>`;
+    }
+    $$('[data-copy]', box).forEach((b) => b.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation(); copyText(b.dataset.copy);
+    }));
+  };
+  $$('#th-tabs [data-thtab]', $('#view')).forEach((b) => b.addEventListener('click', () => {
+    tab = b.dataset.thtab === 'goyeose' ? 'goyeose' : 'mine';
+    draw();
   }));
+  draw();
 
-  $('#btn-new-class').addEventListener('click', () => openNewClass());
+  $('#btn-new-class').addEventListener('click', () => openNewClass(tab === 'goyeose'));
   const setBtn = $('#btn-teacher-set');
   if (setBtn) setBtn.addEventListener('click', openTeacherSettings);
+  const adminBtn = $('#btn-teacher-admin');
+  if (adminBtn) adminBtn.addEventListener('click', openTeacherAdmin);
+}
+
+/* ============================================================
+   선생님 관리 (대표 선생님 = is_admin)
+   새로 가입한 선생님을 승인하고, 고여세 테이블리더 권한을 켜고 끕니다.
+   ============================================================ */
+function openTeacherAdmin() {
+  modal(`
+    <h2 style="margin-bottom:4px">👥 선생님 관리</h2>
+    <p class="small muted" style="margin:0 0 6px">새로 가입한 선생님은 <b>승인</b>해야 앱에 들어올 수 있어요. <b>고여세 테이블리더</b>는 고여세 반끼리 질문을 모아 보고 담을 수 있는 권한입니다.</p>
+    <div id="ta-body"><div class="empty">불러오는 중…</div></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button class="btn" data-close>닫기</button>
+    </div>`, {
+    onMount(wrap, close) {
+      const body = $('#ta-body', wrap);
+
+      const load = async () => {
+        body.innerHTML = '<div class="empty">불러오는 중…</div>';
+        let list = [];
+        try { list = await rpc('teacher_admin_list', targs()) || []; }
+        catch (e) { body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+        const pending = list.filter((x) => !x.is_approved).length;
+        body.innerHTML = `
+          <p class="tiny muted" style="margin:0 0 8px">전체 ${list.length}명 · 승인 대기 <b>${pending}</b>명</p>
+          <div class="stack">
+            ${list.map((x) => `
+              <div class="card tight" style="margin:0">
+                <div class="spread wrap" style="gap:8px;align-items:flex-start">
+                  <div style="min-width:0">
+                    <div class="row wrap" style="gap:6px;align-items:center">
+                      <b>${esc(x.name)}</b>
+                      ${x.is_admin ? '<span class="tag navy">대표</span>' : ''}
+                      ${x.is_approved ? '<span class="tag green">승인됨</span>' : '<span class="tag gold">승인 대기</span>'}
+                      ${x.is_goyeose ? '<span class="tag green">🌿 고여세 테이블리더</span>' : ''}
+                    </div>
+                    <div class="tiny muted" style="margin-top:3px">가입 ${fmtDate(x.created_at) || '-'} · 반 ${x.class_count}개 · 글 ${x.writing_count}편</div>
+                  </div>
+                  <div class="row wrap" style="gap:6px">
+                    ${x.is_admin
+                      ? '<span class="tiny muted">대표 선생님</span>'
+                      : `<button type="button" class="btn sm ${x.is_approved ? 'ghost' : 'primary'}"
+                           data-ta-act="${x.is_approved ? 'revoke' : 'approve'}" data-ta-id="${esc(x.id)}">
+                           ${x.is_approved ? '승인 취소' : '✓ 승인'}</button>`}
+                    <button type="button" class="btn sm ${x.is_goyeose ? '' : 'ghost'}"
+                      data-ta-act="${x.is_goyeose ? 'goyeose-off' : 'goyeose-on'}" data-ta-id="${esc(x.id)}">
+                      🌿 고여세 ${x.is_goyeose ? 'ON' : 'OFF'}</button>
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>
+          ${list.length ? '' : '<div class="card empty">아직 다른 선생님이 없어요.</div>'}`;
+
+        $$('[data-ta-act]', body).forEach((btn) => btn.addEventListener('click', async () => {
+          const id = btn.dataset.taId;
+          const act = btn.dataset.taAct;
+          const patch = { p_teacher_id: id };
+          if (act === 'approve') patch.p_approved = true;
+          else if (act === 'revoke') patch.p_approved = false;
+          else if (act === 'goyeose-on') patch.p_goyeose = true;
+          else if (act === 'goyeose-off') patch.p_goyeose = false;
+          busy(btn, true);
+          try {
+            await rpc('teacher_admin_set_status', targs(patch));
+            toast(act === 'approve' ? '승인했어요'
+              : act === 'revoke' ? '승인을 취소했어요'
+              : act === 'goyeose-on' ? '고여세 테이블리더로 했어요'
+              : '고여세 테이블리더를 껐어요');
+            await load();
+          } catch (e) {
+            toast(e.message, 'err');
+            busy(btn, false);
+          }
+        }));
+      };
+
+      load();
+    }
+  });
 }
 
 function openTeacherSettings() {
   modal(`
     <h2 style="margin-bottom:4px">선생님 설정</h2>
     <p class="small muted">이름을 바꾸거나 선생님 코드를 새로 정할 수 있어요.</p>
+    <div class="row wrap" style="gap:6px;margin:0 0 10px">
+      ${isListAdmin() ? '<span class="tag navy">대표 선생님</span>' : '<span class="tag green">가입 승인됨</span>'}
+      ${store.teacher.is_goyeose ? '<span class="tag green">🌿 고여세 테이블리더</span>' : ''}
+    </div>
     <label class="field"><span>이름</span><input id="t-name" value="${esc(store.teacher.name)}"></label>
     <label class="field"><span>새 코드 (바꿀 때만, 6자 이상)</span><input id="t-code" type="password" placeholder="그대로 두려면 비워 두세요"></label>
     <label class="field"><span>새 코드 한 번 더</span><input id="t-code2" type="password"></label>
@@ -913,12 +1076,19 @@ function openTeacherSettings() {
       <div class="tiny muted" style="margin-top:8px">구글 드라이브엔 CSV 파일을 올리고, 노션에선 '가져오기 → Markdown'으로 MD 파일을 불러오면 바로 정리됩니다.</div>
       <div class="tiny muted" id="t-backup-status" style="margin-top:6px;min-height:1em"></div>
     </div>
+    ${isListAdmin() ? `<div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin-top:12px">
+      <b class="small">👥 선생님 관리</b>
+      <p class="tiny muted" style="margin:4px 0 0">새로 가입한 선생님을 승인하고, 고여세 테이블리더 권한을 켜고 끕니다.</p>
+      <button type="button" class="btn sm primary" id="t-admin" style="margin-top:8px">선생님 명단 · 승인 관리</button>
+    </div>` : ''}
     <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
       <button type="button" class="linkbtn small" id="t-delete" style="color:#9A5A52">계정 탈퇴</button>
       <div class="tiny muted">탈퇴해도 아이들의 질문·글은 보관돼요. 선생님 개인 자료(퀴즈·수업 자료·개인 목록)만 정리됩니다.</div>
     </div>`, {
     onMount(wrap, close) {
       $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
+      const tAdmin = $('#t-admin', wrap);
+      if (tAdmin) tAdmin.addEventListener('click', () => { close(); openTeacherAdmin(); });
       $('#t-delete', wrap).addEventListener('click', () => { close(); openTeacherDelete(); });
       const statusEl = $('#t-backup-status', wrap);
       [['csv', '#t-backup-csv'], ['md', '#t-backup-md'], ['json', '#t-backup-json']].forEach(([kind, sel]) => {
@@ -1308,7 +1478,8 @@ function openTeacherDelete() {
   });
 }
 
-function openNewClass() {
+function openNewClass(goyeose) {
+  const asGoyeose = !!goyeose;
   modal(`
     <h2 style="margin-bottom:4px">새 반 만들기</h2>
     <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
@@ -1316,6 +1487,11 @@ function openNewClass() {
       <label class="field"><span>반 이름</span><input name="name" required placeholder="예: 대방 북클럽"></label>
       <label class="field"><span>수업 요일·시간</span><input name="schedule" placeholder="예: 격주 수요일 오후 4시"></label>
       <label class="field"><span>그룹 설명</span><textarea name="description" style="min-height:80px" placeholder="어떤 아이들과 무엇을 읽는지"></textarea></label>
+      <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:0 0 10px">
+        <label class="checkline"><input type="checkbox" name="goyeose" ${asGoyeose ? 'checked' : ''}>
+          <span>🌿 고여세 그룹 반으로 지정</span></label>
+        <p class="tiny muted" style="margin:2px 0 0">고여세 독서모임 반은 [고여세 독서모임]에 따로 모이고, 다른 고여세 반의 선생님 질문을 책별로 모아 볼 수 있어요. 나중에 반 정보 수정에서 바꿀 수 있습니다.</p>
+      </div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn ghost" data-close>취소</button>
         <button class="btn primary" type="submit">만들기</button>
@@ -1332,6 +1508,7 @@ function openNewClass() {
             p_class_name: f.name.value.trim(),
             p_schedule: f.schedule.value.trim(),
             p_description: f.description.value.trim(),
+            p_is_goyeose: !!f.goyeose.checked,
           }));
           close();
           toast(`반을 만들었어요 · 코드 ${r.join_code}`);
@@ -1361,6 +1538,7 @@ async function viewClass(classId, query) {
       <div style="min-width:0">
         <a href="#/teacher" class="small muted">← 내 반</a>
         <h1 style="margin-top:2px">${esc(cls.name)}</h1>
+        ${cls.is_goyeose ? '<span class="tag green" style="margin-top:2px">🌿 고여세 독서모임</span>' : ''}
         <p class="small muted class-meta" style="margin:4px 0 0">
           ${cls.schedule ? `🕒 ${esc(cls.schedule)}` : '🕒 수업 일정 미정'}
         </p>
@@ -1437,6 +1615,11 @@ async function openClassEdit(cls) {
       </div>
       <p class="tiny muted" style="margin:6px 0 0">고른 목록의 책만 학생 <b>도서 목록</b>에 보입니다. (보통은 ‘전체 노출’로 두세요)</p>
     </div>
+    <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:4px 0 10px">
+      <label class="checkline"><input type="checkbox" id="ce-goyeose" ${cls.is_goyeose ? 'checked' : ''}>
+        <span>🌿 고여세 그룹 반으로 지정</span></label>
+      <p class="tiny muted" style="margin:2px 0 0">켜면 교사 메인의 <b>[고여세 독서모임]</b>에 모이고, 고여세 반끼리 선생님 질문을 책별로 모아 볼 수 있어요. 반 코드·학생 화면은 그대로입니다.</p>
+    </div>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
@@ -1469,12 +1652,14 @@ async function openClassEdit(cls) {
             p_schedule: $('#ce-schedule', wrap).value.trim(),
             p_description: $('#ce-desc', wrap).value.trim(),
             p_visible_stages: chosen,
+            p_is_goyeose: !!$('#ce-goyeose', wrap).checked,
           }));
           if (store.classes) {
             const c = store.classes.find((x) => x.id === cls.id);
             if (c) {
               c.name = r.name; c.schedule = r.schedule; c.description = r.description;
               c.visible_stages = r.visible_stages || [];
+              c.is_goyeose = !!r.is_goyeose;
             }
           }
           close(); toast('반 정보를 저장했어요'); render();
@@ -2575,6 +2760,124 @@ async function classBooks(body, cls) {
   $('#bk-add').addEventListener('click', () => bookModal(null));
 }
 
+/* ============================================================
+   🌿 고여세 전체 질문 — 고여세 반끼리 책별로 모아 보기
+   · opts.classId  : 지금 보고 있는 고여세 반 (있으면 '이 반에 담기' 가능)
+   · opts.className: 그 반 이름
+   · opts.bookId   : 책 하나만 볼 때
+   고여세 반의 '교사 질문'을 시즌이 바뀌어도 계속 쌓아 보여 줍니다.
+   ============================================================ */
+async function openGoyeoseQuestions(opts) {
+  const o = opts || {};
+  let data = [];
+  let q = '';
+  const open = new Set();
+
+  const m = modal(`
+    <div class="spread wrap" style="gap:8px">
+      <h2 style="margin:0">📚 고여세 전체 질문</h2>
+      <button class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <p class="small muted" style="margin:4px 0 10px">고여세 독서모임 반들에서 <b>책별로</b> 모은 선생님 질문이에요. 새 시즌에 반을 새로 열어도 계속 쌓입니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
+    <div class="searchbox" style="margin-bottom:10px"><input id="gq-q" placeholder="책 제목·질문 내용으로 찾기"></div>
+    <div id="gq-body"><div class="empty">불러오는 중…</div></div>`, {
+    sheetClass: 'sheet-goyeose',
+    onMount(wrap, close) {
+      const body = $('#gq-body', wrap);
+
+      const load = async () => {
+        body.innerHTML = '<div class="empty">불러오는 중…</div>';
+        try {
+          data = await rpc('goyeose_questions', targs(o.bookId ? { p_book_id: o.bookId } : {}), 20000) || [];
+        } catch (e) {
+          body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
+          return false;
+        }
+        draw();
+        return true;
+      };
+
+      const draw = () => {
+        const nq = String(q || '').replace(/\s+/g, '').toLowerCase();
+        const books = data.filter((b) => {
+          if (!nq) return true;
+          if (String(b.book_title || '').replace(/\s+/g, '').toLowerCase().includes(nq)) return true;
+          return (b.questions || []).some((x) => String(x.content || '').replace(/\s+/g, '').toLowerCase().includes(nq));
+        });
+        const total = books.reduce((n, b) => n + (Number(b.count) || 0), 0);
+        if (!books.length) {
+          body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${data.length
+            ? '찾는 질문이 없어요. 다른 말로 찾아보세요.'
+            : '아직 고여세 반의 교사 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 작성자를 <b>교사 질문</b>으로 남기면 여기에 책별로 모입니다.</span>'}</div>`;
+          return;
+        }
+        body.innerHTML = `
+          <p class="tiny muted" style="margin:0 0 8px">책 ${books.length}권 · 질문 ${total}개</p>
+          <div class="stack gq-list">
+            ${books.map((b) => {
+              const key = String(b.book_id || b.book_title || '');
+              const isOpen = open.has(key) || books.length === 1;
+              const from = b.first_date ? String(b.first_date).slice(0, 10) : (b.questions[0] && String(b.questions[0].created_at || '').slice(0, 10));
+              const to = b.last_date ? String(b.last_date).slice(0, 10) : '';
+              return `<div class="gq-book${isOpen ? ' open' : ''}" data-gq-book="${esc(key)}">
+                <button type="button" class="gq-head" data-gq-toggle="${esc(key)}">
+                  <span class="gq-cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+                  <span class="gq-title">
+                    <b>${esc(b.book_title || '책 미지정')}</b>
+                    <span class="tiny muted">${from ? fmtDate(from) : ''}${to && to !== from ? ' ~ ' + fmtDate(to) : ''}${(b.questions || []).length && new Set((b.questions || []).map((x) => x.class_name)).size > 1 ? ` · ${new Set((b.questions || []).map((x) => x.class_name)).size}개 반` : ''}</span>
+                  </span>
+                  <span class="gq-n">${b.count}개 ${isOpen ? '⌃' : '⌄'}</span>
+                </button>
+                <div class="gq-qs${isOpen ? '' : ' hide'}">
+                  ${(b.questions || []).map((x) => `
+                    <div class="gq-q">
+                      <div class="gq-meta">
+                        <span class="tag ${String(x.class_id) === String(o.classId || '') ? 'gold' : ''}">${esc(x.class_name || '')}</span>
+                        ${fmtDate(x.session_date || x.created_at)}
+                        ${x.page ? ` · ${esc(x.page)}` : ''}
+                        ${x.round ? ` · ${esc(x.round)}` : ''}
+                      </div>
+                      <div class="gq-text">${nl2br(x.content || '')}</div>
+                      ${o.classId && String(x.class_id) !== String(o.classId)
+                        ? `<div class="row" style="justify-content:flex-end;margin-top:4px"><button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}">＋ 이 반에 담기</button></div>`
+                        : ''}
+                    </div>`).join('')}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+
+        $$('[data-gq-toggle]', body).forEach((btn) => btn.addEventListener('click', () => {
+          const key = btn.dataset.gqToggle;
+          if (open.has(key)) open.delete(key); else open.add(key);
+          draw();
+        }));
+        $$('[data-gq-copy]', body).forEach((btn) => btn.addEventListener('click', async () => {
+          busy(btn, true);
+          try {
+            const r = await rpc('goyeose_question_copy', targs({
+              p_writing_id: btn.dataset.gqCopy, p_class_id: o.classId,
+            }));
+            if (r && r.copied) {
+              toast(`${r.class_name || '이 반'}에 담았어요 · 질문·글에서 볼 수 있어요`);
+              try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 화면 갱신은 다음에 */ }
+              await load();
+            } else {
+              toast((r && r.reason) || '이미 담겨 있어요');
+              busy(btn, false);
+            }
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+        }));
+      };
+
+      $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
+
+      load();
+    }
+  });
+  return m;
+}
+
 async function classWritings(body, cls, query) {
   body.innerHTML = '<div class="empty">불러오는 중…</div>';
   const [writings, roster] = await Promise.all([
@@ -2649,7 +2952,10 @@ async function classWritings(body, cls, query) {
           <button type="button" class="chip" data-sort="desc">↓ 최신순</button>
           <button type="button" class="chip" data-sort="asc">↑ 수업순</button>
         </div>
-        <button class="btn sm ghost" id="f-fold" style="margin-left:auto">모두 접기</button>
+        ${cls.is_goyeose
+          ? `<button type="button" class="btn sm gold" id="f-goyeose" style="margin-left:auto">📚 고여세 전체 질문</button>
+             <button class="btn sm ghost" id="f-fold">모두 접기</button>`
+          : '<button class="btn sm ghost" id="f-fold" style="margin-left:auto">모두 접기</button>'}
       </div>
       <div class="row wrap" style="margin-top:8px;gap:8px">
         <span class="small muted" id="f-count"></span>
@@ -3067,6 +3373,8 @@ async function classWritings(body, cls, query) {
   $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; draw(); });
   $('#f-kind', body).addEventListener('change', (e) => { filterState.kind = e.target.value; draw(); });
   $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
+  const goyBtn = $('#f-goyeose', body);
+  if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, bookId: filterState.bookId || '', onCopied: () => render() }));
   draw();
 }
 
@@ -4660,6 +4968,8 @@ async function viewBook(bookId, query) {
       <div class="spread wrap" style="margin-bottom:12px;gap:8px">
         <h3 style="margin:0">이 책으로 남긴 질문·글 <span class="tag gold">${bookWritings.length}편</span></h3>
         <div class="row wrap" style="gap:6px;align-items:center">
+          ${(fromClass && fromClass.is_goyeose)
+            ? `<button type="button" class="btn sm gold" id="bw-goyeose">📚 고여세 전체 질문</button>` : ''}
           <select id="bw-year" style="width:auto;min-width:105px">
             <option value="">모든 해</option>
             ${Array.from(new Set(bookWritings.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))).sort((a, b) => b.localeCompare(a)).map((y) => `<option value="${y}">${y}년</option>`).join('')}
@@ -4900,6 +5210,13 @@ async function viewBook(bookId, query) {
   }));
 
   $('#add-mat').addEventListener('click', () => openMaterialModal(b.id));
+  const bwGoyeose = $('#bw-goyeose');
+  if (bwGoyeose) bwGoyeose.addEventListener('click', () => openGoyeoseQuestions({
+    classId: fromClass ? fromClass.id : '',
+    className: fromClass ? fromClass.name : '',
+    bookId: b.id,
+    onCopied: () => render(),
+  }));
   $$('[data-editmat]').forEach((x) => x.addEventListener('click', () => {
     const m = mats.find((y) => String(y.id) === x.dataset.editmat);
     if (m) openMaterialModal(b.id, m);
