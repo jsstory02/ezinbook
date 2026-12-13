@@ -1485,7 +1485,7 @@ function openNewClass(goyeose) {
     <h2 style="margin-bottom:4px">새 반 만들기</h2>
     <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
     <form id="newclass">
-      <label class="field"><span>반 이름</span><input name="name" required placeholder="예: 대방 북클럽"></label>
+      <label class="field"><span>반 이름</span><input name="name" required placeholder="예: 새싹 가"></label>
       <label class="field"><span>수업 요일·시간</span><input name="schedule" placeholder="예: 격주 수요일 오후 4시"></label>
       <label class="field"><span>그룹 설명</span><textarea name="description" style="min-height:80px" placeholder="어떤 아이들과 무엇을 읽는지"></textarea></label>
       <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:0 0 10px">
