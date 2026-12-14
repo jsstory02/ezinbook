@@ -1170,3 +1170,4 @@ body.fsw-lock{overflow:hidden}
   .gh-season-right{margin-left:auto}
 }
 @media (max-width:560px){ .roster-scroll .table{min-width:520px} }
+.roster-scroll .table th, .roster-scroll .table td{white-space:nowrap}
