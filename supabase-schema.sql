@@ -4032,7 +4032,6 @@ end $$;
 
 grant execute on function public.student_join(text, text) to anon, authenticated;
 
-
 -- ============================================================
 --  인문고전 북클럽 · 2026-12-14
 --  🌿 고여세 학생 이력 · 시즌별 도서 · 질문 아카이브
@@ -4346,7 +4345,7 @@ begin
       select q.id::text as id, q.season, coalesce(ss.seq, 0) as season_seq,
              coalesce(q.book_title, '') as book_title, q.content, q.is_research,
              coalesce(q.kind, '질문') as kind, q.session_date, q.created_at,
-             coalesce(q.class_name, '') as class_name, 'cafe' as source
+             coalesce(q.class_name, '') as class_name, coalesce(nullif(q.source, ''), 'cafe') as source
         from public.goyeose_questions q
         left join public.goyeose_seasons ss on ss.season = q.season
        where btrim(coalesce(q.author_name, '')) = btrim(s.name)
@@ -4399,7 +4398,7 @@ begin
                  coalesce(q.kind, '질문') as kind, q.session_date, q.created_at,
                  coalesce(q.class_name, '') as class_name, '' as teacher_name,
                  coalesce(q.author_name, '') as author_name, null::uuid as class_id,
-                 'cafe' as source
+                 coalesce(nullif(q.source, ''), 'cafe') as source
             from public.goyeose_questions q
             left join public.goyeose_seasons ss on ss.season = q.season
            where (sea is null or q.season = sea)
