@@ -77,6 +77,12 @@ function isGoyeoseTeacher() {
   if (t.is_goyeose === true || t.is_admin === true) return true;
   return false;
 }
+/* 고여세 학생 이력·전체 질문을 볼 수 있는지 — 고여세 테이블리더이거나,
+   고여세 그룹 반을 하나라도 가진 선생님(서버 RPC와 같은 기준). */
+function canSeeGoyeoseHistory() {
+  if (isGoyeoseTeacher()) return true;
+  return Array.isArray(store.classes) && store.classes.some((c) => c && c.is_goyeose);
+}
 
 /* 가입 승인 대기 안내 — 승인 전에는 앱 안으로 들여보내지 않습니다. */
 function teacherPendingNotice(name) {
@@ -943,10 +949,10 @@ async function viewTeacherHome() {
     const box = $('#th-list', $('#view'));
     if (!box) return;
     if (tab === 'goyeose') {
-      const tools = `<div class="row wrap" style="gap:8px;margin:0 0 12px">
+      const tools = canSeeGoyeoseHistory() ? `<div class="row wrap" style="gap:8px;margin:0 0 12px">
           <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
           <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 전체 질문</button>
-        </div>`;
+        </div>` : '';
       box.innerHTML = tools + (goy.length
         ? `<p class="small muted" style="margin:0 0 12px">🌿 고여세 독서모임 반들이에요. 고여세 반끼리는 선생님 질문을 책별로 모아 보고, 다른 시즌 질문을 이 반에 담아 쓸 수 있어요.</p>
            <div class="grid c2">${goy.map(classCard).join('')}</div>`
@@ -3777,7 +3783,7 @@ async function classRoster(body, cls) {
       ${roster.length ? `<div class="roster-scroll" style="overflow-x:auto"><table class="table">
         <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
-          <tr><td><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a><button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 이력</button></div></td>
+          <tr><td><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a>${canSeeGoyeoseHistory() ? `<button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 이력</button>` : ''}</div></td>
           <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
           <td>${r.writing_count}편</td>
           <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
