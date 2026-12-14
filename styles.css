@@ -714,6 +714,7 @@ body.fsw-lock{overflow:hidden}
 .pc-ribbon{font-size:.72em; letter-spacing:.22em; color:var(--pb-sub); border:.08em solid var(--pb-accent); border-radius:2em; padding:.22em .9em; text-indent:.22em}
 .pc-dots{font-size:.95em; color:var(--pb-accent); letter-spacing:.45em; margin:.5em 0 .7em; text-indent:.45em}
 .p-cover-storybook .pc-foot{margin-top:1.1em}
+.p-cover-storybook .pc-meta{margin-top:1.3em}
 .pc-spark{position:absolute; color:var(--pb-accent); font-size:.9em; opacity:.85}
 .pc-spark.s1{top:.7em; left:.8em}
 .pc-spark.s2{top:.7em; right:.8em}
