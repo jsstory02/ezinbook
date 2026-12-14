@@ -2915,7 +2915,7 @@ function goyStudentDetailHtml(d, opt) {
         ${q.book_title ? `<span>📖 ${esc(q.book_title)}</span>` : ''}
         ${q.session_date ? `<span>${fmtDate(q.session_date)}</span>` : ''}
         ${q.is_research ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
-        ${q.source === 'cafe' ? '<span class="tag">카페</span>' : ''}
+        ${q.source === 'cafe' ? '<span class="tag">카페</span>' : (q.source === 'manual' ? '<span class="tag">직접 넣음</span>' : '')}
       </div>
       <div class="gq-text">${nl2br(q.content || '')}</div>
     </div>`).join('');
@@ -3242,7 +3242,7 @@ async function openGoyeoseQuestions(opts) {
                     ${x.kind && x.kind !== '질문' && !x.is_research ? `<span class="tag">${esc(x.kind)}</span>` : ''}
                     ${x.book_title ? `<span>📖 ${esc(x.book_title)}</span>` : '<span class="muted">책 미지정</span>'}
                     ${x.session_date ? `<span>${fmtDate(x.session_date)}</span>` : ''}
-                    ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : '')}
+                    ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.source === 'manual' ? '<span class="tag">직접 넣음</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : ''))}
                   </div>
                   <div class="gq-text">${nl2br(x.content || '')}</div>
                   ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
