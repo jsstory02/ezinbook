@@ -2919,8 +2919,8 @@ function goyStudentDetailHtml(d, opt) {
       <div class="gh-season-head">
         <span class="gh-season-no">${esc(e.season || '')}</span>
         <div class="gh-season-meta">
-          <b>${esc(e.class_name || '')}</b>
-          <span class="tiny muted">${esc(e.term || '')}${e.teacher_name ? ` · ${esc(e.teacher_name)} 선생님` : ''}${e.grade ? ` · ${esc(e.grade)}` : ''}</span>
+          <b class="nw">${esc(e.class_name || '')}</b>
+          <span class="tiny muted">${e.term ? `<span class="nw">${esc(e.term)}</span>` : ''}${e.teacher_name ? ` · <span class="nw">${esc(e.teacher_name)} 선생님</span>` : ''}${e.grade ? ` · <span class="nw">${esc(e.grade)}</span>` : ''}</span>
         </div>
         <div class="gh-season-right">${goyAttendLine(e)}</div>
       </div>
@@ -3777,10 +3777,10 @@ async function classRoster(body, cls) {
       ${roster.length ? `<div style="overflow-x:auto"><table class="table">
         <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
-          <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td>
+          <tr><td><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a><button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 이력</button></div></td>
           <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
           <td>${r.writing_count}편</td>
-          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 고여세</button><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
+          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
         </tbody></table></div>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
       <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
