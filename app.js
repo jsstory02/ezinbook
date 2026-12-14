@@ -6421,14 +6421,44 @@ function periodText(data, dflt) {
   return `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`;
 }
 
+const CLUB_NAME = '인문고전 북클럽';
+/* 표지 부제 — 선생님이 직접 고친 문구를 씁니다. 정하지 않았으면 '○○ 선생님과 아이들' */
+function coverSubText(data) {
+  if (data && typeof data.coverSub === 'string') return data.coverSub.trim();
+  const teacher = (data && data.teacher) || '';
+  return teacher ? `${teacher} 선생님과 아이들` : '';
+}
+/* 표지 맨 아래 문구 — 고른 방식에 따라 줄을 만든다 (빈 배열이면 아무것도 그리지 않음) */
+function coverMetaLines(data) {
+  const mode = (data && data.coverMeta) || 'period-count-club';
+  const period = periodText(data, '한 해 동안');
+  const count = (data && data.count) || 0;
+  if (mode === 'none') return [];
+  if (mode === 'custom') {
+    return String((data && data.coverMetaCustom) || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  }
+  if (mode === 'club') return [CLUB_NAME];
+  if (mode === 'period-club') return [period, CLUB_NAME];
+  return [period, `${count}편의 질문과 글`, CLUB_NAME];
+}
+/* 화면용 표지 문구 — 이야기책 표지는 모임명을 맨 아래 발치(foot)로 내립니다 */
+function coverMetaParts(data, style) {
+  const lines = coverMetaLines(data);
+  const foot = (style === 'storybook' && lines.includes(CLUB_NAME)) ? CLUB_NAME : '';
+  const bodyLines = foot ? lines.filter((l) => l !== CLUB_NAME) : lines;
+  const body = bodyLines.length
+    ? `<div class="pc-meta">${bodyLines.map((l) => (style === 'minimal' && l === CLUB_NAME
+      ? `<span class="pc-brand">${esc(l)}</span>` : esc(l))).join('<br>')}</div>`
+    : '';
+  return { body, foot: foot ? `<div class="pc-foot">${esc(foot)}</div>` : '' };
+}
+
 /* 표지 한 장 — 미리보기·인쇄·이북이 같은 마크업을 씁니다 (색·크기는 CSS 변수와 em) */
 function coverHTML(data) {
   const style = coverStyleOf(data);
   const cls = (data.class && data.class.name) || '';
   const title = String(data.title || (cls ? cls + ' 문집' : '문집'));
-  const teacher = data.teacher || '';
-  const period = periodText(data, '한 해 동안');
-  const count = data.count || 0;
+  const subText = coverSubText(data);
   const attr = `style="${themeVars(themeOf(data))}"`;
 
   if (style === 'custom') {
@@ -6439,7 +6469,8 @@ function coverHTML(data) {
   }
 
   const head = `<div class="pc-kicker">${esc(cls)}</div>`;
-  const sub = `<div class="pc-sub">${esc(teacher)} 선생님과 아이들</div>`;
+  const sub = subText ? `<div class="pc-sub">${esc(subText)}</div>` : '';
+  const meta = coverMetaParts(data, style);
   let inner = '';
 
   if (style === 'storybook') {
@@ -6450,8 +6481,8 @@ function coverHTML(data) {
       <h1 class="pc-title">${esc(title)}</h1>
       <div class="pc-dots">· · ·</div>
       ${sub}
-      <div class="pc-meta">${esc(period)}<br>${count}편의 질문과 글</div>
-      <div class="pc-foot">인문고전 북클럽</div>
+      ${meta.body}
+      ${meta.foot}
     </div>`;
   } else if (style === 'botanical') {
     inner = `<div class="pc-inner pcb">
@@ -6459,7 +6490,8 @@ function coverHTML(data) {
       ${head}
       <h1 class="pc-title">${esc(title)}</h1>
       ${sub}
-      <div class="pc-meta">${esc(period)} · ${count}편의 질문과 글<br>인문고전 북클럽</div>
+      ${meta.body}
+      ${meta.foot}
       <span class="pc-sprout bottom">${LEAF_SVG}</span>
     </div>`;
   } else if (style === 'minimal') {
@@ -6467,7 +6499,8 @@ function coverHTML(data) {
       ${head}
       <h1 class="pc-title">${esc(title)}</h1>
       ${sub}
-      <div class="pc-meta">${esc(period)}<br>${count}편의 질문과 글<br><span class="pc-brand">인문고전 북클럽</span></div>
+      ${meta.body}
+      ${meta.foot}
     </div>`;
   } else {
     inner = `<div class="pc-inner pcc">
@@ -6476,7 +6509,8 @@ function coverHTML(data) {
       <h1 class="pc-title">${esc(title)}</h1>
       <div class="pc-rule"></div>
       ${sub}
-      <div class="pc-meta">${esc(period)} · ${count}편의 질문과 글<br>인문고전 북클럽</div>
+      ${meta.body}
+      ${meta.foot}
     </div>`;
   }
   return `<div class="p-cover p-cover-${style}" ${attr}>${inner}</div>`;
@@ -6505,12 +6539,17 @@ async function viewAnthology(query) {
   let themeId = COLOR_THEMES.some((t) => t.id === prefs.themeId) ? prefs.themeId : 'navy';
   let customCover = (typeof prefs.customCover === 'string' && /^data:image\//.test(prefs.customCover)) ? prefs.customCover : '';
   let customName = prefs.customName || '';
+  /* 표지 글자 — 부제는 null이면 기본(○○ 선생님과 아이들), ''이면 그 줄을 그리지 않습니다 */
+  let coverSub = (typeof prefs.coverSub === 'string') ? prefs.coverSub : null;
+  const META_MODES = ['period-count-club', 'period-club', 'club', 'custom', 'none'];
+  let coverMeta = META_MODES.includes(prefs.coverMeta) ? prefs.coverMeta : 'period-count-club';
+  let coverMetaCustom = typeof prefs.coverMetaCustom === 'string' ? prefs.coverMetaCustom : '';
   let lastData = null;
 
   const savePrefs = () => {
     try {
       localStorage.setItem(ANTH_PREF_KEY, JSON.stringify({
-        coverStyle, themeId, customName,
+        coverStyle, themeId, customName, coverSub, coverMeta, coverMetaCustom,
         customCover: customCover.length <= 1600000 ? customCover : '',
       }));
     } catch (e) { /* 용량이 모자라면 이번 화면에서만 씁니다 */ }
@@ -6519,6 +6558,8 @@ async function viewAnthology(query) {
   const sampleCover = (style) => ({
     title: '문집 제목', class: { name: '우리 반' }, teacher: '선생님', count: 12,
     coverStyle: style, colorTheme: themeId, customCover,
+    coverSub: coverSub == null ? '선생님과 아이들' : coverSub,
+    coverMeta, coverMetaCustom,
   });
   const coverPickBtn = (id, name, inner) => `<button type="button" class="cover-pick ${coverStyle === id ? 'on' : ''}" data-cover="${id}">
       <span class="cover-thumb">${inner}</span><span class="cp-name">${esc(name)}</span></button>`;
@@ -6589,6 +6630,27 @@ async function viewAnthology(query) {
       <div class="theme-picks" id="a-themes">${COLOR_THEMES.map(themeBtn).join('')}</div>
     </div>
 
+    <div class="card" style="margin-top:14px">
+      <div class="spread" style="margin-bottom:10px">
+        <h3>표지 글자</h3>
+        <span class="tiny muted">제목 아래 문구와 맨 아래 문구를 바꿔요</span>
+      </div>
+      <p class="tiny muted" style="margin:-2px 0 12px">고른 글자는 미리보기·인쇄용 PDF·이북(EPUB) 표지에 똑같이 들어가고, 이 브라우저에 기억해 둡니다.</p>
+      <label class="field"><span>제목 아래 문구</span>
+        <input id="a-sub" maxlength="60" placeholder="예: 함께 읽고 생각한 기록" value="${esc(coverSub == null ? '' : coverSub)}">
+      </label>
+      <div class="chips" id="a-sub-chips" style="margin-top:8px"></div>
+      <p class="tiny muted" id="a-sub-hint" style="margin:8px 0 0"></p>
+      <div class="spread" style="margin:20px 0 8px">
+        <h3>맨 아래 문구</h3>
+        <span class="tiny muted">기간·편수·모임명 중에 골라요</span>
+      </div>
+      <div class="chips" id="a-meta-chips"></div>
+      <label class="field ${coverMeta === 'custom' ? '' : 'hide'}" id="a-meta-custom-box" style="margin-top:12px"><span>직접 입력 (줄바꿈도 돼요)</span>
+        <textarea id="a-meta-custom" rows="2" maxlength="120" style="min-height:64px" placeholder="예: 2026년 겨울 · 대방반 친구들의 기록">${esc(coverMetaCustom)}</textarea>
+      </label>
+    </div>
+
     <div id="a-preview-box" style="margin-top:18px"></div>`;
 
   const opts = () => ({
@@ -6631,7 +6693,11 @@ async function viewAnthology(query) {
   $('#a-class').addEventListener('change', () => { location.hash = `#/teacher/anthology?class=${$('#a-class').value}`; });
 
   /* --- 고른 표지·컬러를 문집 데이터에 실어 보냅니다 --- */
-  const withCover = (data) => Object.assign(data, { coverStyle, colorTheme: themeId, customCover });
+  const withCover = (data) => Object.assign(data, {
+    coverStyle, colorTheme: themeId, customCover,
+    coverSub: coverSub == null ? null : coverSub,
+    coverMeta, coverMetaCustom,
+  });
 
   const drawThumbs = () => {
     const box = $('#a-covers');
@@ -6686,6 +6752,76 @@ async function viewAnthology(query) {
     toast('표지 이미지를 지웠어요');
   });
 
+  /* --- 표지 글자: 제목 아래 문구 · 맨 아래 문구 --- */
+  const subDefaultText = () => ((lastData && lastData.teacher) ? `${lastData.teacher} 선생님과 아이들` : '');
+  const SUB_PRESETS = ['함께 읽고 생각한 우리의 기록', '한 해 동안 우리가 쓴 이야기', '질문으로 이어 온 한 해'];
+  const subChips = () => [
+    { v: null, label: subDefaultText() ? `${subDefaultText()} (기본)` : '기본 문구' },
+    ...SUB_PRESETS.map((v) => ({ v, label: v })),
+    { v: '', label: '문구 없음' },
+  ];
+  const subHint = () => {
+    if (coverSub == null) {
+      const d = subDefaultText();
+      return d
+        ? `지금은 '${esc(d)}'이 들어갑니다. 위에 다른 말을 쓰면 그 문구로 바뀌고, 비우면 이 줄이 없어져요.`
+        : '지금은 선생님 이름으로 만든 기본 문구가 들어갑니다. 위에 다른 말을 쓰면 그 문구로 바뀌고, 비우면 이 줄이 없어져요.';
+    }
+    if (coverSub === '') return '제목 아래 문구를 넣지 않습니다.';
+    return `'${esc(coverSub)}'가 들어갑니다.`;
+  };
+  const drawSubChips = () => {
+    const box = $('#a-sub-chips');
+    if (!box) return;
+    const items = subChips();
+    box.innerHTML = items.map((it, i) => `<button type="button" class="chip ${coverSub === it.v ? 'on' : ''}" data-subi="${i}">${esc(it.label)}</button>`).join('');
+    $$('[data-subi]', box).forEach((b) => b.addEventListener('click', () => {
+      coverSub = items[Number(b.dataset.subi)].v;
+      const el = $('#a-sub');
+      if (el) el.value = coverSub == null ? '' : coverSub;
+      drawSubChips(); savePrefs(); drawThumbs(); refreshPreview();
+    }));
+    const hint = $('#a-sub-hint');
+    if (hint) hint.innerHTML = subHint();
+  };
+
+  const META_CHOICES = [
+    { id: 'period-count-club', label: '기간 · 편수 · 모임명', hint: '한 해 동안 · 308편의 질문과 글 · 인문고전 북클럽' },
+    { id: 'period-club', label: '기간 · 모임명', hint: '편수를 빼고 기간과 모임명만' },
+    { id: 'club', label: '모임명만', hint: '인문고전 북클럽' },
+    { id: 'custom', label: '직접 입력', hint: '원하는 문구를 직접 씁니다' },
+    { id: 'none', label: '문구 없이', hint: '표지에 제목만 남겨요' },
+  ];
+  const drawMetaChips = () => {
+    const box = $('#a-meta-chips');
+    if (!box) return;
+    box.innerHTML = META_CHOICES.map((m) => `<button type="button" class="chip ${coverMeta === m.id ? 'on' : ''}" data-meta="${m.id}" title="${esc(m.hint)}">${esc(m.label)}</button>`).join('');
+    $$('[data-meta]', box).forEach((b) => b.addEventListener('click', () => {
+      coverMeta = b.dataset.meta;
+      drawMetaChips(); savePrefs(); drawThumbs(); refreshPreview();
+    }));
+    const cbox = $('#a-meta-custom-box');
+    if (cbox) cbox.classList.toggle('hide', coverMeta !== 'custom');
+  };
+
+  let subTimer = null;
+  $('#a-sub').addEventListener('input', () => {
+    clearTimeout(subTimer);
+    subTimer = setTimeout(() => {
+      coverSub = $('#a-sub').value.trim();
+      drawSubChips(); savePrefs(); drawThumbs(); refreshPreview();
+    }, 200);
+  });
+  let metaTimer = null;
+  $('#a-meta-custom').addEventListener('input', () => {
+    clearTimeout(metaTimer);
+    metaTimer = setTimeout(() => {
+      coverMetaCustom = $('#a-meta-custom').value;
+      if (coverMetaCustom.trim() && coverMeta !== 'custom') { coverMeta = 'custom'; drawMetaChips(); }
+      savePrefs(); drawThumbs(); refreshPreview();
+    }, 200);
+  });
+
   /* 문집 제목을 고치면 열려 있는 미리보기도 바로 따라갑니다 */
   let titleTimer = null;
   $('#a-title').addEventListener('input', () => {
@@ -6697,12 +6833,13 @@ async function viewAnthology(query) {
     }, 220);
   });
 
-  drawUpload(); drawThumbs();
+  drawUpload(); drawThumbs(); drawSubChips(); drawMetaChips();
 
   $('#a-preview').addEventListener('click', async () => {
     try {
       lastData = await load();
       refreshPreview();
+      drawSubChips();
     } catch (e) { toast(e.message, 'err'); }
   });
   $('#a-print').addEventListener('click', async (e) => {
@@ -7037,16 +7174,18 @@ function epubCoverHTML(data, coverHref) {
   const style = coverStyleOf(data);
   const cls = (data.class && data.class.name) || '';
   const title = data.title || `${cls} 문집`;
-  const teacher = data.teacher || '';
-  const period = periodText(data, '한 해 동안');
-  const count = data.count || 0;
+  const subText = coverSubText(data);
+  const sub = subText ? `<div class="sub">${xesc(subText)}</div>` : '';
+  const metaLines = coverMetaLines(data);
+  const footLine = (style === 'storybook' && metaLines.includes(CLUB_NAME)) ? CLUB_NAME : '';
+  const bodyLines = footLine ? metaLines.filter((l) => l !== CLUB_NAME) : metaLines;
+  const meta = bodyLines.length ? `<div class="meta">${bodyLines.map(xesc).join('<br/>')}</div>` : '';
+  const foot = footLine ? `<div class="foot">${xesc(footLine)}</div>` : '';
   if (style === 'custom') {
-    if (!coverHref) return `<div class="cover cover-classic"><div class="in"><div class="kicker">${xesc(cls)}</div><h1>${xesc(title)}</h1><div class="sub">${xesc(teacher)} 선생님과 아이들</div></div></div>`;
+    if (!coverHref) return `<div class="cover cover-classic"><div class="in"><div class="kicker">${xesc(cls)}</div><h1>${xesc(title)}</h1>${sub}</div></div>`;
     return `<div class="cover cover-custom"><img src="${xesc(coverHref)}" alt="${xesc(title)}"/></div>`;
   }
   const head = `<div class="kicker">${xesc(cls)}</div>`;
-  const sub = `<div class="sub">${xesc(teacher)} 선생님과 아이들</div>`;
-  const meta = `<div class="meta">${xesc(period)}<br/>${count}편의 질문과 글<br/>인문고전 북클럽</div>`;
   if (style === 'storybook') {
     return `<div class="cover cover-storybook"><div class="frame"><div class="frame2">
 <div class="spark">✦ ✧ ✦</div>
@@ -7054,8 +7193,8 @@ function epubCoverHTML(data, coverHref) {
 <h1>${xesc(title)}</h1>
 <div class="spot">· · ·</div>
 ${sub}
-<div class="meta">${xesc(period)}<br/>${count}편의 질문과 글</div>
-<div class="foot">인문고전 북클럽</div>
+${meta}
+${foot}
 </div></div></div>`;
   }
   if (style === 'botanical') {
