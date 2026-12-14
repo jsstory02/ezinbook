@@ -816,8 +816,12 @@ body.fsw-lock{overflow:hidden}
     border-radius:0; box-shadow:none; page-break-after:always; break-after:page;
     -webkit-print-color-adjust:exact; print-color-adjust:exact;
   }
-  .print-area .p-cover-custom{width:148mm; height:210mm; margin:-14mm -15mm; background:#fff}
-  .print-area .p-cover-custom img{width:100%; height:100%; object-fit:cover}
+  /* 직접 올린 표지 — A5 비율(148:210) 그대로, 잘리지 않게 본문 폭에 맞춰 가운데 놓습니다 */
+  .print-area .p-cover-custom{
+    width:118mm; height:auto; aspect-ratio:148 / 210; margin:6mm auto 0; background:#fff;
+    page-break-after:always; break-after:page;
+  }
+  .print-area .p-cover-custom img{width:100%; height:100%; object-fit:contain}
   .print-area .p-cover .pc-title{font-size:1.9em}
 }
 
