@@ -3774,7 +3774,7 @@ async function classRoster(body, cls) {
           <button class="btn sm primary" type="submit">추가</button>
         </form>
       </div>
-      ${roster.length ? `<div style="overflow-x:auto"><table class="table">
+      ${roster.length ? `<div class="roster-scroll" style="overflow-x:auto"><table class="table">
         <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
           <tr><td><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a><button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 이력</button></div></td>
