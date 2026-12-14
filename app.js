@@ -3019,6 +3019,50 @@ async function openGoyeoseStudentDetail(id, opts) {
   modal(goyStudentDetailHtml(d, o), { sheetClass: 'sheet-goyeose' });
 }
 
+/* ＋ 질문 넣기 — 카페에서 옮길 때·시즌 질문을 손으로 넣을 때 */
+function openGoyeoseQuestionAdd(onSaved) {
+  modal(`
+    <h2 style="margin-bottom:4px">＋ 고여세 질문 넣기</h2>
+    <p class="small muted" style="margin:0 0 10px">카페 글에서 옮겨 온 질문을 시즌·작성자·책과 함께 넣어 두면, <b>고여세 전체 질문</b>에 시즌별로 모입니다. 내용에 <b>&lt;연구질문&gt;</b>이 들어 있으면 자동으로 연구질문으로 표시돼요.</p>
+    <div class="row wrap" style="gap:8px">
+      <label class="field" style="flex:1 1 150px"><span>시즌</span><select id="qa-season" class="goy-season-select"></select></label>
+      <label class="field" style="flex:1 1 150px"><span>작성자 이름</span><input id="qa-author" placeholder="예: 박서진"></label>
+    </div>
+    <label class="field"><span>책 제목</span><input id="qa-book" placeholder="예: 명심보감"></label>
+    <label class="field"><span>질문 내용</span><textarea id="qa-content" style="min-height:110px" placeholder="질문을 그대로 붙여 넣어 주세요"></textarea></label>
+    <div class="row wrap" style="gap:10px;align-items:center">
+      <label class="field" style="flex:0 0 160px"><span>날짜</span><input id="qa-date" type="date"></label>
+      <label class="checkline" style="margin-top:14px"><input type="checkbox" id="qa-research"><span>&lt;연구질문&gt;으로 표시</span></label>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn primary" id="qa-save">넣기</button>
+    </div>`, {
+    sheetClass: 'sheet-goyeose',
+    onMount(wrap, close) {
+      fillGoyeoseSeasonSelect($('#qa-season', wrap), season === '전체' ? '' : season);
+      $('#qa-save', wrap).addEventListener('click', async () => {
+        const content = $('#qa-content', wrap).value.trim();
+        if (!content) { toast('질문 내용을 넣어 주세요.', 'err'); return; }
+        const btn = $('#qa-save', wrap);
+        busy(btn, true);
+        try {
+          await rpc('goyeose_question_add', targs({
+            p_season: $('#qa-season', wrap).value,
+            p_author: $('#qa-author', wrap).value.trim(),
+            p_book: $('#qa-book', wrap).value.trim(),
+            p_content: content,
+            p_research: $('#qa-research', wrap).checked ? true : null,
+            p_session_date: $('#qa-date', wrap).value || null,
+          }), 20000);
+          close(); toast('질문을 넣었어요');
+          if (onSaved) onSaved();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    },
+  });
+}
+
 /* 👩‍🎓 고여세 학생 이력 — 전체 명단 (시즌 필터 · 이름 찾기) */
 async function openGoyeoseStudentHistory(opts) {
   const o = opts || {};
@@ -3142,6 +3186,7 @@ async function openGoyeoseQuestions(opts) {
     <div class="chips" id="gq-seasons" style="margin-bottom:8px"></div>
     <div class="row wrap" style="margin-bottom:10px">
       <button type="button" class="chip" id="gq-research">&lt;연구질문&gt;만 보기</button>
+      ${isListAdmin() ? '<button type="button" class="btn sm ghost" id="gq-add">＋ 질문 넣기</button>' : ''}
       <span class="tiny muted" id="gq-sync" style="margin-left:auto"></span>
     </div>
     <div id="gq-body"><div class="empty">불러오는 중…</div></div>`, {
@@ -3247,6 +3292,8 @@ async function openGoyeoseQuestions(opts) {
 
       $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
       rBtn.addEventListener('click', () => { researchOnly = !researchOnly; drawChips(); draw(); });
+      const addBtn = $('#gq-add', wrap);
+      if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load));
       load();
     },
   });
