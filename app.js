@@ -3020,7 +3020,7 @@ async function openGoyeoseStudentDetail(id, opts) {
 }
 
 /* ＋ 질문 넣기 — 카페에서 옮길 때·시즌 질문을 손으로 넣을 때 */
-function openGoyeoseQuestionAdd(onSaved) {
+function openGoyeoseQuestionAdd(onSaved, season) {
   modal(`
     <h2 style="margin-bottom:4px">＋ 고여세 질문 넣기</h2>
     <p class="small muted" style="margin:0 0 10px">카페 글에서 옮겨 온 질문을 시즌·작성자·책과 함께 넣어 두면, <b>고여세 전체 질문</b>에 시즌별로 모입니다. 내용에 <b>&lt;연구질문&gt;</b>이 들어 있으면 자동으로 연구질문으로 표시돼요.</p>
@@ -3293,7 +3293,7 @@ async function openGoyeoseQuestions(opts) {
       $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
       rBtn.addEventListener('click', () => { researchOnly = !researchOnly; drawChips(); draw(); });
       const addBtn = $('#gq-add', wrap);
-      if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load));
+      if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load, season));
       load();
     },
   });
