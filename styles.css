@@ -1135,7 +1135,7 @@ body.fsw-lock{overflow:hidden}
 }
 .gh-cov img{width:100%; height:100%; object-fit:cover; display:block}
 .gh-cov .ph{font-size:20px}
-.gh-bt{font-size:11.5px; line-height:1.35; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden}
+.gh-bt{font-size:11.5px; line-height:1.35; display:block; max-height:4.05em; overflow:hidden; overflow-wrap:anywhere; word-break:break-word}
 .gh-qs{padding:2px 13px 10px; border-top:1px dashed var(--line); margin-top:8px; background:#FFFDF8}
 .tag.research{background:#FBE8E4; color:#A2402E; border:1px solid #F0C4BB; font-weight:700; letter-spacing:.01em}
 .gq-season{margin-bottom:16px}
