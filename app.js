@@ -2930,6 +2930,7 @@ function goyStudentDetailHtml(d, opt) {
           <span class="gh-bt">${esc(b.title)}</span>
         </${b.link ? 'a' : 'span'}>`).join('')}</div>`
       : '<p class="tiny muted" style="margin:4px 0 0">이 시즌의 선정도서가 아직 없어요.</p>'}
+      ${books.length && e.books_source === 'stage' ? '<p class="tiny muted gh-booksrc">이 시즌은 반별 선정도서 기록이 없어 <b>단계 공통 목록</b>으로 보여 줘요.</p>' : ''}
       ${(qBySeason[e.season] || []).length ? `<div class="gh-qs">${qHtml(qBySeason[e.season])}</div>` : ''}
     </div>`;
   }).join('');
@@ -2979,14 +2980,18 @@ async function openGoyeoseStudentByName(name, opts) {
     return;
   }
   if (list.length === 1) { openGoyeoseStudentDetail(list[0].id, { showTail: false }); return; }
+  const exact = list.every((s) => s.exact);
   modal(`
-    <h2 style="margin-bottom:4px">🌿 ${esc(nm)} — 같은 이름 ${list.length}명</h2>
-    <p class="small muted" style="margin:0 0 10px">학부모 연락처 뒤 4자리로 구분해 주세요. 볼 학생을 골라 주세요.</p>
+    <h2 style="margin-bottom:4px">🌿 ${esc(nm)} — ${exact ? '같은 이름' : '찾은 학생'} ${list.length}명</h2>
+    <p class="small muted" style="margin:0 0 10px">${exact
+      ? '이름이 같아요. 학부모 연락처 뒤 4자리로 구분해 주세요.'
+      : '반 명단의 이름(성 제외)으로 고여세 명단에서 찾았어요. 학부모 연락처 뒤 4자리와 최근 시즌 반을 보고 골라 주세요.'}</p>
     <div class="stack" style="gap:8px">
       ${list.map((s) => `<button type="button" class="gh-row" data-gh-id="${esc(s.id)}">
         <span class="gh-name"><b>${esc(s.name)}</b>
-          <span class="tiny muted">${esc([s.grade, s.region].filter(Boolean).join(' · '))}${s.phone_tail ? ` · ${esc(s.phone_tail)}` : ''}</span></span>
-        <span class="gh-n">${s.season_count}시즌 · ${esc(s.first_season || '')}~${esc(s.last_season || '')}</span>
+          <span class="tiny muted">${esc([s.grade, s.region].filter(Boolean).join(' · '))}</span>
+          ${s.phone_tail ? `<span class="tag gold">${esc(s.phone_tail)}</span>` : ''}</span>
+        <span class="gh-n">${s.season_count}시즌${s.last_season ? ` · ${esc(s.last_season)} ${esc(s.classes || '')}` : ''}</span>
       </button>`).join('')}
     </div>`, {
     sheetClass: 'sheet-goyeose',
