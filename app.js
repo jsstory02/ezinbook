@@ -5983,6 +5983,144 @@ async function viewQuizRun(sessionId) {
 }
 
 /* ============================================================
+   ANTHOLOGY — 표지 디자인 · 컬러칩
+   ============================================================ */
+const COVER_STYLES = [
+  { id: 'classic', name: '클래식 네이비·골드', hint: '단정한 가운데 정렬' },
+  { id: 'storybook', name: '동화책 프레임', hint: '둥근 이중 테두리·별' },
+  { id: 'botanical', name: '보태니컬 보더', hint: '이중 보더·잎 장식' },
+  { id: 'minimal', name: '미니멀 갤러리', hint: '여백과 세로선' },
+  { id: 'custom', name: '내 표지 올리기', hint: '직접 만든 이미지' },
+];
+
+const COLOR_THEMES = [
+  { id: 'navy', name: '네이비 & 골드', primary: '#1B2A4A', accent: '#C59B48', bg: '#FBF3E2', sub: '#8A7F68' },
+  { id: 'forest', name: '포레스트 그린 & 크림', primary: '#1E4631', accent: '#B38B4D', bg: '#F4F7F2', sub: '#6E7D70' },
+  { id: 'terracotta', name: '테라코타 & 아이보리', primary: '#8C3B2B', accent: '#D48C56', bg: '#FDF6EF', sub: '#8A6B5C' },
+  { id: 'lavender', name: '라벤더 & 차콜', primary: '#3A334B', accent: '#9C89B8', bg: '#F6F4FA', sub: '#787085' },
+  { id: 'mono', name: '모노 먹색 & 웜그레이', primary: '#222428', accent: '#7A7770', bg: '#F5F4F1', sub: '#6E6C66' },
+];
+
+/* 보태니컬 표지의 잎 장식 */
+const LEAF_SVG = '<svg class="pc-leaf" viewBox="0 0 64 30" aria-hidden="true"><path d="M32 28V15" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>'
+  + '<path d="M32 19c-7 0-14-4-16-13 6-1 13 2 16 9" fill="currentColor" opacity=".5"/>'
+  + '<path d="M32 16c7 0 14-4 16-12-6-1-13 2-16 8" fill="currentColor" opacity=".8"/>'
+  + '<circle cx="32" cy="28" r="2" fill="currentColor"/></svg>';
+
+/* 표지·컬러 고르기는 이 브라우저에 남겨 두었다가 다음에 열면 그대로 이어집니다 */
+const ANTH_PREF_KEY = 'inbook.anthology.cover';
+function readAnthPrefs() {
+  try { return JSON.parse(localStorage.getItem(ANTH_PREF_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+
+function hexRgb(h) {
+  let s = String(h || '').replace('#', '');
+  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+  const n = parseInt(s, 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function rgbHex(r, g, b) {
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return '#' + f(r) + f(g) + f(b);
+}
+/* 두 색을 섞습니다 (t=0 → a, t=1 → b) */
+function mixColor(a, b, t) {
+  const A = hexRgb(a), B = hexRgb(b), k = t == null ? 0.5 : t;
+  return rgbHex(A.r + (B.r - A.r) * k, A.g + (B.g - A.g) * k, A.b + (B.b - A.b) * k);
+}
+function themeOf(data) {
+  const id = (data && data.colorTheme) || 'navy';
+  return COLOR_THEMES.find((t) => t.id === id) || COLOR_THEMES[0];
+}
+function coverStyleOf(data) {
+  const id = (data && data.coverStyle) || 'classic';
+  return COVER_STYLES.some((c) => c.id === id) ? id : 'classic';
+}
+/* 고른 컬러칩에서 파생 색까지 계산합니다. */
+function palette(t) {
+  const p = Object.assign({}, t);
+  p.line = mixColor(t.accent, '#ffffff', 0.66);
+  p.lineSoft = mixColor(t.accent, '#ffffff', 0.8);
+  p.paper = mixColor(t.bg, '#ffffff', 0.55);
+  p.shelfA = mixColor(t.bg, '#ffffff', 0.16);
+  p.shelfB = mixColor(t.bg, t.accent, 0.14);
+  p.boardA = mixColor(t.accent, '#ffffff', 0.12);
+  p.boardB = mixColor(t.accent, '#000000', 0.24);
+  return p;
+}
+function themeVars(t) {
+  const p = palette(t);
+  return `--pb-primary:${p.primary};--pb-accent:${p.accent};--pb-bg:${p.bg};--pb-sub:${p.sub};`
+    + `--pb-line:${p.line};--pb-line-soft:${p.lineSoft};--pb-paper:${p.paper};`
+    + `--pb-shelf-a:${p.shelfA};--pb-shelf-b:${p.shelfB};--pb-board-a:${p.boardA};--pb-board-b:${p.boardB}`;
+}
+function periodText(data, dflt) {
+  if (!data.from && !data.to) return dflt || '한 해 동안';
+  return `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`;
+}
+
+/* 표지 한 장 — 미리보기·인쇄·이북이 같은 마크업을 씁니다 (색·크기는 CSS 변수와 em) */
+function coverHTML(data) {
+  const style = coverStyleOf(data);
+  const cls = (data.class && data.class.name) || '';
+  const title = String(data.title || (cls ? cls + ' 문집' : '문집'));
+  const teacher = data.teacher || '';
+  const period = periodText(data, '한 해 동안');
+  const count = data.count || 0;
+  const attr = `style="${themeVars(themeOf(data))}"`;
+
+  if (style === 'custom') {
+    return `<div class="p-cover p-cover-custom" ${attr}>${data.customCover
+      ? `<img src="${esc(data.customCover)}" alt="${esc(title)} 표지">`
+      : `<div class="pc-inner"><div class="pc-kicker">${esc(cls)}</div>`
+        + `<div class="pc-noimg">표지 이미지를 올려 주세요</div></div>`}</div>`;
+  }
+
+  const head = `<div class="pc-kicker">${esc(cls)}</div>`;
+  const sub = `<div class="pc-sub">${esc(teacher)} 선생님과 아이들</div>`;
+  let inner = '';
+
+  if (style === 'storybook') {
+    inner = `<div class="pc-frame">
+      <span class="pc-spark s1">✦</span><span class="pc-spark s2">✦</span>
+      <span class="pc-spark s3">✧</span><span class="pc-spark s4">✧</span>
+      <div class="pc-ribbon">${esc(cls)}</div>
+      <h1 class="pc-title">${esc(title)}</h1>
+      <div class="pc-dots">· · ·</div>
+      ${sub}
+      <div class="pc-meta">${esc(period)}<br>${count}편의 질문과 글</div>
+      <div class="pc-foot">인문고전 북클럽</div>
+    </div>`;
+  } else if (style === 'botanical') {
+    inner = `<div class="pc-inner pcb">
+      <span class="pc-sprout top">${LEAF_SVG}</span>
+      ${head}
+      <h1 class="pc-title">${esc(title)}</h1>
+      ${sub}
+      <div class="pc-meta">${esc(period)} · ${count}편의 질문과 글<br>인문고전 북클럽</div>
+      <span class="pc-sprout bottom">${LEAF_SVG}</span>
+    </div>`;
+  } else if (style === 'minimal') {
+    inner = `<div class="pc-inner pcm">
+      ${head}
+      <h1 class="pc-title">${esc(title)}</h1>
+      ${sub}
+      <div class="pc-meta">${esc(period)}<br>${count}편의 질문과 글<br><span class="pc-brand">인문고전 북클럽</span></div>
+    </div>`;
+  } else {
+    inner = `<div class="pc-inner pcc">
+      ${head}
+      <div class="pc-rule"></div>
+      <h1 class="pc-title">${esc(title)}</h1>
+      <div class="pc-rule"></div>
+      ${sub}
+      <div class="pc-meta">${esc(period)} · ${count}편의 질문과 글<br>인문고전 북클럽</div>
+    </div>`;
+  }
+  return `<div class="p-cover p-cover-${style}" ${attr}>${inner}</div>`;
+}
+
+/* ============================================================
    ANTHOLOGY (teacher)
    ============================================================ */
 async function viewAnthology(query) {
@@ -5998,6 +6136,41 @@ async function viewAnthology(query) {
 
   const bookMap = {};
   books.forEach((w) => { if (w.book_title) bookMap[w.book_title] = (bookMap[w.book_title] || 0) + 1; });
+
+  /* ---------- 표지·컬러 고르기 (이 브라우저에 기억) ---------- */
+  const prefs = readAnthPrefs();
+  let coverStyle = COVER_STYLES.some((c) => c.id === prefs.coverStyle) ? prefs.coverStyle : 'classic';
+  let themeId = COLOR_THEMES.some((t) => t.id === prefs.themeId) ? prefs.themeId : 'navy';
+  let customCover = (typeof prefs.customCover === 'string' && /^data:image\//.test(prefs.customCover)) ? prefs.customCover : '';
+  let customName = prefs.customName || '';
+  let lastData = null;
+
+  const savePrefs = () => {
+    try {
+      localStorage.setItem(ANTH_PREF_KEY, JSON.stringify({
+        coverStyle, themeId, customName,
+        customCover: customCover.length <= 1600000 ? customCover : '',
+      }));
+    } catch (e) { /* 용량이 모자라면 이번 화면에서만 씁니다 */ }
+  };
+
+  const sampleCover = (style) => ({
+    title: '문집 제목', class: { name: '우리 반' }, teacher: '선생님', count: 12,
+    coverStyle: style, colorTheme: themeId, customCover,
+  });
+  const coverPickBtn = (id, name, inner) => `<button type="button" class="cover-pick ${coverStyle === id ? 'on' : ''}" data-cover="${id}">
+      <span class="cover-thumb">${inner}</span><span class="cp-name">${esc(name)}</span></button>`;
+  const thumbsHTML = () => COVER_STYLES.map((c) => {
+    if (c.id === 'custom') {
+      return coverPickBtn('custom', c.name, customCover
+        ? `<img src="${esc(customCover)}" alt="내 표지">`
+        : '<span class="cover-empty">＋<b>내 표지</b></span>');
+    }
+    return coverPickBtn(c.id, c.name, coverHTML(sampleCover(c.id)));
+  }).join('');
+  const themeBtn = (t) => `<button type="button" class="theme-pick ${themeId === t.id ? 'on' : ''}" data-theme="${t.id}" title="${esc(t.name)}">
+      <span class="tp-swatch" style="--sw-pri:${t.primary};--sw-acc:${t.accent};--sw-bg:${t.bg}"></span>
+      <span class="tp-name">${esc(t.name)}</span></button>`;
 
   $('#view').innerHTML = `
     <h1 style="margin-bottom:4px">연간 문집</h1>
@@ -6026,6 +6199,34 @@ async function viewAnthology(query) {
       </div>
       <p class="tiny muted" style="margin-top:10px">인쇄용 PDF는 인쇄 창에서 “PDF로 저장”을 고르면 됩니다. (A5 책 크기)</p>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="spread" style="margin-bottom:10px">
+        <h3>표지 디자인</h3>
+        <span class="tiny muted">네 가지 중에 고르거나, 내가 만든 표지를 올려요</span>
+      </div>
+      <div class="cover-picks" id="a-covers">${thumbsHTML()}</div>
+      <div id="a-custom-box" class="${coverStyle === 'custom' ? '' : 'hide'}" style="margin-top:12px">
+        <div class="cover-up">
+          <div class="cover-up-th" id="a-cover-th"></div>
+          <div class="grow">
+            <b class="small">내가 만든 표지 이미지</b>
+            <p class="tiny muted" style="margin:2px 0 8px">PNG·JPG·WebP · A5(148×210mm) 비율이면 페이지에 꼭 차게 들어가요. 글자는 가장자리에서 5mm 안쪽에 두면 잘리지 않아요.</p>
+            <div class="row wrap" style="gap:8px">
+              <button type="button" class="btn sm primary" id="a-cover-pickbtn">이미지 고르기</button>
+              <button type="button" class="btn sm ghost ${customCover ? '' : 'hide'}" id="a-cover-del">지우기</button>
+            </div>
+          </div>
+        </div>
+        <input type="file" id="a-cover-file" accept="image/*" class="hide">
+      </div>
+      <div class="spread" style="margin:18px 0 10px">
+        <h3>전체 구성 컬러</h3>
+        <span class="tiny muted">표지·책장·차례·본문에 함께 입혀져요</span>
+      </div>
+      <div class="theme-picks" id="a-themes">${COLOR_THEMES.map(themeBtn).join('')}</div>
+    </div>
+
     <div id="a-preview-box" style="margin-top:18px"></div>`;
 
   const opts = () => ({
@@ -6067,15 +6268,87 @@ async function viewAnthology(query) {
 
   $('#a-class').addEventListener('change', () => { location.hash = `#/teacher/anthology?class=${$('#a-class').value}`; });
 
+  /* --- 고른 표지·컬러를 문집 데이터에 실어 보냅니다 --- */
+  const withCover = (data) => Object.assign(data, { coverStyle, colorTheme: themeId, customCover });
+
+  const drawThumbs = () => {
+    const box = $('#a-covers');
+    if (!box) return;
+    box.innerHTML = thumbsHTML();
+    $$('[data-cover]', box).forEach((b) => b.addEventListener('click', () => {
+      coverStyle = b.dataset.cover;
+      $('#a-custom-box').classList.toggle('hide', coverStyle !== 'custom');
+      drawThumbs(); savePrefs(); refreshPreview();
+    }));
+  };
+
+  const drawUpload = () => {
+    const th = $('#a-cover-th');
+    if (!th) return;
+    th.innerHTML = customCover ? `<img src="${esc(customCover)}" alt="내 표지 미리보기">` : '<span class="tiny muted">없음</span>';
+    $('#a-cover-del').classList.toggle('hide', !customCover);
+  };
+
+  const refreshPreview = () => {
+    if (!lastData) return;
+    $('#a-preview-box').innerHTML = previewHtml(withCover(lastData));
+  };
+
+  $$('[data-theme]', $('#a-themes')).forEach((b) => b.addEventListener('click', () => {
+    themeId = b.dataset.theme;
+    $$('[data-theme]', $('#a-themes')).forEach((x) => x.classList.toggle('on', x === b));
+    drawThumbs(); savePrefs(); refreshPreview();
+  }));
+
+  const fileEl = $('#a-cover-file');
+  $('#a-cover-pickbtn').addEventListener('click', () => fileEl.click());
+  fileEl.addEventListener('change', () => {
+    const f = fileEl.files && fileEl.files[0];
+    fileEl.value = '';
+    if (!f) return;
+    if (!/^image\//.test(f.type)) { toast('이미지 파일만 올릴 수 있어요.', 'err'); return; }
+    if (f.size > 8 * 1024 * 1024) { toast('8MB 이하 이미지를 올려 주세요.', 'err'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      customCover = String(reader.result || '');
+      customName = f.name || '';
+      drawUpload(); drawThumbs(); savePrefs(); refreshPreview();
+      toast('표지를 올렸어요');
+    };
+    reader.onerror = () => toast('이미지를 읽지 못했어요.', 'err');
+    reader.readAsDataURL(f);
+  });
+  $('#a-cover-del').addEventListener('click', () => {
+    customCover = ''; customName = '';
+    drawUpload(); drawThumbs(); savePrefs(); refreshPreview();
+    toast('표지 이미지를 지웠어요');
+  });
+
+  /* 문집 제목을 고치면 열려 있는 미리보기도 바로 따라갑니다 */
+  let titleTimer = null;
+  $('#a-title').addEventListener('input', () => {
+    if (!lastData) return;
+    clearTimeout(titleTimer);
+    titleTimer = setTimeout(() => {
+      lastData.title = $('#a-title').value.trim() || `${lastData.class.name} 문집`;
+      refreshPreview();
+    }, 220);
+  });
+
+  drawUpload(); drawThumbs();
+
   $('#a-preview').addEventListener('click', async () => {
-    const data = await load();
-    $('#a-preview-box').innerHTML = previewHtml(data);
+    try {
+      lastData = await load();
+      refreshPreview();
+    } catch (e) { toast(e.message, 'err'); }
   });
   $('#a-print').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     busy(btn, true);
     try {
-      const data = await load();
+      const data = withCover(await load());
+      lastData = data;
       if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); busy(btn, false); return; }
       renderPrint(data);
       await waitForImages($('#print-area'));
@@ -6087,7 +6360,8 @@ async function viewAnthology(query) {
     const btn = e.currentTarget;
     busy(btn, true);
     try {
-      const data = await load();
+      const data = withCover(await load());
+      lastData = data;
       if (!data.entries.length) { toast('조건에 맞는 글이 없어요.', 'err'); busy(btn, false); return; }
       const blob = await buildEpub(data);
       const a = document.createElement('a');
@@ -6230,11 +6504,12 @@ function bookTocHTML(data, opts) {
 function previewHtml(data) {
   const groups = groupEntries(data);
   const books = anthologyBooks(data);
+  const t = themeOf(data);
   /* '교사 질문'은 학생 수에 넣지 않고 따로 보여 줍니다. */
   const teacherGroup = groups.find((g) => g.name === TEACHER_WRITER);
   const studentCount = groups.filter((g) => g.name !== TEACHER_WRITER).length;
   return `
-    <div class="card">
+    <div class="card anth-pv" style="${themeVars(t)}">
       <div class="spread" style="margin-bottom:10px">
         <h3>${esc(data.title || data.class.name + ' 문집')}</h3>
         <span class="tag gold">${data.count}편 · 학생 ${studentCount}명${teacherGroup ? ` · 교사 질문 ${teacherGroup.entries.length}편` : ''} · 책 ${books.filter((b) => b.entries.length).length}권</span>
@@ -6243,6 +6518,8 @@ function previewHtml(data) {
         ${esc(data.class.name)} · ${esc(data.teacher)} 선생님
         ${data.from || data.to ? ` · ${data.from ? fmtDate(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtDate(data.to) : ''}` : ''}
       </div>
+      <div class="pv-cover">${coverHTML(data)}</div>
+      <div class="pv-cap">표지 · 인쇄용 PDF 첫 장과 똑같이 나옵니다</div>
       <div class="preview-paper">
         ${shelfHTML(data, { perRow: 5 })}
         <div class="toc preview-toc">
@@ -6252,7 +6529,7 @@ function previewHtml(data) {
       </div>
       ${groups.map((g) => `
         <div style="margin-bottom:18px">
-          <h4 style="border-bottom:1px solid var(--line);padding-bottom:6px">${esc(g.label || g.name)} <span class="tiny muted">${g.entries.length}편</span></h4>
+          <h4 style="border-bottom:1px solid var(--pb-line,var(--line));padding-bottom:6px">${esc(g.label || g.name)} <span class="tiny muted">${g.entries.length}편</span></h4>
           ${g.entries.slice(0, 3).map((e) => `
             <div style="margin:10px 0">
               <div class="tiny muted">${e.book_title ? esc(e.book_title) + ' · ' : ''}${e.kind}${e.d ? ' · ' + fmtDate(e.d) : ''}</div>
@@ -6282,21 +6559,12 @@ function waitForImages(root) {
 function renderPrint(data) {
   const groups = groupEntries(data);
   const area = $('#print-area');
-  const title = data.title || `${data.class.name} 문집`;
-  const period = (data.from || data.to)
-    ? `${data.from ? fmtLong(data.from) : ''}${data.from && data.to ? ' ~ ' : ''}${data.to ? fmtLong(data.to) : ''}`
-    : '한 해 동안';
   const books = anthologyBooks(data);
   const booksWithWritings = books.filter((b) => b.entries.length);
+  /* 고른 컬러칩을 인쇄 CSS 변수로 넘깁니다 */
+  area.setAttribute('style', themeVars(themeOf(data)));
   area.innerHTML = `
-    <div class="p-title">
-      <div class="sub">${esc(data.class.name)}</div>
-      <div class="rule"></div>
-      <h1>${esc(title)}</h1>
-      <div class="rule"></div>
-      <div class="sub">${esc(data.teacher)} 선생님과 아이들</div>
-      <div class="meta">${esc(period)} · ${data.count}편의 질문과 글<br>인문고전 북클럽</div>
-    </div>
+    ${coverHTML(data)}
     ${shelfHTML(data, { perRow: 4 })}
     <div class="toc">
       <h2>차례</h2>
@@ -6331,6 +6599,131 @@ function paraHtml(text, cls) {
   return String(text || '').split(/\n+/).filter((x) => x.trim()).map((p) => `<p class="${cls || ''}">${xesc(p)}</p>`).join('');
 }
 
+/* 이북 스타일 — 고른 컬러칩을 이북 CSS에도 그대로 넣습니다 */
+function epubCss(t) {
+  const p = palette(t);
+  return `@charset "utf-8";
+body{margin:0;padding:0;font-family:"Gowun Dodum","Apple SD Gothic Neo","Malgun Gothic",serif;color:#28313f;line-height:1.8}
+h1{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.9em;margin:.4em 0 .2em}
+h2{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.4em;border-bottom:1px solid ${p.accent};padding-bottom:.25em;margin:1.2em 0 .8em}
+h1.who{font-size:1.55em;margin:.2em 0 .1em}
+h2.bp{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.18em;border-bottom:1px solid ${p.line};padding-bottom:.2em;margin:.2em 0 .9em}
+p{margin:.5em 0;text-indent:0}
+.title-page{text-align:center;padding:22% 8% 0}
+.title-page .sub{color:${p.sub};letter-spacing:.12em;font-size:.95em}
+.title-page .rule{width:38%;height:1px;background:${p.accent};margin:1.6em auto}
+.meta{color:${p.sub};font-size:.9em;margin-top:2.5em}
+.entry{margin:0 0 1.4em}
+.entry .eh{color:${p.sub};font-size:.82em;margin-bottom:.15em}
+.entry .etopic{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.05em;margin:.1em 0 .3em}
+.q{color:${p.accent};font-weight:bold;margin-right:.25em}
+.toc ol{padding-left:1.4em}
+.toc li{margin:.35em 0}
+.toc .toc-books{list-style:none;padding-left:0;margin:0}
+.toc .toc-book{margin:.55em 0;border-bottom:1px dashed ${p.line};padding-bottom:.4em}
+.toc .toc-book a{text-decoration:none;color:${p.primary}}
+.tb-t{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.02em}
+.tb-n{color:${p.sub};font-size:.85em;margin-left:.35em}
+.tb-author{color:${p.sub};font-size:.85em;margin-left:.45em}
+.shelf{background:${p.shelfA};padding:6% 5%;border-radius:8px}
+.shelf .kicker{color:${p.sub};letter-spacing:.12em;font-size:.9em;text-align:center}
+.shelf h2{text-align:center;border:0;margin:.2em 0 .1em}
+.shelf .note{text-align:center;color:${p.sub};font-size:.85em;margin-bottom:1.2em}
+.shelf-row{margin:0 0 1.8em}
+.shelf-items{display:flex;flex-wrap:wrap;justify-content:center;gap:.6em}
+.shelf-book{width:22%;text-align:center;font-size:.72em}
+.shelf-book img{width:100%;max-width:120px;border:1px solid ${p.line};border-radius:3px}
+.sb-spine{display:block;height:8em;background:linear-gradient(120deg,${p.boardB},${p.boardA});color:#FFF7E6;border-radius:3px;padding:.6em .3em;font-size:.8em;overflow:hidden}
+.shelf-board{height:7px;background:linear-gradient(180deg,${p.boardA},${p.boardB});border-radius:2px;margin-top:.3em}
+.sb-title{font-family:"Jua",sans-serif;color:${p.primary};margin-top:.4em}
+.sb-author{color:${p.sub};font-size:.9em}
+.toc-book{margin:0 0 .9em}
+.tb-list{margin:.2em 0 0;padding-left:1.2em;font-size:.92em}
+.tb-list li{margin:.15em 0}
+.tb-who{color:${p.primary};font-weight:bold}
+.tb-kind{color:${p.accent};margin-left:.35em;font-size:.9em}
+.tb-date{color:${p.sub};margin-left:.35em;font-size:.9em}
+.tb-topic{display:block;color:#5C5445;font-size:.92em}
+/* ---- 표지 ---- */
+.cover{text-align:center;margin:0;padding:0}
+.cover .in{padding:24% 8% 0}
+.cover .kicker{color:${p.sub};letter-spacing:.14em;font-size:.9em}
+.cover h1{font-size:1.9em;line-height:1.32;margin:.4em 0 .3em}
+.cover .rule{width:38%;height:1px;background:${p.accent};margin:1.6em auto}
+.cover .sub{color:${p.primary};font-size:1em}
+.cover .meta{color:${p.sub};font-size:.9em;margin-top:2.4em;line-height:1.75}
+.cover .foot{color:${p.sub};font-size:.8em;letter-spacing:.18em;margin-top:2.6em}
+.cover-storybook{padding:3% 2%}
+.cover-storybook .frame{border:3px solid ${p.accent};border-radius:14px;padding:4%}
+.cover-storybook .frame2{border:1px solid ${p.accent};border-radius:10px;padding:22% 8%}
+.cover-storybook .spark{color:${p.accent};font-size:1.1em;letter-spacing:.5em}
+.cover-storybook .ribbon{color:${p.sub};letter-spacing:.18em;font-size:.8em;border:1px solid ${p.accent};border-radius:2em;padding:.2em .9em;display:inline-block;margin:.8em 0}
+.cover-storybook .spot{color:${p.accent};letter-spacing:.4em;margin:.5em 0}
+.cover-botanical{padding:3% 2%}
+.cover-botanical .frame{border:2px solid ${p.accent};padding:4%}
+.cover-botanical .frame2{border:1px solid ${p.accent};padding:20% 8%}
+.cover-botanical .orn{color:${p.accent};font-size:1.2em;letter-spacing:.5em}
+.cover-minimal{text-align:left}
+.cover-minimal .in{padding:18% 8% 0 10%;border-left:4px solid ${p.accent}}
+.cover-minimal h1{font-size:2.1em;line-height:1.3}
+.cover-custom{padding:0;text-align:center}
+.cover-custom img{max-width:100%;height:auto}`;
+}
+
+/* 이북 표지 페이지 — 표지 디자인별 마크업 */
+function epubCoverHTML(data, coverHref) {
+  const style = coverStyleOf(data);
+  const cls = (data.class && data.class.name) || '';
+  const title = data.title || `${cls} 문집`;
+  const teacher = data.teacher || '';
+  const period = periodText(data, '한 해 동안');
+  const count = data.count || 0;
+  if (style === 'custom') {
+    if (!coverHref) return `<div class="cover cover-classic"><div class="in"><div class="kicker">${xesc(cls)}</div><h1>${xesc(title)}</h1><div class="sub">${xesc(teacher)} 선생님과 아이들</div></div></div>`;
+    return `<div class="cover cover-custom"><img src="${xesc(coverHref)}" alt="${xesc(title)}"/></div>`;
+  }
+  const head = `<div class="kicker">${xesc(cls)}</div>`;
+  const sub = `<div class="sub">${xesc(teacher)} 선생님과 아이들</div>`;
+  const meta = `<div class="meta">${xesc(period)}<br/>${count}편의 질문과 글<br/>인문고전 북클럽</div>`;
+  if (style === 'storybook') {
+    return `<div class="cover cover-storybook"><div class="frame"><div class="frame2">
+<div class="spark">✦ ✧ ✦</div>
+<div class="ribbon">${xesc(cls)}</div>
+<h1>${xesc(title)}</h1>
+<div class="spot">· · ·</div>
+${sub}
+<div class="meta">${xesc(period)}<br/>${count}편의 질문과 글</div>
+<div class="foot">인문고전 북클럽</div>
+</div></div></div>`;
+  }
+  if (style === 'botanical') {
+    return `<div class="cover cover-botanical"><div class="frame"><div class="frame2">
+<div class="orn">❧</div>
+${head}
+<h1>${xesc(title)}</h1>
+${sub}
+${meta}
+<div class="orn">❧</div>
+</div></div></div>`;
+  }
+  if (style === 'minimal') {
+    return `<div class="cover cover-minimal"><div class="in">
+${head}
+<h1>${xesc(title)}</h1>
+${sub}
+${meta}
+</div></div>`;
+  }
+  return `<div class="cover cover-classic"><div class="in">
+${head}
+<div class="rule"></div>
+<h1>${xesc(title)}</h1>
+<div class="rule"></div>
+${sub}
+${meta}
+</div></div>`;
+}
+
 async function buildEpub(data) {
   if (!window.JSZip) throw new Error('EPUB 라이브러리를 불러오지 못했어요. 새로고침 후 다시 시도해 주세요.');
   const zip = new JSZip();
@@ -6339,56 +6732,29 @@ async function buildEpub(data) {
   const title = data.title || `${data.class.name} 문집`;
   const uuid = 'urn:uuid:' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-ijiinbook');
 
+  /* 0) 직접 올린 표지 이미지 — 있으면 zip에 담아 표지로 씁니다 */
+  const imgItems = [];
+  let coverHref = '';
+  if (coverStyleOf(data) === 'custom' && /^data:image\//.test(String(data.customCover || ''))) {
+    try {
+      const r = await fetch(data.customCover);
+      const blob = await r.blob();
+      if (blob && /^image\//.test(blob.type || '')) {
+        const ext = /png/.test(blob.type) ? 'png' : /gif/.test(blob.type) ? 'gif' : /webp/.test(blob.type) ? 'webp' : 'jpg';
+        coverHref = `images/custom-cover.${ext}`;
+        zip.file('OEBPS/' + coverHref, await blob.arrayBuffer());
+        imgItems.push({ id: 'cover-image', href: coverHref, type: blob.type || 'image/jpeg', props: 'cover-image' });
+      }
+    } catch (e) { console.error('표지 이미지를 담지 못했어요', e); }
+  }
+
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
   zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`);
 
-  const css = `@charset "utf-8";
-body{margin:0;padding:0;font-family:"Gowun Dodum","Apple SD Gothic Neo","Malgun Gothic",serif;color:#28313f;line-height:1.8}
-h1{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.9em;margin:.4em 0 .2em}
-h2{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.4em;border-bottom:1px solid #C59B48;padding-bottom:.25em;margin:1.2em 0 .8em}
-h1.who{font-size:1.55em;margin:.2em 0 .1em}
-h2.bp{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.18em;border-bottom:1px solid #E3D6BC;padding-bottom:.2em;margin:.2em 0 .9em}
-p{margin:.5em 0;text-indent:0}
-.title-page{text-align:center;padding:22% 8% 0}
-.title-page .sub{color:#8A7F68;letter-spacing:.12em;font-size:.95em}
-.title-page .rule{width:38%;height:1px;background:#C59B48;margin:1.6em auto}
-.meta{color:#7A7A72;font-size:.9em;margin-top:2.5em}
-.entry{margin:0 0 1.4em}
-.entry .eh{color:#8A7F68;font-size:.82em;margin-bottom:.15em}
-.entry .etopic{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.05em;margin:.1em 0 .3em}
-.q{color:#C59B48;font-weight:bold;margin-right:.25em}
-.toc ol{padding-left:1.4em}
-.toc li{margin:.35em 0}
-.toc .toc-books{list-style:none;padding-left:0;margin:0}
-.toc .toc-book{margin:.55em 0;border-bottom:1px dashed #E3D6BC;padding-bottom:.4em}
-.toc .toc-book a{text-decoration:none;color:#1B2A4A}
-.tb-t{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:#1B2A4A;font-size:1.02em}
-.tb-n{color:#8A7F68;font-size:.85em;margin-left:.35em}
-.tb-author{color:#8A7F68;font-size:.85em;margin-left:.45em}
-.shelf{background:#FBF3E2;padding:6% 5%;border-radius:8px}
-.shelf .kicker{color:#8A7F68;letter-spacing:.12em;font-size:.9em;text-align:center}
-.shelf h2{text-align:center;border:0;margin:.2em 0 .1em}
-.shelf .note{text-align:center;color:#7A7A72;font-size:.85em;margin-bottom:1.2em}
-.shelf-row{margin:0 0 1.8em}
-.shelf-items{display:flex;flex-wrap:wrap;justify-content:center;gap:.6em}
-.shelf-book{width:22%;text-align:center;font-size:.72em}
-.shelf-book img{width:100%;max-width:120px;border:1px solid #DCC9A5;border-radius:3px}
-.sb-spine{display:block;height:8em;background:linear-gradient(120deg,#8C6631,#B08547);color:#FFF7E6;border-radius:3px;padding:.6em .3em;font-size:.8em;overflow:hidden}
-.shelf-board{height:7px;background:linear-gradient(180deg,#B08547,#8C6631);border-radius:2px;margin-top:.3em}
-.sb-title{font-family:"Jua",sans-serif;color:#1B2A4A;margin-top:.4em}
-.sb-author{color:#8A7F68;font-size:.9em}
-.toc-book{margin:0 0 .9em}
-.tb-t{font-family:"Jua",sans-serif;color:#1B2A4A;font-size:1.02em}
-.tb-n{color:#8A7F68;font-size:.85em;font-family:inherit}
-.tb-list{margin:.2em 0 0;padding-left:1.2em;font-size:.92em}
-.tb-list li{margin:.15em 0}
-.tb-who{color:#1B2A4A;font-weight:bold}
-.tb-kind{color:#C59B48;margin-left:.35em;font-size:.9em}
-.tb-date{color:#8A7F68;margin-left:.35em;font-size:.9em}
-.tb-topic{display:block;color:#5C5445;font-size:.92em}`;
+  const css = epubCss(themeOf(data));
   zip.file('OEBPS/style.css', css);
 
   const files = [];
@@ -6400,20 +6766,11 @@ p{margin:.5em 0;text-indent:0}
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ko" lang="ko"><head><title>${xesc(t)}</title>
 <meta charset="utf-8"/><link rel="stylesheet" type="text/css" href="style.css"/></head><body>`;
 
-  // 1) 표지
-  zip.file('OEBPS/title.xhtml', xhead(title) + `
-<div class="title-page">
-  <div class="sub">${xesc(data.class.name)}</div>
-  <div class="rule"></div>
-  <h1>${xesc(title)}</h1>
-  <div class="rule"></div>
-  <div class="sub">${xesc(data.teacher)} 선생님과 아이들</div>
-  <div class="meta">${xesc(period)} · ${data.count}편의 질문과 글<br/>인문고전 북클럽</div>
-</div></body></html>`);
+  // 1) 표지 — 고른 표지 디자인과 컬러칩이 그대로 이북 표지가 됩니다
+  zip.file('OEBPS/title.xhtml', xhead(title) + '\n' + epubCoverHTML(data, coverHref) + '</body></html>');
   files.push({ id: 'title', href: 'title.xhtml', title: title });
 
   // 2) 책장 페이지 (표지 이미지를 파일에 담아 넣습니다)
-  const imgItems = [];
   for (let i = 0; i < books.length; i++) {
     const b = books[i];
     if (!b.cover) continue;
@@ -6513,12 +6870,13 @@ ${p.entries.map((e) => `<div class="entry" id="w-${xesc(e.id || '')}">
     <dc:date>${today.slice(0, 10)}</dc:date>
     <dc:description>${xesc(data.class.name)} 아이들의 질문과 글을 모은 문집</dc:description>
     <meta property="dcterms:modified">${today}</meta>
+    ${imgItems.some((i) => i.props) ? '<meta name="cover" content="cover-image"/>' : ''}
   </metadata>
   <manifest>
     <item id="css" href="style.css" media-type="text/css"/>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     ${files.map((f) => `<item id="${xesc(f.id)}" href="${xesc(f.href)}" media-type="application/xhtml+xml"/>`).join('\n    ')}
-    ${imgItems.map((i) => `<item id="${xesc(i.id)}" href="${xesc(i.href)}" media-type="${xesc(i.type)}"/>`).join('\n    ')}
+    ${imgItems.map((i) => `<item id="${xesc(i.id)}" href="${xesc(i.href)}" media-type="${xesc(i.type)}"${i.props ? ` properties="${i.props}"` : ''}/>`).join('\n    ')}
   </manifest>
   <spine>
     ${files.map((f) => `<itemref idref="${xesc(f.id)}"/>`).join('\n    ')}
