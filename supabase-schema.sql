@@ -4031,3 +4031,645 @@ begin
 end $$;
 
 grant execute on function public.student_join(text, text) to anon, authenticated;
+
+
+-- ============================================================
+--  인문고전 북클럽 · 2026-12-14
+--  🌿 고여세 학생 이력 · 시즌별 도서 · 질문 아카이브
+--  (migration-2026-12-14-goyeose-history.sql 과 같은 내용입니다)
+-- ============================================================
+
+
+-- ---------- 1. 반에 시즌명 ----------
+alter table public.classes add column if not exists goyeose_season text;
+create index if not exists classes_goyeose_season_idx on public.classes (goyeose_season)
+  where coalesce(is_goyeose, false);
+
+-- ---------- 2. 표 ----------
+create table if not exists public.goyeose_seasons (
+  season     text primary key,              -- '시즌1' … '시즌9'
+  seq        int  not null default 0,
+  term       text,                          -- '2023 상반기'
+  status     text,                          -- 종료 / 진행중 / 준비
+  note       text,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.goyeose_students (
+  id            uuid primary key default gen_random_uuid(),
+  name          text not null,
+  person_key    text not null unique,        -- md5(이름|연락처숫자) — 연락처 원문 없음
+  grade         text,                        -- 가장 최근 학년
+  region        text,                        -- 가장 최근 거주지역(시 단위)
+  phone_tail    text,                        -- 학부모 연락처 뒷 4자리 (동명이인 구분용)
+  first_season  text,
+  last_season   text,
+  season_count  int not null default 0,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists goyeose_students_name_idx on public.goyeose_students (name);
+
+create table if not exists public.goyeose_enrollments (
+  id             uuid primary key default gen_random_uuid(),
+  student_id     uuid not null references public.goyeose_students(id) on delete cascade,
+  season         text not null,
+  class_name     text not null,
+  stage          text,                       -- 새싹 / 나무 / 열매 / 우리고전 / 한국사 / 세계사
+  teacher_name   text,
+  grade          text,
+  attend_total   int not null default 0,
+  attend_present int not null default 0,
+  attend_absent  int not null default 0,
+  attend_note    int not null default 0,     -- 해당없음·확인필요
+  first_session  date,
+  last_session   date,
+  note           text,
+  unique (student_id, season, class_name)
+);
+create index if not exists goyeose_enrollments_season_idx on public.goyeose_enrollments (season);
+
+create table if not exists public.goyeose_books (
+  id         uuid primary key default gen_random_uuid(),
+  stage      text not null,
+  class_name text,                           -- null 이면 단계 공통
+  seq        int,
+  title      text not null,
+  author     text,
+  publisher  text,
+  link       text,
+  note       text,
+  cover_url  text,
+  source     text not null default 'class',  -- class(반별) / stage(단계 공통)
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists goyeose_books_key
+  on public.goyeose_books (stage, coalesce(class_name, ''), coalesce(seq, 0), title);
+
+-- 시즌별 질문 아카이브 — 카페에서 옮겨 온 질문과 리딩존 <연구질문>
+create table if not exists public.goyeose_questions (
+  id           uuid primary key default gen_random_uuid(),
+  season       text,
+  class_name   text,
+  author_name  text,                          -- 질문을 남긴 학생(또는 선생님) 이름
+  book_title   text,
+  content      text not null,
+  kind         text not null default '질문',  -- 질문 / 연구질문 / 점검
+  is_research  boolean not null default false,
+  session_date date,
+  source       text not null default 'cafe',  -- cafe / app / manual
+  created_by   uuid references public.teachers(id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists goyeose_questions_season_idx on public.goyeose_questions (season);
+
+create table if not exists public.goyeose_meta (
+  key        text primary key,
+  value      text,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.goyeose_seasons     enable row level security;
+alter table public.goyeose_students    enable row level security;
+alter table public.goyeose_enrollments enable row level security;
+alter table public.goyeose_books       enable row level security;
+alter table public.goyeose_questions   enable row level security;
+alter table public.goyeose_meta        enable row level security;
+revoke all on public.goyeose_seasons, public.goyeose_students, public.goyeose_enrollments,
+              public.goyeose_books, public.goyeose_questions, public.goyeose_meta
+  from anon, authenticated;
+
+-- ---------- 3. 고여세 화면을 볼 수 있는 선생님인지 ----------
+--  함수 안에서 매번 같은 조건을 씁니다: 대표 선생님 · 고여세 테이블리더 ·
+--  고여세 그룹 반을 가진 선생님.
+create or replace function public._goyeose_can(t public.teachers)
+returns boolean language sql security definer
+set search_path = public, extensions as $$
+  select coalesce(t.is_admin, false) or coalesce(t.is_goyeose, false)
+      or exists (select 1 from public.classes c
+                  where c.teacher_id = t.id and coalesce(c.is_goyeose, false));
+$$;
+revoke all on function public._goyeose_can(public.teachers) from public, anon, authenticated;
+
+-- ---------- 4. 시즌 목록 · 동기화 상태 ----------
+create or replace function public.goyeose_seasons_list(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  return coalesce((
+    select json_agg(json_build_object('season', s.season, 'seq', s.seq, 'term', s.term,
+                                      'status', s.status, 'note', s.note)
+                    order by s.seq, s.season)
+      from public.goyeose_seasons s), '[]'::json);
+end $$;
+
+create or replace function public.goyeose_status(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  return json_build_object(
+    'last_sync',   (select value from public.goyeose_meta where key = 'last_sync'),
+    'source_sheet',(select value from public.goyeose_meta where key = 'source_sheet'),
+    'students',    (select count(*) from public.goyeose_students),
+    'enrollments', (select count(*) from public.goyeose_enrollments),
+    'books',       (select count(*) from public.goyeose_books),
+    'questions',   (select count(*) from public.goyeose_questions),
+    'seasons',     coalesce((select json_agg(json_build_object('season', s.season, 'seq', s.seq, 'term', s.term, 'status', s.status)
+                                              order by s.seq, s.season)
+                               from public.goyeose_seasons s), '[]'::json));
+end $$;
+
+-- ---------- 5. 학생 목록 (시즌 필터 · 이름 찾기) ----------
+create or replace function public.goyeose_history_list(
+  p_name text, p_code text, p_season text default null, p_q text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; q text; sea text;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  q   := nullif(btrim(coalesce(p_q, '')), '');
+  sea := nullif(btrim(coalesce(p_season, '')), '');
+  if sea = '전체' then sea := null; end if;
+
+  return coalesce((
+    select json_agg(x order by x.name, x.grade)
+      from (
+        select s.id, s.name, coalesce(s.grade, '') as grade, coalesce(s.region, '') as region,
+               coalesce(s.phone_tail, '') as phone_tail,
+               s.first_season, s.last_season, s.season_count,
+               (select count(*) from public.goyeose_questions qq
+                 where qq.author_name = s.name) as question_count,
+               coalesce((
+                 select json_agg(json_build_object(
+                          'season', e.season,
+                          'season_seq', coalesce(ss.seq, 0),
+                          'class_name', e.class_name,
+                          'stage', e.stage,
+                          'teacher_name', e.teacher_name,
+                          'grade', e.grade,
+                          'present', e.attend_present,
+                          'total', e.attend_total,
+                          'absent', e.attend_absent,
+                          'last_session', e.last_session)
+                        order by coalesce(ss.seq, 0), e.season)
+                   from public.goyeose_enrollments e
+                   left join public.goyeose_seasons ss on ss.season = e.season
+                  where e.student_id = s.id), '[]'::json) as seasons
+          from public.goyeose_students s
+         where (q is null or s.name ilike '%' || q || '%')
+           and (sea is null or exists (select 1 from public.goyeose_enrollments e2
+                                        where e2.student_id = s.id and e2.season = sea))
+      ) x), '[]'::json);
+end $$;
+
+-- 이름으로 학생 찾기 (명단에서 이름을 눌렀을 때 · 동명이인이면 여럿)
+create or replace function public.goyeose_student_find(p_name text, p_code text, p_student text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; nm text; n_exact int;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  nm := btrim(coalesce(p_student, ''));
+  if nm = '' then return '[]'::json; end if;
+
+  select count(*) into n_exact from public.goyeose_students where btrim(name) = nm;
+
+  -- 이름이 똑같은 학생이 있으면 그 학생만, 없으면 성을 뺀 이름으로 찾습니다
+  -- ('윤우' → '정윤우'). 여러 명이면 화면에서 골라요.
+  return coalesce((
+    select json_agg(json_build_object(
+             'id', s.id, 'name', s.name, 'grade', coalesce(s.grade, ''),
+             'region', coalesce(s.region, ''), 'phone_tail', coalesce(s.phone_tail, ''),
+             'season_count', s.season_count,
+             'first_season', s.first_season, 'last_season', s.last_season,
+             'classes', coalesce((select string_agg(e.class_name, ', ' order by e.season)
+                                    from public.goyeose_enrollments e
+                                   where e.student_id = s.id and e.season = s.last_season), ''),
+             'exact', (btrim(s.name) = nm))
+           order by (btrim(s.name) = nm) desc, s.name, s.grade)
+      from public.goyeose_students s
+     where btrim(s.name) = nm
+        or (n_exact = 0 and s.name like '%' || nm and length(s.name) > length(nm))
+     limit 40), '[]'::json);
+end $$;
+
+-- ---------- 6. 학생 한 명 — 시즌 이력 · 읽은 책 · 질문 ----------
+create or replace function public.goyeose_student_detail(p_name text, p_code text, p_student_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; s public.goyeose_students; enrollments json; questions json;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  select * into s from public.goyeose_students where id = p_student_id;
+  if s.id is null then
+    raise exception '고여세 학생을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+
+  -- 시즌마다: 그 반의 선정도서 → (꼬리 뗀) 같은 반 이름 → 단계 공통 순으로 찾습니다.
+  select coalesce(json_agg(json_build_object(
+           'season', e.season,
+           'season_seq', coalesce(ss.seq, 0),
+           'term', ss.term,
+           'class_name', e.class_name,
+           'stage', e.stage,
+           'teacher_name', e.teacher_name,
+           'grade', e.grade,
+           'present', e.attend_present,
+           'absent', e.attend_absent,
+           'total', e.attend_total,
+           'note_count', e.attend_note,
+           'first_session', e.first_session,
+           'last_session', e.last_session,
+           'note', e.note,
+           'books', bk.books,
+           'books_source', bk.src
+         ) order by coalesce(ss.seq, 0), e.season))
+     into enrollments
+     from public.goyeose_enrollments e
+     left join public.goyeose_seasons ss on ss.season = e.season
+     cross join lateral (
+       select coalesce(
+                (select json_agg(json_build_object('title', b.title, 'author', b.author,
+                           'publisher', b.publisher, 'link', b.link, 'seq', b.seq,
+                           'cover_url', b.cover_url)
+                         order by b.seq nulls last, b.title)
+                   from public.goyeose_books b
+                  where b.class_name = e.class_name),
+                (select json_agg(json_build_object('title', b.title, 'author', b.author,
+                           'publisher', b.publisher, 'link', b.link, 'seq', b.seq,
+                           'cover_url', b.cover_url)
+                         order by b.seq nulls last, b.title)
+                   from public.goyeose_books b
+                  where b.class_name = regexp_replace(regexp_replace(e.class_name, '[-_][^-_]*$', ''), '\\s+$', '')),
+                (select json_agg(json_build_object('title', b.title, 'author', b.author,
+                           'publisher', b.publisher, 'link', b.link, 'seq', b.seq,
+                           'cover_url', b.cover_url)
+                         order by b.seq nulls last, b.title)
+                   from public.goyeose_books b
+                  where b.class_name is null and b.stage = e.stage),
+                '[]'::json) as books,
+              case
+                when exists (select 1 from public.goyeose_books b where b.class_name = e.class_name)
+                  or exists (select 1 from public.goyeose_books b
+                              where b.class_name = regexp_replace(regexp_replace(e.class_name, '[-_][^-_]*$', ''), '\\s+$', ''))
+                  then 'class'
+                when exists (select 1 from public.goyeose_books b
+                              where b.class_name is null and b.stage = e.stage) then 'stage'
+                else 'none' end as src
+     ) bk
+    where e.student_id = s.id;
+
+  -- 질문: 카페·아카이브 + 앱의 고여세 반에 남긴 질문
+  select coalesce(json_agg(x order by x.season_seq desc nulls last, x.session_date desc nulls last, x.created_at desc), '[]'::json)
+    into questions
+    from (
+      select q.id::text as id, q.season, coalesce(ss.seq, 0) as season_seq,
+             coalesce(q.book_title, '') as book_title, q.content, q.is_research,
+             coalesce(q.kind, '질문') as kind, q.session_date, q.created_at,
+             coalesce(q.class_name, '') as class_name, 'cafe' as source
+        from public.goyeose_questions q
+        left join public.goyeose_seasons ss on ss.season = q.season
+       where btrim(coalesce(q.author_name, '')) = btrim(s.name)
+      union all
+      select w.id::text, c.goyeose_season, coalesce(ss.seq, 0),
+             coalesce(nullif(w.book_title, ''), b.title, ''), w.content,
+             (w.content ilike '%<연구질문>%'),
+             case when w.student_name in ('교사 질문', '공통') then '교사 질문' else '질문' end,
+             w.session_date, w.created_at, c.name, 'app'
+        from public.writings w
+        join public.classes c on c.id = w.class_id
+        left join public.books b on b.id = w.book_id
+        left join public.goyeose_seasons ss on ss.season = c.goyeose_season
+       where coalesce(c.is_goyeose, false)
+         and w.kind = '질문'
+         and btrim(w.student_name) = btrim(s.name)
+    ) x;
+
+  return json_build_object(
+    'student', json_build_object('id', s.id, 'name', s.name, 'grade', s.grade,
+                'region', s.region, 'phone_tail', s.phone_tail,
+                'first_season', s.first_season,
+                'last_season', s.last_season, 'season_count', s.season_count),
+    'enrollments', coalesce(enrollments, '[]'::json),
+    'questions', questions);
+end $$;
+
+-- ---------- 7. 시즌별 질문 모아 보기 (앱 질문 + 카페 아카이브) ----------
+create or replace function public.goyeose_question_board(
+  p_name text, p_code text, p_season text default null,
+  p_research_only boolean default false, p_q text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; q text; sea text;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 볼 수 있어요.' using errcode = 'P0001';
+  end if;
+  q := nullif(btrim(coalesce(p_q, '')), '');
+  sea := nullif(btrim(coalesce(p_season, '')), '');
+  if sea = '전체' then sea := null; end if;
+
+  return json_build_object(
+    'items', coalesce((
+      select json_agg(x order by x.season_seq desc nulls last, x.session_date desc nulls last, x.created_at desc)
+        from (
+          select q.id::text as id, q.season, coalesce(ss.seq, 0) as season_seq,
+                 coalesce(q.book_title, '') as book_title, q.content, q.is_research,
+                 coalesce(q.kind, '질문') as kind, q.session_date, q.created_at,
+                 coalesce(q.class_name, '') as class_name, '' as teacher_name,
+                 coalesce(q.author_name, '') as author_name, null::uuid as class_id,
+                 'cafe' as source
+            from public.goyeose_questions q
+            left join public.goyeose_seasons ss on ss.season = q.season
+           where (sea is null or q.season = sea)
+          union all
+          select w.id::text, c.goyeose_season, coalesce(ss.seq, 0),
+                 coalesce(nullif(w.book_title, ''), b.title, ''), w.content,
+                 (w.content ilike '%<연구질문>%'),
+                 case when w.student_name in ('교사 질문', '공통') then '교사 질문' else '학생 질문' end,
+                 w.session_date, w.created_at, c.name, tt.name, w.student_name, w.class_id, 'app'
+            from public.writings w
+            join public.classes c on c.id = w.class_id
+            join public.teachers tt on tt.id = c.teacher_id
+            left join public.books b on b.id = w.book_id
+            left join public.goyeose_seasons ss on ss.season = c.goyeose_season
+           where coalesce(c.is_goyeose, false)
+             and w.kind = '질문'
+             and (sea is null or c.goyeose_season = sea)
+        ) x
+       where (not coalesce(p_research_only, false) or x.is_research)
+         and (q is null
+              or x.content ilike '%' || q || '%'
+              or x.book_title ilike '%' || q || '%'
+              or x.author_name ilike '%' || q || '%')), '[]'::json),
+    'seasons', coalesce((
+      select json_agg(json_build_object('season', s.season, 'seq', s.seq, 'term', s.term, 'status', s.status)
+                      order by s.seq, s.season)
+        from public.goyeose_seasons s), '[]'::json),
+    'status', json_build_object(
+      'last_sync', (select value from public.goyeose_meta where key = 'last_sync'),
+      'students',  (select count(*) from public.goyeose_students)));
+end $$;
+
+-- ---------- 8. 질문 넣기 (카페에서 옮길 때) ----------
+create or replace function public.goyeose_question_add(
+  p_name text, p_code text, p_season text, p_author text, p_book text,
+  p_content text, p_research boolean default null, p_session_date date default null,
+  p_class_name text default null)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; q public.goyeose_questions; rs boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 질문을 넣을 수 있어요.' using errcode = 'P0001';
+  end if;
+  if btrim(coalesce(p_content, '')) = '' then
+    raise exception '질문 내용을 넣어 주세요.' using errcode = 'P0001';
+  end if;
+  rs := coalesce(p_research, p_content ilike '%<연구질문>%');
+  insert into public.goyeose_questions
+    (season, class_name, author_name, book_title, content, kind, is_research, session_date, source, created_by)
+  values
+    (nullif(btrim(coalesce(p_season, '')), ''), nullif(btrim(coalesce(p_class_name, '')), ''),
+     nullif(btrim(coalesce(p_author, '')), ''), nullif(btrim(coalesce(p_book, '')), ''),
+     btrim(p_content), case when rs then '연구질문' else '질문' end, rs, p_session_date, 'manual', t.id)
+  returning * into q;
+  return json_build_object('id', q.id, 'is_research', q.is_research);
+end $$;
+
+-- 여러 개 한 번에 (카페 글 붙여넣기 → 시즌·이름·질문)
+create or replace function public.goyeose_question_bulk_add(
+  p_name text, p_code text, p_items jsonb)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; n int := 0; x jsonb; rs boolean;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 질문을 넣을 수 있어요.' using errcode = 'P0001';
+  end if;
+  for x in select * from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) loop
+    if btrim(coalesce(x->>'content', '')) = '' then continue; end if;
+    rs := coalesce((x->>'research')::boolean, (x->>'content') ilike '%<연구질문>%');
+    insert into public.goyeose_questions
+      (season, class_name, author_name, book_title, content, kind, is_research, session_date, source, created_by)
+    values
+      (nullif(btrim(coalesce(x->>'season', '')), ''), nullif(btrim(coalesce(x->>'class_name', '')), ''),
+       nullif(btrim(coalesce(x->>'author', '')), ''), nullif(btrim(coalesce(x->>'book', '')), ''),
+       btrim(x->>'content'), case when rs then '연구질문' else '질문' end, rs,
+       nullif(x->>'session_date', '')::date, coalesce(nullif(x->>'source', ''), 'cafe'), t.id);
+    n := n + 1;
+  end loop;
+  return json_build_object('added', n);
+end $$;
+
+-- 아카이브 질문도 내 고여세 반에 담기 (교사 질문으로)
+create or replace function public.goyeose_question_to_class(
+  p_name text, p_code text, p_question_id text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; c public.classes; q public.goyeose_questions; made public.writings; keep_id uuid;
+begin
+  t := public.t_check(p_name, p_code);
+  select * into c from public.classes where id = p_class_id and teacher_id = t.id;
+  if c.id is null then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  if not coalesce(c.is_goyeose, false) then
+    raise exception '고여세 그룹 반에만 담을 수 있어요.' using errcode = 'P0001';
+  end if;
+  select * into q from public.goyeose_questions where id = p_question_id::uuid;
+  if q.id is null then
+    raise exception '질문을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  select w.id into keep_id from public.writings w
+   where w.class_id = p_class_id and w.student_name = '교사 질문' and w.kind = '질문'
+     and btrim(w.content) = btrim(q.content)
+   limit 1;
+  if keep_id is not null then
+    return json_build_object('copied', false, 'id', keep_id, 'reason', '이미 이 반에 담겨 있어요');
+  end if;
+  insert into public.writings (class_id, book_id, book_title, student_name, kind, round, page, content, session_date, source)
+  values (p_class_id, null, coalesce(q.book_title, ''), '교사 질문', '질문', '', '', q.content, q.session_date, 'goyeose')
+  returning * into made;
+  return json_build_object('copied', true, 'id', made.id, 'class_name', c.name);
+end $$;
+
+-- ---------- 9. 반에 시즌명 붙이기 ----------
+create or replace function public.goyeose_class_set_season(
+  p_name text, p_code text, p_class_id uuid, p_season text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers; c public.classes;
+begin
+  t := public.t_check(p_name, p_code);
+  if not public._goyeose_can(t) then
+    raise exception '고여세 그룹 선생님만 바꿀 수 있어요.' using errcode = 'P0001';
+  end if;
+  update public.classes
+     set goyeose_season = nullif(btrim(coalesce(p_season, '')), '')
+   where id = p_class_id and teacher_id = t.id
+  returning * into c;
+  if c.id is null then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  return json_build_object('id', c.id, 'goyeose_season', c.goyeose_season);
+end $$;
+
+-- ---------- 10. 통합관리 시트 → DB 동기화 ----------
+--  p_payload = { seasons:[...], books:[...], students:[{key,name,...,enrollments:[...]}] }
+--  고여세 시즌·학생·분반·도서는 통째로 새로 넣습니다(시트가 기준).
+--  질문 아카이브(goyeose_questions)는 지우지 않습니다.
+create or replace function public.goyeose_import(p_name text, p_code text, p_payload jsonb)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+        n_students int := 0; n_enr int := 0; n_books int := 0; n_seasons int := 0; synced text;
+begin
+  t := public.t_check(p_name, p_code);
+  if not coalesce(t.is_admin, false) then
+    raise exception '대표 선생님만 시트를 동기화할 수 있어요.' using errcode = 'P0001';
+  end if;
+
+  insert into public.goyeose_seasons (season, seq, term, status, note, updated_at)
+  select x->>'season', coalesce((x->>'seq')::int, 0), x->>'term', x->>'status', x->>'note', now()
+    from jsonb_array_elements(coalesce(p_payload->'seasons', '[]'::jsonb)) x
+   where coalesce(x->>'season', '') <> ''
+  on conflict (season) do update
+     set seq = excluded.seq, term = excluded.term, status = excluded.status,
+         note = excluded.note, updated_at = now();
+  get diagnostics n_seasons = row_count;
+
+  delete from public.goyeose_books where true;
+  insert into public.goyeose_books (stage, class_name, seq, title, author, publisher, link, note, cover_url, source, updated_at)
+  select nullif(btrim(coalesce(x->>'stage', '')), '') , nullif(btrim(coalesce(x->>'class_name', '')), ''),
+         nullif(x->>'seq', '')::int, btrim(x->>'title'), nullif(x->>'author', ''),
+         nullif(x->>'publisher', ''), nullif(x->>'link', ''), nullif(x->>'note', ''),
+         -- 표지: 제목에서 띄어쓰기·괄호·기호를 뺀 열쇠로 맞춥니다('코스모스 (특별판)' → '코스모스').
+         (select b.cover_url from public.books b
+           where b.cover_url is not null
+             and regexp_replace(regexp_replace(lower(b.title), '\([^)]*\)', '', 'g'), '[^0-9a-z가-힣]', '', 'g')
+                 = regexp_replace(regexp_replace(lower(x->>'title'), '\([^)]*\)', '', 'g'), '[^0-9a-z가-힣]', '', 'g')
+           order by b.stage = coalesce(x->>'stage', '') desc limit 1),
+         coalesce(nullif(x->>'source', ''), 'class'), now()
+    from jsonb_array_elements(coalesce(p_payload->'books', '[]'::jsonb)) x
+   where coalesce(btrim(x->>'title'), '') <> ''
+     and coalesce(btrim(x->>'stage'), '') <> '';
+  get diagnostics n_books = row_count;
+
+  delete from public.goyeose_enrollments where true;
+
+  -- 학생은 person_key 기준으로 넣거나 고칩니다 — 다시 맞춰도 학생 id 가 그대로라
+  -- 화면 링크·질문 연결이 끊기지 않습니다.
+  insert into public.goyeose_students (name, person_key, grade, region, phone_tail, first_season, last_season, season_count)
+  select btrim(x->>'name'), x->>'key', nullif(x->>'grade', ''), nullif(x->>'region', ''),
+         nullif(x->>'phone_tail', ''),
+         nullif(x->>'first_season', ''), nullif(x->>'last_season', ''),
+         coalesce((x->>'season_count')::int, jsonb_array_length(coalesce(x->'enrollments', '[]'::jsonb)))
+    from jsonb_array_elements(coalesce(p_payload->'students', '[]'::jsonb)) x
+   where coalesce(btrim(x->>'name'), '') <> '' and coalesce(x->>'key', '') <> ''
+  on conflict (person_key) do update
+     set name = excluded.name, grade = excluded.grade, region = excluded.region,
+         phone_tail = excluded.phone_tail, first_season = excluded.first_season,
+         last_season = excluded.last_season, season_count = excluded.season_count,
+         updated_at = now();
+
+  -- 시트에서 빠진 학생은 정리합니다(그 학생의 분반·출석 요약도 함께).
+  delete from public.goyeose_students s
+   where not exists (
+     select 1 from jsonb_array_elements(coalesce(p_payload->'students', '[]'::jsonb)) x
+      where x->>'key' = s.person_key);
+
+  select count(*) into n_students from public.goyeose_students;
+
+  insert into public.goyeose_enrollments
+    (student_id, season, class_name, stage, teacher_name, grade,
+     attend_total, attend_present, attend_absent, attend_note,
+     first_session, last_session, note)
+  select s.id, e->>'season', e->>'class_name', nullif(e->>'stage', ''), nullif(e->>'teacher_name', ''),
+         nullif(e->>'grade', ''), coalesce((e->>'attend_total')::int, 0),
+         coalesce((e->>'attend_present')::int, 0), coalesce((e->>'attend_absent')::int, 0),
+         coalesce((e->>'attend_note')::int, 0),
+         nullif(e->>'first_session', '')::date, nullif(e->>'last_session', '')::date, nullif(e->>'note', '')
+    from jsonb_array_elements(coalesce(p_payload->'students', '[]'::jsonb)) x
+    join public.goyeose_students s on s.person_key = x->>'key'
+    cross join lateral jsonb_array_elements(coalesce(x->'enrollments', '[]'::jsonb)) e
+   where coalesce(e->>'season', '') <> '' and coalesce(e->>'class_name', '') <> ''
+  on conflict (student_id, season, class_name) do nothing;
+  get diagnostics n_enr = row_count;
+
+  synced := to_char(now() at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI');
+  insert into public.goyeose_meta (key, value, updated_at) values ('last_sync', synced, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+  insert into public.goyeose_meta (key, value, updated_at)
+  values ('source_sheet', coalesce(p_payload->>'sheet_id', ''), now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+  insert into public.goyeose_meta (key, value, updated_at)
+  values ('sync_counts', json_build_object('students', n_students, 'enrollments', n_enr,
+                                           'books', n_books, 'seasons', n_seasons)::text, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+
+  return json_build_object('students', n_students, 'enrollments', n_enr,
+                           'books', n_books, 'seasons', n_seasons, 'last_sync', synced);
+end $$;
+
+
+-- ---------- 12. 반 목록에 고여세 시즌 함께 ----------
+create or replace function public.class_list(p_name text, p_code text)
+returns json language plpgsql security definer
+set search_path = public, extensions as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  return coalesce((
+    select json_agg(x order by x.created_at)
+    from (
+      select c.id, c.name, c.join_code, coalesce(c.description,'') as description,
+             coalesce(c.schedule,'') as schedule, c.created_at,
+             coalesce(c.is_goyeose, false) as is_goyeose,
+             coalesce(c.goyeose_season, '') as goyeose_season,
+             coalesce(to_json(c.visible_stages), '[]'::json) as visible_stages,
+             (select count(*) from public.students s where s.class_id = c.id) as student_count,
+             (select count(*) from public.writings w where w.class_id = c.id) as writing_count,
+             (select count(*) from public.quiz_sessions q where q.class_id = c.id) as quiz_count
+        from public.classes c
+       where c.teacher_id = t.id
+    ) x), '[]'::json);
+end $$;
+
+-- ---------- 11. 권한 ----------
+grant execute on function public.goyeose_seasons_list(text, text) to anon, authenticated;
+grant execute on function public.goyeose_status(text, text) to anon, authenticated;
+grant execute on function public.goyeose_history_list(text, text, text, text) to anon, authenticated;
+grant execute on function public.goyeose_student_find(text, text, text) to anon, authenticated;
+grant execute on function public.goyeose_student_detail(text, text, uuid) to anon, authenticated;
+grant execute on function public.goyeose_question_board(text, text, text, boolean, text) to anon, authenticated;
+grant execute on function public.goyeose_question_add(text, text, text, text, text, text, boolean, date, text) to anon, authenticated;
+grant execute on function public.goyeose_question_bulk_add(text, text, jsonb) to anon, authenticated;
+grant execute on function public.goyeose_question_to_class(text, text, text, uuid) to anon, authenticated;
+grant execute on function public.goyeose_class_set_season(text, text, uuid, text) to anon, authenticated;
+grant execute on function public.goyeose_import(text, text, jsonb) to anon, authenticated;
+
+
