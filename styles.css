@@ -1096,3 +1096,64 @@ body.fsw-lock{overflow:hidden}
   .gq-head{padding:10px 10px; gap:10px}
   .gq-qs{padding:4px 10px 10px}
 }
+
+/* ---------- 👩‍🎓 고여세 학생 이력 ---------- */
+.gh-row{
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; width:100%; text-align:left;
+  background:var(--paper); border:1px solid var(--line); border-radius:14px;
+  padding:11px 13px; cursor:pointer; font:inherit; color:var(--ink);
+  transition:border-color .15s, box-shadow .15s
+}
+.gh-row:hover{border-color:var(--gold-2); box-shadow:0 6px 16px rgba(27,42,74,.07)}
+.gh-name{display:flex; align-items:baseline; gap:6px; min-width:0; flex:1}
+.gh-name b{font-size:15.5px}
+.gh-tags{display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end}
+.gh-n{flex:none; font-size:12px; color:var(--muted)}
+.gh-timeline{display:flex; flex-direction:column; gap:10px}
+.gh-season{border:1px solid var(--line); border-radius:16px; background:var(--paper); overflow:hidden}
+.gh-season-head{
+  display:flex; align-items:center; gap:10px; padding:10px 13px;
+  background:linear-gradient(180deg,#F6F9F2,#FFFDF8); border-bottom:1px solid var(--line)
+}
+.gh-season-no{
+  flex:none; font-family:'Jua',sans-serif; font-size:13px; letter-spacing:.02em;
+  background:#E4EFE6; color:var(--green); border-radius:999px; padding:3px 10px
+}
+.gh-season-meta{display:flex; flex-direction:column; gap:1px; min-width:0; flex:1}
+.gh-season-meta b{font-size:14.5px}
+.gh-season-right{flex:none; text-align:right}
+.gh-books{
+  display:flex; gap:10px; overflow-x:auto; padding:12px 13px 4px; scrollbar-width:thin
+}
+.gh-book{
+  flex:none; width:74px; display:flex; flex-direction:column; gap:5px;
+  text-decoration:none; color:var(--ink)
+}
+.gh-cov{
+  width:74px; height:100px; border-radius:8px; overflow:hidden; background:var(--ivory-2);
+  display:grid; place-items:center; box-shadow:0 3px 9px rgba(27,42,74,.13)
+}
+.gh-cov img{width:100%; height:100%; object-fit:cover; display:block}
+.gh-cov .ph{font-size:20px}
+.gh-bt{font-size:11.5px; line-height:1.35; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden}
+.gh-qs{padding:2px 13px 10px; border-top:1px dashed var(--line); margin-top:8px; background:#FFFDF8}
+.tag.research{background:#FBE8E4; color:#A2402E; border:1px solid #F0C4BB; font-weight:700; letter-spacing:.01em}
+.gq-season{margin-bottom:16px}
+.gq-season-h{
+  font-size:14.5px; margin:0 0 7px; padding-bottom:4px; border-bottom:1px solid var(--line);
+  display:flex; align-items:baseline; gap:6px
+}
+.gq-season .gq-q{
+  background:var(--paper); border:1px solid var(--line); border-radius:14px;
+  padding:11px 13px; margin-bottom:8px
+}
+.gq-season .gq-q:last-child{margin-bottom:0}
+.goy-season-select{width:100%}
+@media (max-width:560px){
+  .gh-row{padding:10px 11px}
+  .gh-name b{font-size:15px}
+  .gh-tags{justify-content:flex-start}
+  .gh-book{width:66px}
+  .gh-cov{width:66px; height:90px}
+  .gq-season .gq-q{padding:10px 11px}
+}

@@ -895,7 +895,7 @@ async function viewTeacherHome() {
     <a class="card classcard" href="#/teacher/class/${c.id}?tab=notice">
       <div class="spread">
         <h3>${esc(c.name)}</h3>
-        <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? '🌿 고여세' : esc(c.schedule || '일정 미정')}</span>
+        <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? (c.goyeose_season ? `🌿 ${esc(c.goyeose_season)}` : '🌿 고여세') : esc(c.schedule || '일정 미정')}</span>
       </div>
       ${c.is_goyeose && (c.schedule || '').trim() ? `<p class="tiny muted" style="margin:-2px 0 4px">🕒 ${esc(c.schedule)}</p>` : ''}
       ${(c.description || '').trim() ? `<p class="small muted class-desc">${esc(c.description)}</p>` : ''}
@@ -943,11 +943,19 @@ async function viewTeacherHome() {
     const box = $('#th-list', $('#view'));
     if (!box) return;
     if (tab === 'goyeose') {
-      box.innerHTML = goy.length
+      const tools = `<div class="row wrap" style="gap:8px;margin:0 0 12px">
+          <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
+          <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 전체 질문</button>
+        </div>`;
+      box.innerHTML = tools + (goy.length
         ? `<p class="small muted" style="margin:0 0 12px">🌿 고여세 독서모임 반들이에요. 고여세 반끼리는 선생님 질문을 책별로 모아 보고, 다른 시즌 질문을 이 반에 담아 쓸 수 있어요.</p>
            <div class="grid c2">${goy.map(classCard).join('')}</div>`
         : `<div class="card empty"><span class="ico">🌿</span>아직 고여세 그룹으로 지정한 반이 없어요.<br>
-             <span class="small muted">반을 열고 <b>반 정보 수정</b>에서 <b>고여세 그룹 반으로 지정</b>을 켜면 여기에 모입니다.</span></div>`;
+             <span class="small muted">반을 열고 <b>반 정보 수정</b>에서 <b>고여세 그룹 반으로 지정</b>을 켜면 여기에 모입니다. 통합관리 시트의 학생 이력은 위 <b>고여세 학생 이력</b>에서 볼 수 있어요.</span></div>`);
+      const hBtn = $('#goy-history', box);
+      if (hBtn) hBtn.addEventListener('click', () => openGoyeoseStudentHistory());
+      const qBtn = $('#goy-questions', box);
+      if (qBtn) qBtn.addEventListener('click', () => openGoyeoseQuestions({}));
     } else {
       box.innerHTML = mine.length
         ? `<div class="grid c2">${mine.map(classCard).join('')}</div>`
@@ -1492,7 +1500,11 @@ function openNewClass(goyeose) {
       <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:0 0 10px">
         <label class="checkline"><input type="checkbox" name="goyeose" ${asGoyeose ? 'checked' : ''}>
           <span>🌿 고여세 그룹 반으로 지정</span></label>
-        <p class="tiny muted" style="margin:2px 0 0">고여세 독서모임 반은 [고여세 독서모임]에 따로 모이고, 다른 고여세 반의 선생님 질문을 책별로 모아 볼 수 있어요. 나중에 반 정보 수정에서 바꿀 수 있습니다.</p>
+        <p class="tiny muted" style="margin:2px 0 0">고여세 독서모임 반은 [고여세 독서모임]에 따로 모이고, 다른 고여세 반의 선생님 질문을 시즌별로 모아 볼 수 있어요. 나중에 반 정보 수정에서 바꿀 수 있습니다.</p>
+        <label class="field" style="margin:8px 0 0"><span>고여세 시즌</span>
+          <select name="season" class="goy-season-select"></select>
+          <span class="tiny muted">이 반이 어느 시즌 반인지 정하면 질문이 그 시즌으로 묶입니다.</span>
+        </label>
       </div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn ghost" data-close>취소</button>
@@ -1500,6 +1512,7 @@ function openNewClass(goyeose) {
       </div>
     </form>`, {
     onMount(wrap, close) {
+      fillGoyeoseSeasonSelect($('[name=season]', wrap));
       $('#newclass', wrap).addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -1512,6 +1525,10 @@ function openNewClass(goyeose) {
             p_description: f.description.value.trim(),
             p_is_goyeose: !!f.goyeose.checked,
           }));
+          if (f.goyeose.checked && f.season.value) {
+            try { await rpc('goyeose_class_set_season', targs({ p_class_id: r.id, p_season: f.season.value })); }
+            catch (e3) { /* 시즌은 나중에 반 정보 수정에서 정할 수 있어요 */ }
+          }
           close();
           toast(`반을 만들었어요 · 코드 ${r.join_code}`);
           location.hash = `#/teacher/class/${r.id}?tab=notice`;
@@ -1621,12 +1638,17 @@ async function openClassEdit(cls) {
       <label class="checkline"><input type="checkbox" id="ce-goyeose" ${cls.is_goyeose ? 'checked' : ''}>
         <span>🌿 고여세 그룹 반으로 지정</span></label>
       <p class="tiny muted" style="margin:2px 0 0">켜면 교사 메인의 <b>[고여세 독서모임]</b>에 모이고, 고여세 반끼리 선생님 질문을 책별로 모아 볼 수 있어요. 반 코드·학생 화면은 그대로입니다.</p>
+      <label class="field" style="margin:8px 0 0"><span>고여세 시즌</span>
+        <select id="ce-season" class="goy-season-select"></select>
+        <span class="tiny muted">이 반의 질문이 어느 시즌으로 묶일지 정합니다.</span>
+      </label>
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
     </div>`, {
     onMount(wrap, close) {
+      fillGoyeoseSeasonSelect($('#ce-season', wrap), cls.goyeose_season || '');
       const chips = $$('#ce-stages .chip', wrap);
       const sync = () => {
         const all = $('[data-all]', wrap);
@@ -1656,12 +1678,19 @@ async function openClassEdit(cls) {
             p_visible_stages: chosen,
             p_is_goyeose: !!$('#ce-goyeose', wrap).checked,
           }));
+          const season = $('#ce-season', wrap).value;
+          if (r.is_goyeose && season !== (cls.goyeose_season || '')) {
+            try {
+              await rpc('goyeose_class_set_season', targs({ p_class_id: cls.id, p_season: season }));
+            } catch (e3) { toast('시즌은 저장하지 못했어요: ' + e3.message, 'err'); }
+          }
           if (store.classes) {
             const c = store.classes.find((x) => x.id === cls.id);
             if (c) {
               c.name = r.name; c.schedule = r.schedule; c.description = r.description;
               c.visible_stages = r.visible_stages || [];
               c.is_goyeose = !!r.is_goyeose;
+              c.goyeose_season = r.is_goyeose ? season : '';
             }
           }
           close(); toast('반 정보를 저장했어요'); render();
@@ -2822,121 +2851,393 @@ async function classBooks(body, cls) {
 }
 
 /* ============================================================
-   🌿 고여세 전체 질문 — 고여세 반끼리 책별로 모아 보기
+   👩‍🎓 고여세 학생 이력 — 시즌 참여 · 읽은 책 · 질문
+   · 통합관리 시트(goyeose_sync.py)에서 옮긴 학생·시즌·도서를 봅니다.
+   · 동명이인은 학부모 연락처 뒤 4자리로 구분해 보여 줍니다.
+   ============================================================ */
+let goySeasonsCache = null;
+async function goySeasons() {
+  if (goySeasonsCache) return goySeasonsCache;
+  try { goySeasonsCache = (await rpc('goyeose_seasons_list', targs(), 20000)) || []; } catch (e) { goySeasonsCache = []; }
+  return goySeasonsCache;
+}
+async function fillGoyeoseSeasonSelect(sel, current) {
+  if (!sel) return;
+  const list = await goySeasons();
+  sel.innerHTML = `<option value="">시즌 선택 안 함</option>` + list.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0))
+    .map((x) => `<option value="${esc(x.season)}"${x.season === current ? ' selected' : ''}>${esc(x.season)}${x.term ? ` · ${esc(x.term)}` : ''}</option>`).join('');
+  if (current) sel.value = current;
+}
+function goySeasonLabel(seasons, name) {
+  const s = (seasons || []).find((x) => x.season === name);
+  return s && s.term ? `${name} · ${s.term}` : (name || '시즌 미지정');
+}
+function goyNameCounts(list) {
+  const n = {};
+  (list || []).forEach((s) => { n[s.name] = (n[s.name] || 0) + 1; });
+  return n;
+}
+function goyWho(s, counts) {
+  const bits = [s.grade, s.region].filter(Boolean);
+  let tx = bits.join(' · ');
+  if (counts && counts[s.name] > 1 && s.phone_tail) tx = (tx ? tx + ' · ' : '') + s.phone_tail;
+  return tx;
+}
+function goySeasonTag(se) {
+  return `<span class="tag green">${esc(se.season || '시즌 미지정')}</span>`;
+}
+function goyAttendLine(e) {
+  if (!e || !Number(e.total)) return '<span class="tiny muted">출석 기록 없음</span>';
+  return `<span class="tiny">출석 <b>${e.present}</b>/${e.total}${e.absent ? ` · 결석 ${e.absent}` : ''}</span>`;
+}
+
+/* 학생 한 명 상세 (모달 안쪽 내용) */
+function goyStudentDetailHtml(d, opt) {
+  const s = d.student || {};
+  const o = opt || {};
+  const enr = (d.enrollments || []).slice().sort((a, b) => (b.season_seq || 0) - (a.season_seq || 0));
+  const questions = d.questions || [];
+  const qBySeason = {};
+  questions.forEach((q) => {
+    const k = q.season || '';
+    (qBySeason[k] = qBySeason[k] || []).push(q);
+  });
+  const qHtml = (list) => (list || []).map((q) => `
+    <div class="gq-q">
+      <div class="gq-meta">
+        ${q.season ? goySeasonTag({ season: q.season }) : ''}
+        ${q.book_title ? `<span>📖 ${esc(q.book_title)}</span>` : ''}
+        ${q.session_date ? `<span>${fmtDate(q.session_date)}</span>` : ''}
+        ${q.is_research ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
+        ${q.source === 'cafe' ? '<span class="tag">카페</span>' : ''}
+      </div>
+      <div class="gq-text">${nl2br(q.content || '')}</div>
+    </div>`).join('');
+  const seasonBlocks = enr.map((e) => {
+    const books = e.books || [];
+    return `<div class="gh-season">
+      <div class="gh-season-head">
+        <span class="gh-season-no">${esc(e.season || '')}</span>
+        <div class="gh-season-meta">
+          <b>${esc(e.class_name || '')}</b>
+          <span class="tiny muted">${esc(e.term || '')}${e.teacher_name ? ` · ${esc(e.teacher_name)} 선생님` : ''}${e.grade ? ` · ${esc(e.grade)}` : ''}</span>
+        </div>
+        <div class="gh-season-right">${goyAttendLine(e)}</div>
+      </div>
+      ${books.length ? `<div class="gh-books">${books.map((b) => `
+        <${b.link ? `a href="${esc(b.link)}" target="_blank" rel="noopener"` : 'span'} class="gh-book">
+          <span class="gh-cov">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
+          <span class="gh-bt">${esc(b.title)}</span>
+        </${b.link ? 'a' : 'span'}>`).join('')}</div>`
+      : '<p class="tiny muted" style="margin:4px 0 0">이 시즌의 선정도서가 아직 없어요.</p>'}
+      ${(qBySeason[e.season] || []).length ? `<div class="gh-qs">${qHtml(qBySeason[e.season])}</div>` : ''}
+    </div>`;
+  }).join('');
+  const orphanQ = questions.filter((q) => !q.season || !enr.some((e) => e.season === q.season));
+  return `
+    <div class="spread wrap" style="gap:8px;align-items:center">
+      <div class="row" style="gap:8px;align-items:center">
+        ${o.back ? '<button type="button" class="btn sm ghost" id="gh-back">← 목록</button>' : ''}
+        <h2 style="margin:0">🌿 ${esc(s.name || '')}</h2>
+      </div>
+      <button class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <div class="row wrap" style="gap:6px;margin:6px 0 12px">
+      ${s.grade ? `<span class="tag navy">${esc(s.grade)}</span>` : ''}
+      ${s.region ? `<span class="tag">${esc(s.region)}</span>` : ''}
+      ${o.showTail && s.phone_tail ? `<span class="tag gold">연락처 ${esc(s.phone_tail)}</span>` : ''}
+      <span class="tag green">참여 ${enr.length}시즌</span>
+      ${s.first_season ? `<span class="tiny muted">${esc(s.first_season)} ~ ${esc(s.last_season || s.first_season)}</span>` : ''}
+    </div>
+    ${enr.length ? `<div class="gh-timeline">${seasonBlocks}</div>` : '<div class="card empty">참여 기록이 없어요.</div>'}
+    ${orphanQ.length ? `<h3 style="margin:16px 0 6px">📝 질문 (시즌 밖)</h3><div class="card">${qHtml(orphanQ)}</div>` : ''}
+    ${!questions.length ? '<p class="tiny muted" style="margin-top:12px">아직 이 학생의 질문이 없어요. 고여세 질문은 <b>📚 고여세 전체 질문</b>에서 시즌별로 모입니다.</p>' : ''}`;
+}
+
+/* 이름으로 고여세 학생 찾기 → 한 명이면 상세, 여럿이면 고르기 */
+async function openGoyeoseStudentByName(name, opts) {
+  const nm = String(name || '').trim();
+  if (!nm) return;
+  const o = opts || {};
+  let list = [];
+  try { list = (await rpc('goyeose_student_find', targs({ p_student: nm }), 15000)) || []; }
+  catch (e) { toast(e.message, 'err'); return; }
+  if (!list.length) {
+    modal(`
+      <h2 style="margin-bottom:4px">🌿 고여세 이력</h2>
+      <p class="small muted" style="margin:0 0 8px"><b>${esc(nm)}</b> 이름으로 된 고여세 이력을 찾지 못했어요.</p>
+      <p class="tiny muted" style="margin:0">고여세 통합관리 시트에 없는 이름이거나, 시트에 다른 이름으로 들어 있어요. 전체 명단에서 직접 찾아볼 수 있어요.</p>
+      <div class="row" style="justify-content:flex-end;margin-top:14px">
+        <button class="btn ghost" data-close>닫기</button>
+        <button class="btn primary" id="gh-open-all">👩‍🎓 전체 명단에서 찾기</button>
+      </div>`, {
+      sheetClass: 'sheet-goyeose',
+      onMount(wrap, close) {
+        $('#gh-open-all', wrap).addEventListener('click', () => { close(); openGoyeoseStudentHistory({ q: nm }); });
+      },
+    });
+    return;
+  }
+  if (list.length === 1) { openGoyeoseStudentDetail(list[0].id, { showTail: false }); return; }
+  modal(`
+    <h2 style="margin-bottom:4px">🌿 ${esc(nm)} — 같은 이름 ${list.length}명</h2>
+    <p class="small muted" style="margin:0 0 10px">학부모 연락처 뒤 4자리로 구분해 주세요. 볼 학생을 골라 주세요.</p>
+    <div class="stack" style="gap:8px">
+      ${list.map((s) => `<button type="button" class="gh-row" data-gh-id="${esc(s.id)}">
+        <span class="gh-name"><b>${esc(s.name)}</b>
+          <span class="tiny muted">${esc([s.grade, s.region].filter(Boolean).join(' · '))}${s.phone_tail ? ` · ${esc(s.phone_tail)}` : ''}</span></span>
+        <span class="gh-n">${s.season_count}시즌 · ${esc(s.first_season || '')}~${esc(s.last_season || '')}</span>
+      </button>`).join('')}
+    </div>`, {
+    sheetClass: 'sheet-goyeose',
+    onMount(wrap, close) {
+      $$('[data-gh-id]', wrap).forEach((b) => b.addEventListener('click', () => {
+        close();
+        openGoyeoseStudentDetail(b.dataset.ghId, { showTail: true });
+      }));
+    },
+  });
+}
+
+/* 학생 한 명 상세 모달 */
+async function openGoyeoseStudentDetail(id, opts) {
+  const o = opts || {};
+  let d;
+  try { d = await rpc('goyeose_student_detail', targs({ p_student_id: id }), 20000); }
+  catch (e) { toast(e.message, 'err'); return; }
+  modal(goyStudentDetailHtml(d, o), { sheetClass: 'sheet-goyeose' });
+}
+
+/* 👩‍🎓 고여세 학생 이력 — 전체 명단 (시즌 필터 · 이름 찾기) */
+async function openGoyeoseStudentHistory(opts) {
+  const o = opts || {};
+  let season = o.season || '전체';
+  let q = o.q || '';
+  let all = [];
+  let status = null;
+  let seasons = [];
+  modal(`
+    <div class="spread wrap" style="gap:8px">
+      <h2 style="margin:0">👩‍🎓 고여세 학생 이력</h2>
+      <button class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <p class="small muted" style="margin:4px 0 8px">고여세 학생마다 <b>어느 시즌에 참여했고 어떤 책을 읽었는지</b> 한눈에 봅니다. 시트에 있는 학부모 연락처는 뒤 4자리만, 그것도 이름이 겹치는 학생에게만 보여 줍니다.</p>
+    <div id="gh-sync" class="tiny muted" style="margin-bottom:8px"></div>
+    <div class="searchbox"><input id="gh-q" placeholder="학생 이름으로 찾기" value="${esc(q)}"></div>
+    <div class="chips" id="gh-seasons" style="margin:10px 0"></div>
+    <div id="gh-body"><div class="empty">불러오는 중…</div></div>`, {
+    sheetClass: 'sheet-goyeose',
+    onMount(wrap, close) {
+      const body = $('#gh-body', wrap);
+      const chipBox = $('#gh-seasons', wrap);
+
+      const drawChips = () => {
+        const list = [{ season: '전체' }].concat(seasons.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)));
+        chipBox.innerHTML = list.map((s) => `<button type="button" class="chip ${season === s.season ? 'on' : ''}" data-se="${esc(s.season)}">${s.season === '전체' ? '전체 시즌' : esc(s.season)}</button>`).join('');
+        $$('[data-se]', chipBox).forEach((b) => b.addEventListener('click', () => {
+          season = b.dataset.se;
+          drawChips(); draw();
+        }));
+      };
+
+      const draw = () => {
+        const nq = String(q || '').replace(/\s+/g, '').toLowerCase();
+        const counts = goyNameCounts(all);
+        const list = all.filter((s) => {
+          if (season !== '전체' && !(s.seasons || []).some((x) => x.season === season)) return false;
+          if (!nq) return true;
+          return String(s.name || '').replace(/\s+/g, '').toLowerCase().includes(nq);
+        });
+        if (!all.length) {
+          body.innerHTML = '<div class="card empty"><span class="ico">🌿</span>아직 고여세 학생 자료가 없어요.<br><span class="small muted">통합관리 시트를 <b>goyeose_sync.py</b>로 한 번 동기화하면 여기 채워집니다.</span></div>';
+          return;
+        }
+        if (!list.length) {
+          body.innerHTML = '<div class="card empty">찾는 학생이 없어요. 다른 이름이나 시즌으로 찾아보세요.</div>';
+          return;
+        }
+        body.innerHTML = `
+          <p class="tiny muted" style="margin:0 0 8px">학생 ${list.length}명${season !== '전체' ? ` · ${esc(season)} 참여` : ''}</p>
+          <div class="stack" style="gap:8px">
+            ${list.map((s) => {
+              const tags = (s.seasons || []).slice().sort((a, b) => (b.season_seq || 0) - (a.season_seq || 0))
+                .map((x) => `<span class="tag green">${esc(x.season)} ${esc(x.class_name || '')}</span>`).join('');
+              const who = goyWho(s, counts);
+              return `<button type="button" class="gh-row" data-gh-id="${esc(s.id)}" data-gh-name="${esc(s.name)}">
+                <span class="gh-name"><b>${esc(s.name)}</b>${who ? ` <span class="tiny muted">${esc(who)}</span>` : ''}</span>
+                <span class="gh-tags">${tags}</span>
+              </button>`;
+            }).join('')}
+          </div>`;
+        $$('[data-gh-id]', body).forEach((b) => b.addEventListener('click', () => {
+          openGoyeoseStudentDetail(b.dataset.ghId, { showTail: (goyNameCounts(all)[b.dataset.ghName] || 0) > 1 });
+        }));
+      };
+
+      const load = async () => {
+        try {
+          const [list, st, ss] = await Promise.all([
+            rpc('goyeose_history_list', targs(), 30000),
+            rpc('goyeose_status', targs(), 20000).catch(() => null),
+            goySeasons(),
+          ]);
+          all = list || [];
+          status = st;
+          seasons = ss || (st && st.seasons) || [];
+        } catch (e) {
+          body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
+          return;
+        }
+        const sync = $('#gh-sync', wrap);
+        if (sync) {
+          sync.innerHTML = status && status.last_sync
+            ? `🔄 통합관리 시트 동기화 <b>${esc(status.last_sync)}</b> · 학생 ${status.students}명 · 분반 ${status.enrollments}건 · 선정도서 ${status.books}권`
+            : '🔄 아직 시트를 동기화하지 않았어요.';
+        }
+        drawChips();
+        draw();
+      };
+
+      $('#gh-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
+      load();
+    },
+  });
+}
+
+/* ============================================================
+   📚 고여세 전체 질문 — 시즌별 · 작성자 · <연구질문>
+   · 앱의 고여세 반에 남긴 질문(writings)과
+     카페에서 옮긴 질문 아카이브(goyeose_questions)를 함께 보여 줍니다.
    · opts.classId  : 지금 보고 있는 고여세 반 (있으면 '이 반에 담기' 가능)
    · opts.className: 그 반 이름
-   · opts.bookId   : 책 하나만 볼 때
-   고여세 반의 '교사 질문'을 시즌이 바뀌어도 계속 쌓아 보여 줍니다.
+   · opts.season   : 처음 열 때의 시즌 (예: '시즌8')
    ============================================================ */
 async function openGoyeoseQuestions(opts) {
   const o = opts || {};
-  let data = [];
+  let season = o.season || '전체';
+  let researchOnly = false;
   let q = '';
-  const open = new Set();
+  let items = [];
+  let seasons = [];
+  let lastSync = '';
 
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
       <h2 style="margin:0">📚 고여세 전체 질문</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
-    <p class="small muted" style="margin:4px 0 10px">고여세 독서모임 반들에서 <b>책별로</b> 모은 선생님 질문이에요. 새 시즌에 반을 새로 열어도 계속 쌓입니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
-    <div class="searchbox" style="margin-bottom:10px"><input id="gq-q" placeholder="책 제목·질문 내용으로 찾기"></div>
+    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별</b>로 모았어요. 리딩존 연구질문은 <b>&lt;연구질문&gt;</b> 표시로 구분됩니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
+    <div class="searchbox" style="margin-bottom:8px"><input id="gq-q" placeholder="책 제목·작성자·질문 내용으로 찾기"></div>
+    <div class="chips" id="gq-seasons" style="margin-bottom:8px"></div>
+    <div class="row wrap" style="margin-bottom:10px">
+      <button type="button" class="chip" id="gq-research">&lt;연구질문&gt;만 보기</button>
+      <span class="tiny muted" id="gq-sync" style="margin-left:auto"></span>
+    </div>
     <div id="gq-body"><div class="empty">불러오는 중…</div></div>`, {
     sheetClass: 'sheet-goyeose',
     onMount(wrap, close) {
       const body = $('#gq-body', wrap);
+      const chipBox = $('#gq-seasons', wrap);
+      const rBtn = $('#gq-research', wrap);
 
-      const load = async () => {
-        body.innerHTML = '<div class="empty">불러오는 중…</div>';
-        try {
-          data = await rpc('goyeose_questions', targs(o.bookId ? { p_book_id: o.bookId } : {}), 20000) || [];
-        } catch (e) {
-          body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
-          return false;
-        }
-        draw();
-        return true;
+      const drawChips = () => {
+        const list = [{ season: '전체' }].concat(seasons.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)));
+        chipBox.innerHTML = list.map((s) => `<button type="button" class="chip ${season === s.season ? 'on' : ''}" data-se="${esc(s.season)}">${s.season === '전체' ? '전체 시즌' : esc(s.season)}</button>`).join('');
+        $$('[data-se]', chipBox).forEach((b) => b.addEventListener('click', () => {
+          season = b.dataset.se;
+          drawChips(); draw();
+        }));
+        rBtn.classList.toggle('on', researchOnly);
       };
 
       const draw = () => {
         const nq = String(q || '').replace(/\s+/g, '').toLowerCase();
-        const books = data.filter((b) => {
+        const list = items.filter((x) => {
+          if (season !== '전체' && (x.season || '') !== season) return false;
+          if (researchOnly && !x.is_research) return false;
           if (!nq) return true;
-          if (String(b.book_title || '').replace(/\s+/g, '').toLowerCase().includes(nq)) return true;
-          return (b.questions || []).some((x) => String(x.content || '').replace(/\s+/g, '').toLowerCase().includes(nq));
+          return [x.content, x.book_title, x.author_name]
+            .some((v) => String(v || '').replace(/\s+/g, '').toLowerCase().includes(nq));
         });
-        const total = books.reduce((n, b) => n + (Number(b.count) || 0), 0);
-        if (!books.length) {
-          body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${data.length
-            ? '찾는 질문이 없어요. 다른 말로 찾아보세요.'
-            : (o.bookId
-              ? '이 책으로는 고여세 반의 교사 질문이 아직 없어요.<br><span class="small muted">다른 책은 위의 찾기 칸을 비우고 다시 열어 보세요.</span>'
-              : '아직 고여세 반의 교사 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 작성자를 <b>교사 질문</b>으로 남기면 여기에 책별로 모입니다.</span>')}</div>`;
+        if (!list.length) {
+          body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${items.length
+            ? '찾는 질문이 없어요. 다른 시즌이나 말로 찾아보세요.'
+            : '아직 고여세 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 질문을 남기거나, 카페 질문을 옮기면 여기에 시즌별로 모입니다.</span>'}</div>`;
           return;
         }
+        const bySeason = {};
+        list.forEach((x) => { const k = x.season || ''; (bySeason[k] = bySeason[k] || []).push(x); });
+        const keys = Object.keys(bySeason).sort((a, b) => {
+          const sa = (seasons.find((s) => s.season === a) || {}).seq || 0;
+          const sb = (seasons.find((s) => s.season === b) || {}).seq || 0;
+          return sb - sa || String(a).localeCompare(String(b), 'ko');
+        });
+        const researchN = list.filter((x) => x.is_research).length;
         body.innerHTML = `
-          <p class="tiny muted" style="margin:0 0 8px">책 ${books.length}권 · 질문 ${total}개</p>
-          <div class="stack gq-list">
-            ${books.map((b) => {
-              const key = String(b.book_id || b.book_title || '');
-              const isOpen = open.has(key) || books.length === 1;
-              const from = b.first_date ? String(b.first_date).slice(0, 10) : (b.questions[0] && String(b.questions[0].created_at || '').slice(0, 10));
-              const to = b.last_date ? String(b.last_date).slice(0, 10) : '';
-              return `<div class="gq-book${isOpen ? ' open' : ''}" data-gq-book="${esc(key)}">
-                <button type="button" class="gq-head" data-gq-toggle="${esc(key)}">
-                  <span class="gq-cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
-                  <span class="gq-title">
-                    <b>${esc(b.book_title || '책 미지정')}</b>
-                    <span class="tiny muted">${from ? fmtDate(from) : ''}${to && to !== from ? ' ~ ' + fmtDate(to) : ''}${(b.questions || []).length && new Set((b.questions || []).map((x) => x.class_name)).size > 1 ? ` · ${new Set((b.questions || []).map((x) => x.class_name)).size}개 반` : ''}</span>
-                  </span>
-                  <span class="gq-n">${b.count}개 ${isOpen ? '⌃' : '⌄'}</span>
-                </button>
-                <div class="gq-qs${isOpen ? '' : ' hide'}">
-                  ${(b.questions || []).map((x) => `
-                    <div class="gq-q">
-                      <div class="gq-meta">
-                        <span class="tag ${String(x.class_id) === String(o.classId || '') ? 'gold' : ''}">${esc(x.class_name || '')}</span>
-                        ${fmtDate(x.session_date || x.created_at)}
-                        ${x.page ? ` · ${esc(x.page)}` : ''}
-                        ${x.round ? ` · ${esc(x.round)}` : ''}
-                      </div>
-                      <div class="gq-text">${nl2br(x.content || '')}</div>
-                      ${o.classId && String(x.class_id) !== String(o.classId)
-                        ? `<div class="row" style="justify-content:flex-end;margin-top:4px"><button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}">＋ 이 반에 담기</button></div>`
-                        : ''}
-                    </div>`).join('')}
-                </div>
-              </div>`;
-            }).join('')}
-          </div>`;
+          <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개${researchN ? ` · &lt;연구질문&gt; ${researchN}개` : ''} · 시즌 ${keys.length}개</p>
+          ${keys.map((k) => `
+            <div class="gq-season">
+              <h3 class="gq-season-h">${k ? esc(goySeasonLabel(seasons, k)) : '시즌 미지정'} <span class="tiny muted">${bySeason[k].length}개</span></h3>
+              <div class="stack gq-list">${bySeason[k].map((x) => `
+                <div class="gq-q">
+                  <div class="gq-meta">
+                    ${x.is_research ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
+                    <b>${esc(x.author_name || '이름 없음')}</b>
+                    ${x.kind && x.kind !== '질문' && !x.is_research ? `<span class="tag">${esc(x.kind)}</span>` : ''}
+                    ${x.book_title ? `<span>📖 ${esc(x.book_title)}</span>` : '<span class="muted">책 미지정</span>'}
+                    ${x.session_date ? `<span>${fmtDate(x.session_date)}</span>` : ''}
+                    ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : '')}
+                  </div>
+                  <div class="gq-text">${nl2br(x.content || '')}</div>
+                  ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
+                    ? `<div class="row" style="justify-content:flex-end;margin-top:4px"><button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}" data-gq-src="${esc(x.source)}">＋ 이 반에 담기</button></div>`
+                    : ''}
+                </div>`).join('')}</div>
+            </div>`).join('')}`;
 
-        $$('[data-gq-toggle]', body).forEach((btn) => btn.addEventListener('click', () => {
-          const key = btn.dataset.gqToggle;
-          if (open.has(key)) open.delete(key); else open.add(key);
-          draw();
-        }));
         $$('[data-gq-copy]', body).forEach((btn) => btn.addEventListener('click', async () => {
           busy(btn, true);
           try {
-            const r = await rpc('goyeose_question_copy', targs({
-              p_writing_id: btn.dataset.gqCopy, p_class_id: o.classId,
-            }));
+            const fn = btn.dataset.gqSrc === 'cafe' ? 'goyeose_question_to_class' : 'goyeose_question_copy';
+            const args = btn.dataset.gqSrc === 'cafe'
+              ? targs({ p_question_id: btn.dataset.gqCopy, p_class_id: o.classId })
+              : targs({ p_writing_id: btn.dataset.gqCopy, p_class_id: o.classId });
+            const r = await rpc(fn, args);
             if (r && r.copied) {
               toast(`${r.class_name || '이 반'}에 담았어요 · 질문·글에서 볼 수 있어요`);
-              try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 화면 갱신은 다음에 */ }
-              await load();
+              try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 다음 화면 갱신 */ }
             } else {
               toast((r && r.reason) || '이미 담겨 있어요');
-              busy(btn, false);
             }
-          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+          } catch (e) { toast(e.message, 'err'); }
+          busy(btn, false);
         }));
       };
 
-      $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
+      const load = async () => {
+        body.innerHTML = '<div class="empty">불러오는 중…</div>';
+        try {
+          const [res, ss] = await Promise.all([
+            rpc('goyeose_question_board', targs(), 30000),
+            goySeasons(),
+          ]);
+          items = (res && res.items) || [];
+          seasons = (res && res.seasons) || ss || [];
+          lastSync = (res && res.status && res.status.last_sync) || '';
+        } catch (e) {
+          body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
+          return;
+        }
+        const sy = $('#gq-sync', wrap);
+        if (sy) sy.textContent = lastSync ? `시트 동기화 ${lastSync}` : '';
+        drawChips();
+        draw();
+      };
 
+      $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
+      rBtn.addEventListener('click', () => { researchOnly = !researchOnly; drawChips(); draw(); });
       load();
-    }
+    },
   });
   return m;
 }
@@ -3474,7 +3775,7 @@ async function classRoster(body, cls) {
           <tr><td><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a></td>
           <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
           <td>${r.writing_count}편</td>
-          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
+          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 시즌 이력 보기">🌿 고여세</button><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
         </tbody></table></div>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
       <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
@@ -3490,6 +3791,9 @@ async function classRoster(body, cls) {
       toast('추가했어요'); render();
     } catch (err) { toast(err.message, 'err'); }
   });
+  $$('[data-goy-name]', body).forEach((b) => b.addEventListener('click', () => {
+    openGoyeoseStudentByName(b.dataset.goyName);
+  }));
   $$('[data-ren]', body).forEach((b) => b.addEventListener('click', () => {
     modal(`
       <h2 style="margin-bottom:2px">학생 이름 수정</h2>
