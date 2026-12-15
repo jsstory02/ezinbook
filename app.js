@@ -2222,6 +2222,10 @@ async function classNotices(body, cls) {
   let newFiles = [];      // 아직 스토리지에 올리지 않은 새 사진 파일
   let blobUrls = [];      // 미리보기용 임시 주소(지울 때 정리)
 
+  /* 불러오는 사이 다른 탭으로 옮겨 갔으면 그리지 않습니다.
+     (탭을 빨리 바꿀 때 화면에 없는 요소를 잡아 오류가 났습니다) */
+  if (!body.isConnected) return;
+
   body.innerHTML = `
     <div class="card notice-form">
       <div class="spread" style="margin-bottom:2px">
@@ -2467,6 +2471,9 @@ async function classJournals(body, cls) {
     return;
   }
   let editing = null;   // 수정 중인 수업일지(없으면 새로 쓰기)
+
+  /* 불러오는 사이 다른 탭으로 옮겨 갔으면 그리지 않습니다. */
+  if (!body.isConnected) return;
 
   const bookOpts = books.map((b) => {
     const val = b.book_id ? `id:${b.book_id}` : `title:${b.title}`;
