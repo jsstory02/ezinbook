@@ -1379,8 +1379,7 @@ function buildNotionMarkdown(backup) {
       out.push('');
       (part.journals || []).forEach((j) => {
         const head = [String(j.lesson_date || '').slice(0, 10), j.book_title || ''].filter(Boolean).join(' · ');
-        out.push(`- **${j.title || head || '수업일지'}** (${head || ''})`);
-        if ((j.title || '').trim() && head) out.push(`  - ${head}`);
+        out.push(`- **${j.title || head || '수업일지'}**${(j.title || '').trim() && head ? ` (${head})` : ''}`);
         String(j.content || '').split(/\r?\n/).filter((line) => line.trim())
           .forEach((line) => out.push(`  ${line}`));
       });
