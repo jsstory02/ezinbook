@@ -4672,3 +4672,139 @@ grant execute on function public.goyeose_class_set_season(text, text, uuid, text
 grant execute on function public.goyeose_import(text, text, jsonb) to anon, authenticated;
 
 
+
+
+-- ============================================================
+--  인문고전 북클럽 · 2026-12-15
+--  📝 반별 교사 수업일지 (class_journals)
+--   · 담당 선생님만 쓰고 보고 고칠 수 있습니다 (학생 화면에는 없음)
+--   · 교사: teacher_journal_list / teacher_journal_save / teacher_journal_delete
+--   · 학생용 RPC에는 어떤 것도 넣지 않습니다.
+-- ============================================================
+
+create table if not exists public.class_journals (
+  id          uuid primary key default gen_random_uuid(),
+  class_id    uuid not null references public.classes(id) on delete cascade,
+  teacher_id  uuid references public.teachers(id) on delete set null,
+  lesson_date date not null default current_date,
+  book_id     uuid references public.books(id) on delete set null,
+  book_title  text not null default '',
+  title       text not null default '',
+  content     text not null default '',
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists class_journals_class_idx
+  on public.class_journals (class_id, lesson_date desc, created_at desc);
+
+alter table public.class_journals enable row level security;
+revoke all on public.class_journals from anon, authenticated;
+
+-- ---------- 목록 (최신 수업날짜 먼저) ----------
+create or replace function public.teacher_journal_list(p_name text, p_code text, p_class_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes c where c.id = p_class_id and c.teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  return coalesce((
+    select json_agg(json_build_object(
+      'id', j.id, 'lesson_date', j.lesson_date, 'book_id', j.book_id,
+      'book_title', coalesce(nullif(j.book_title, ''), b.title, ''),
+      'title', j.title, 'content', j.content,
+      'created_at', j.created_at, 'updated_at', j.updated_at
+    ) order by j.lesson_date desc, j.created_at desc)
+    from public.class_journals j
+    left join public.books b on b.id = j.book_id
+   where j.class_id = p_class_id), '[]'::json);
+end $$;
+
+grant execute on function public.teacher_journal_list(text, text, uuid) to anon, authenticated;
+
+-- ---------- 저장 / 수정 ----------
+create or replace function public.teacher_journal_save(
+  p_name text, p_code text, p_class_id uuid,
+  p_journal_id uuid default null, p_lesson_date date default null,
+  p_book_id uuid default null, p_book_title text default '',
+  p_title text default '', p_content text default '')
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; j public.class_journals;
+  btitle text; d date;
+begin
+  t := public.t_check(p_name, p_code);
+  if not exists (select 1 from public.classes c where c.id = p_class_id and c.teacher_id = t.id) then
+    raise exception '반을 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  if btrim(coalesce(p_title, '')) = '' and btrim(coalesce(p_content, '')) = '' then
+    raise exception '수업일지 내용을 적어 주세요.' using errcode = 'P0001';
+  end if;
+
+  d := coalesce(p_lesson_date, current_date);
+
+  btitle := btrim(coalesce(p_book_title, ''));
+  if p_book_id is not null then
+    select b.title into btitle from public.books b where b.id = p_book_id;
+    if btitle is null then
+      raise exception '책을 찾을 수 없습니다.' using errcode = 'P0001';
+    end if;
+  end if;
+
+  if p_journal_id is null then
+    insert into public.class_journals
+      (class_id, teacher_id, lesson_date, book_id, book_title, title, content)
+    values (p_class_id, t.id, d, p_book_id, btitle,
+            btrim(coalesce(p_title, '')), btrim(coalesce(p_content, '')))
+    returning * into j;
+  else
+    update public.class_journals
+       set lesson_date = d,
+           book_id = p_book_id,
+           book_title = btitle,
+           title = btrim(coalesce(p_title, '')),
+           content = btrim(coalesce(p_content, '')),
+           updated_at = now()
+     where id = p_journal_id and class_id = p_class_id
+     returning * into j;
+    if j.id is null then
+      raise exception '수업일지를 찾을 수 없습니다.' using errcode = 'P0001';
+    end if;
+  end if;
+
+  return json_build_object(
+    'id', j.id, 'lesson_date', j.lesson_date, 'book_id', j.book_id,
+    'book_title', j.book_title, 'title', j.title, 'content', j.content,
+    'created_at', j.created_at, 'updated_at', j.updated_at);
+end $$;
+
+grant execute on function public.teacher_journal_save(
+  text, text, uuid, uuid, date, uuid, text, text, text) to anon, authenticated;
+
+-- ---------- 삭제 ----------
+create or replace function public.teacher_journal_delete(p_name text, p_code text, p_journal_id uuid)
+returns json language plpgsql security definer
+set search_path = public as $$
+declare t public.teachers; gone uuid;
+begin
+  t := public.t_check(p_name, p_code);
+  delete from public.class_journals j
+   using public.classes c
+   where j.id = p_journal_id
+     and c.id = j.class_id
+     and c.teacher_id = t.id
+  returning j.id into gone;
+  if gone is null then
+    raise exception '수업일지를 찾을 수 없습니다.' using errcode = 'P0001';
+  end if;
+  return json_build_object('ok', true, 'id', gone);
+end $$;
+
+grant execute on function public.teacher_journal_delete(text, text, uuid) to anon, authenticated;
+
+-- ---------- 확인용 ----------
+-- select c.name, count(j.id) from public.classes c
+--   left join public.class_journals j on j.class_id = c.id group by 1 order by 1;

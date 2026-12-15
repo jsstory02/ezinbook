@@ -1226,3 +1226,25 @@ body.fsw-lock{overflow:hidden}
   .gh-qpanel-in{padding:6px 10px 10px}
   .gh-qpanel .gq-q{padding:9px 0}
 }
+
+/* ---------- 📝 반별 교사 수업일지 (교사만) ---------- */
+.journal-form textarea{min-height:190px}
+.journal-tools{display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:0 0 12px}
+.journal-tools .searchbox{flex:1; min-width:180px}
+.journal-bookfilter{
+  width:auto; max-width:100%; padding:10px 14px; border-radius:999px;
+  font-size:14px; background:var(--paper); border:1px solid var(--line)
+}
+.journal-card{
+  border-left:3px solid var(--gold-2);
+  background:linear-gradient(180deg,#FFFDF8 0%,#FFFCF4 100%)
+}
+.journal-card .who{gap:10px}
+.journal-card .btn.danger{color:var(--rose)}
+.journal-day{font-family:'Jua',sans-serif; font-size:17px; color:var(--navy); letter-spacing:.01em}
+.journal-title{font-family:'Jua',sans-serif; font-size:17px; color:var(--navy-2); margin:6px 0 2px; line-height:1.45}
+@media (max-width:560px){
+  .journal-tools{flex-direction:column; align-items:stretch}
+  .journal-bookfilter{width:100%; border-radius:var(--r-sm)}
+  .journal-card .who{gap:6px}
+}

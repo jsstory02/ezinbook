@@ -1083,7 +1083,7 @@ function openTeacherSettings() {
     </div>
     <div class="card flat" style="background:#F7F3E7;border:1px solid #E6DCC5;margin-top:14px">
       <b class="small">💾 전체 자료 백업 · 내보내기</b>
-      <p class="tiny muted" style="margin:4px 0 0">반·학생 명단·질문과 글·읽은 책·공지·도서 목록·퀴즈와 결과·수업 자료를 원하는 모양으로 내려받아 보관할 수 있어요.</p>
+      <p class="tiny muted" style="margin:4px 0 0">반·학생 명단·질문과 글·읽은 책·공지·수업일지·도서 목록·퀴즈와 결과·수업 자료를 원하는 모양으로 내려받아 보관할 수 있어요.</p>
       <div class="row wrap" style="margin-top:10px;gap:8px">
         <button type="button" class="btn sm primary" id="t-backup-csv">📊 구글 드라이브 · 엑셀용 (CSV)</button>
         <button type="button" class="btn sm" id="t-backup-md">📝 노션 가져오기용 (Markdown)</button>
@@ -1151,11 +1151,12 @@ async function collectBackup(onStep) {
   for (let i = 0; i < classes.length; i += 1) {
     const c = classes[i];
     step(`${c.name} 자료 모으는 중… (${i + 1}/${classes.length})`);
-    const [roster, books, writings, notices] = await Promise.all([
+    const [roster, books, writings, notices, journals] = await Promise.all([
       soft(rpc('class_roster', targs({ p_class_id: c.id }), 30000)),
       soft(rpc('class_books_list', targs({ p_class_id: c.id }), 30000)),
       soft(rpc('class_writings', targs({ p_class_id: c.id }), 45000)),
       soft(rpc('teacher_notice_list', targs({ p_class_id: c.id }), 30000)),
+      soft(rpc('teacher_journal_list', targs({ p_class_id: c.id }), 30000)),
     ]);
     classParts.push({
       class: c,
@@ -1163,6 +1164,7 @@ async function collectBackup(onStep) {
       books: books || [],
       writings: writings || [],
       notices: notices || [],
+      journals: journals || [],
     });
   }
 
@@ -1205,6 +1207,7 @@ async function collectBackup(onStep) {
       writings: writingsTotal,
       class_books: classParts.reduce((n, p) => n + p.books.length, 0),
       notices: classParts.reduce((n, p) => n + p.notices.length, 0),
+      journals: classParts.reduce((n, p) => n + (p.journals || []).length, 0),
       catalog_books: (catalog || []).length,
       lists: (lists || []).length,
       quizzes: (quizzes || []).length,
@@ -1293,7 +1296,7 @@ function buildNotionMarkdown(backup) {
   out.push('');
   out.push(`- 내려받은 날: ${todayISO()}`);
   out.push(`- 반 ${c.classes || 0}개 · 학생 ${c.students || 0}명 · 질문·글 ${c.writings || 0}편 · 읽은 책 ${(backup.classes || []).reduce((n, p) => n + (p.books || []).length, 0)}권`);
-  out.push(`- 도서 목록 ${c.catalog_books || 0}권 · 수업 자료 ${c.materials || 0}건 · 퀴즈 ${c.quizzes || 0}개`);
+  out.push(`- 도서 목록 ${c.catalog_books || 0}권 · 수업 자료 ${c.materials || 0}건 · 퀴즈 ${c.quizzes || 0}개 · 수업일지 ${c.journals || 0}편`);
   out.push('');
 
   out.push('## 반 한눈에');
@@ -1366,6 +1369,20 @@ function buildNotionMarkdown(backup) {
         const body = String(n.body || '').replace(/!\[notice-img\]\([^)]+\)/g, '').trim();
         out.push(`- ${n.pinned ? '📌 ' : ''}**${n.title || '공지'}** (${String(n.created_at || '').slice(0, 10)})`);
         if (body) String(body).split(/\r?\n/).forEach((line) => out.push(`  ${line}`));
+      });
+      out.push('');
+    }
+
+    /* 📝 교사 수업일지 — 선생님만 보는 기록이지만, 자료를 잃지 않도록 백업에 함께 담습니다. */
+    if ((part.journals || []).length) {
+      out.push('### 수업일지 (선생님 기록)');
+      out.push('');
+      (part.journals || []).forEach((j) => {
+        const head = [String(j.lesson_date || '').slice(0, 10), j.book_title || ''].filter(Boolean).join(' · ');
+        out.push(`- **${j.title || head || '수업일지'}** (${head || ''})`);
+        if ((j.title || '').trim() && head) out.push(`  - ${head}`);
+        String(j.content || '').split(/\r?\n/).filter((line) => line.trim())
+          .forEach((line) => out.push(`  ${line}`));
       });
       out.push('');
     }
@@ -1582,6 +1599,7 @@ async function viewClass(classId, query) {
       <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
       <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
+      <a class="chip ${tab === 'journal' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=journal">📝 수업일지</a>
       <a class="chip ${tab === 'anthology' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=anthology">📖 문집</a>
     </div>
     <div id="tab-body"></div>`;
@@ -1596,6 +1614,7 @@ async function viewClass(classId, query) {
   if (tab === 'quiz') return classQuiz(body, cls);
   if (tab === 'books') return classBooks(body, cls);
   if (tab === 'notice') return classNotices(body, cls);
+  if (tab === 'journal') return classJournals(body, cls);
   if (tab === 'anthology') return classAnthologyTab(body, cls);
 }
 
@@ -2414,6 +2433,235 @@ async function classNotices(body, cls) {
 
   drawList();
   drawThumbs();
+}
+
+/* ============================================================
+   📝 반별 교사 수업일지 (2026-12-15 지영님 요청)
+   담당 선생님만 쓰고 보는 메모장입니다. 학생 화면에는 탭 자체가 없고,
+   서버 teacher_journal_* 도 이 반의 담당 교사인지 확인합니다.
+   ============================================================ */
+const JOURNAL_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+/* 수업일지 날짜 — '2026.12.15 (화)' */
+function fmtJournalDay(d) {
+  const s = String(d || '').slice(0, 10);
+  const [y, m, dd] = s.split('-');
+  if (!y || !m || !dd) return s;
+  const t = new Date(`${y}-${m}-${dd}T00:00:00`);
+  const w = isNaN(t.getTime()) ? '' : JOURNAL_WEEKDAYS[t.getDay()];
+  return `${y}.${Number(m)}.${Number(dd)}${w ? ` (${w})` : ''}`;
+}
+
+async function classJournals(body, cls) {
+  body.innerHTML = '<div class="empty">불러오는 중…</div>';
+  let journals = [];
+  let books = [];
+  try {
+    const [js, bs] = await Promise.all([
+      rpc('teacher_journal_list', targs({ p_class_id: cls.id })),
+      rpc('class_books_list', targs({ p_class_id: cls.id })).catch(() => []),
+    ]);
+    journals = js || [];
+    books = (bs || []).filter((b) => b && String(b.title || '').trim());
+  } catch (e) {
+    body.innerHTML = `<div class="card empty"><span class="ico">😥</span>${esc(e.message)}</div>`;
+    return;
+  }
+  let editing = null;   // 수정 중인 수업일지(없으면 새로 쓰기)
+
+  const bookOpts = books.map((b) => {
+    const val = b.book_id ? `id:${b.book_id}` : `title:${b.title}`;
+    const when = b.read_on ? ` · ${fmtDate(b.read_on)}` : '';
+    return `<option value="${esc(val)}">${esc(b.title)}${esc(when)}</option>`;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="card journal-form">
+      <div class="spread" style="margin-bottom:2px">
+        <h3 id="jd-form-title">새 수업일지</h3>
+        <span class="tiny muted" id="jd-editing"></span>
+      </div>
+      <p class="small muted" style="margin:4px 0 12px">🔒 이 반 담당 선생님만 보는 기록이에요. 아이들 화면에는 보이지 않고, 백업 파일에도 함께 담깁니다.</p>
+      <div class="formline">
+        <label class="field"><span>수업 날짜</span>
+          <input type="date" id="jd-date" value="${todayISO()}"></label>
+        <label class="field"><span>수업 도서 (선택)</span>
+          <select id="jd-book">
+            <option value="">도서 미지정</option>
+            ${bookOpts}
+          </select></label>
+      </div>
+      <label class="field"><span>제목 (선택)</span>
+        <input id="jd-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 《어린왕자》 3~5장 — 질문이 많았던 날"></label>
+      <label class="field"><span>수업일지 · 메모</span>
+        <textarea id="jd-body" style="min-height:190px" placeholder="오늘 읽은 부분, 아이들이 던진 질문, 다음 시간에 이어갈 것, 준비물…&#10;수업 중에도 편하게 적어 두세요."></textarea></label>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost hide" id="jd-cancel">수정 취소</button>
+        <button type="button" class="btn primary" id="jd-save">저장</button>
+      </div>
+    </div>
+
+    <div class="spread" style="margin:22px 0 10px">
+      <h2>지난 수업일지</h2>
+      <span class="small muted" id="jd-count">${journals.length}편</span>
+    </div>
+    <p class="small muted" style="margin:-4px 0 10px">최근 수업 날짜가 위로 옵니다. 언제든 <b>수정</b>·<b>삭제</b>할 수 있어요.</p>
+    <div class="journal-tools">
+      <div class="searchbox"><input id="jd-q" type="text" autocomplete="off" placeholder="제목·내용·책으로 찾기"></div>
+      <select id="jd-filter-book" class="journal-bookfilter"><option value="">책 전체</option></select>
+    </div>
+    <div class="stack" id="jd-list"></div>`;
+
+  const fDate = $('#jd-date');
+  const fBook = $('#jd-book');
+  const fTitle = $('#jd-title');
+  const fBody = $('#jd-body');
+  const btnSave = $('#jd-save');
+  const btnCancel = $('#jd-cancel');
+
+  const resetForm = () => {
+    editing = null;
+    fDate.value = todayISO();
+    fBook.value = '';
+    fTitle.value = '';
+    fBody.value = '';
+    $('#jd-form-title').textContent = '새 수업일지';
+    $('#jd-editing').textContent = '';
+    btnSave.textContent = '저장';
+    btnCancel.classList.add('hide');
+  };
+
+  /* 책 전체 필터 — 지금 적힌 수업일지에 나온 책만 고를 수 있게 */
+  const drawBookFilter = () => {
+    const sel = $('#jd-filter-book');
+    const cur = sel.value;
+    const titles = Array.from(new Set(journals.map((j) => String(j.book_title || '').trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'ko'));
+    sel.innerHTML = `<option value="">책 전체</option>`
+      + titles.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    sel.value = titles.includes(cur) ? cur : '';
+  };
+
+  const drawList = () => {
+    const box = $('#jd-list');
+    const q = $('#jd-q').value.trim().toLowerCase();
+    const bookF = $('#jd-filter-book').value;
+    const shown = journals.filter((j) => {
+      if (bookF && String(j.book_title || '').trim() !== bookF) return false;
+      if (!q) return true;
+      const hay = [j.title, j.content, j.book_title].map((x) => String(x || '').toLowerCase()).join(' ');
+      return hay.includes(q);
+    });
+    $('#jd-count').textContent = shown.length === journals.length
+      ? `${journals.length}편`
+      : `찾은 ${shown.length}편 / 전체 ${journals.length}편`;
+    if (!journals.length) {
+      box.innerHTML = `<div class="card empty"><span class="ico">📝</span>아직 쓴 수업일지가 없어요.<br><span class="tiny">위에서 첫 수업일지를 적어 보세요. 이 기록은 나만 볼 수 있어요.</span></div>`;
+      return;
+    }
+    if (!shown.length) {
+      box.innerHTML = `<div class="card empty"><span class="ico">🔍</span>찾는 수업일지가 없어요.<br><span class="tiny">다른 낱말로 찾아보거나 검색을 지워 보세요.</span></div>`;
+      return;
+    }
+    box.innerHTML = shown.map((j) => {
+      const edited = j.updated_at && j.created_at && String(j.updated_at) !== String(j.created_at);
+      return `<div class="wcard journal-card">
+        <div class="who">
+          <span class="journal-day">${esc(fmtJournalDay(j.lesson_date))}</span>
+          ${String(j.book_title || '').trim() ? `<span class="tag navy">📖 ${esc(j.book_title)}</span>` : ''}
+          ${edited ? `<span class="tiny muted">· 고침 ${esc(fmtNoticeWhen(j.updated_at))}</span>` : ''}
+          <span class="grow"></span>
+          <button type="button" class="btn sm ghost" data-edit="${esc(j.id)}">수정</button>
+          <button type="button" class="btn sm ghost danger" data-del="${esc(j.id)}">삭제</button>
+        </div>
+        ${String(j.title || '').trim() ? `<div class="journal-title">${esc(j.title)}</div>` : ''}
+        <div class="body">${esc(j.content)}</div>
+      </div>`;
+    }).join('');
+
+    $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => {
+      const j = journals.find((x) => String(x.id) === b.dataset.edit);
+      if (!j) return;
+      editing = j;
+      fDate.value = String(j.lesson_date || '').slice(0, 10) || todayISO();
+      const match = Array.from(fBook.options).find((o) => {
+        const v = o.value || '';
+        if (v.startsWith('id:')) return j.book_id && v.slice(3) === String(j.book_id);
+        if (v.startsWith('title:')) return !j.book_id && v.slice(6) === String(j.book_title || '');
+        return false;
+      });
+      fBook.value = match ? match.value : '';
+      fTitle.value = j.title || '';
+      fBody.value = j.content || '';
+      $('#jd-form-title').textContent = '수업일지 수정';
+      $('#jd-editing').textContent = `${fmtJournalDay(j.lesson_date)}에 쓴 일지`;
+      btnSave.textContent = '수정 저장';
+      btnCancel.classList.remove('hide');
+      $('.journal-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      fBody.focus();
+    }));
+
+    $$('[data-del]', box).forEach((b) => b.addEventListener('click', async () => {
+      const j = journals.find((x) => String(x.id) === b.dataset.del);
+      if (!j) return;
+      const head = `${fmtJournalDay(j.lesson_date)}${String(j.book_title || '').trim() ? ` · ${j.book_title}` : ''}`;
+      const prev = String(j.content || '').trim().slice(0, 60);
+      if (!confirm(`이 수업일지를 지울까요?\n\n${head}${String(j.title || '').trim() ? `\n${j.title}` : ''}${prev ? `\n${prev}…` : ''}\n\n지운 일지는 되돌릴 수 없어요.`)) return;
+      busy(b, true);
+      try {
+        await rpc('teacher_journal_delete', targs({ p_journal_id: j.id }));
+        journals = journals.filter((x) => x.id !== j.id);
+        if (editing && editing.id === j.id) resetForm();
+        drawBookFilter();
+        drawList();
+        toast('수업일지를 지웠어요');
+      } catch (err) {
+        toast(err.message, 'err');
+        busy(b, false);
+      }
+    }));
+  };
+
+  btnCancel.addEventListener('click', resetForm);
+  $('#jd-q').addEventListener('input', drawList);
+  $('#jd-filter-book').addEventListener('change', drawList);
+
+  btnSave.addEventListener('click', async () => {
+    const title = fTitle.value.trim();
+    const content = fBody.value.trim();
+    if (!title && !content) {
+      toast('수업일지 내용을 적어 주세요.', 'err');
+      fBody.focus();
+      return;
+    }
+    const bv = fBook.value || '';
+    const bookId = bv.startsWith('id:') ? bv.slice(3) : null;
+    const bookTitle = bv.startsWith('title:') ? bv.slice(6) : '';
+    const wasEditing = !!editing;
+    busy(btnSave, true);
+    try {
+      const saved = await rpc('teacher_journal_save', targs({
+        p_class_id: cls.id,
+        p_journal_id: editing ? editing.id : null,
+        p_lesson_date: fDate.value || todayISO(),
+        p_book_id: bookId,
+        p_book_title: bookTitle,
+        p_title: title,
+        p_content: content,
+      }));
+      journals = journals.filter((x) => x.id !== saved.id).concat([saved]);
+      journals.sort((a, b) => String(b.lesson_date).localeCompare(String(a.lesson_date))
+        || String(b.created_at).localeCompare(String(a.created_at)));
+      resetForm();
+      drawBookFilter();
+      drawList();
+      toast(wasEditing ? '수업일지를 고쳤어요' : '수업일지를 저장했어요');
+    } catch (err) { toast(err.message || String(err), 'err'); }
+    btnSave.disabled = false;
+    btnSave.textContent = editing ? '수정 저장' : '저장';
+  });
+
+  drawBookFilter();
+  drawList();
 }
 
 async function classBooks(body, cls) {
