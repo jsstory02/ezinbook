@@ -2375,6 +2375,23 @@ function noticeItemHTML(n) {
     ${noticeBodyHTML(n.body)}
   </div>`;
 }
+/* 학생 화면 ‘지난 공지 N건 더 보기’ — 맨 위 카드에 보이는 마지막 공지는 빼고,
+   그 전 공지들을 최근 순(서버가 준 순서)으로 한 창에 보여 줍니다. */
+function openOlderNoticesModal(older, className) {
+  const box = modal(`
+    <div class="spread" style="margin-bottom:6px">
+      <h2 style="margin:0">📋 지난 공지</h2>
+      <span class="tiny muted">${esc(classNick(className))} 반 · ${older.length}건</span>
+    </div>
+    <p class="small muted" style="margin:0 0 10px">최근 공지부터 날짜순으로 보여요. 사진을 누르면 크게 볼 수 있어요.</p>
+    <div class="stack notice-all-list" id="na-list"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button type="button" class="btn ghost" data-close>닫기</button>
+    </div>`, { sheetClass: 'sheet-notice' });
+  const list = $('#na-list', box.wrap);
+  list.innerHTML = older.map(noticeItemHTML).join('');
+  bindNoticeImages(list);
+}
 /* ============================================================
    반별 공지 (교사)
    ============================================================ */
@@ -8371,6 +8388,9 @@ async function viewStudentHome() {
         <span class="tiny muted">${esc(classNick(info.class_name))} 반</span>
       </div>
       <div class="stack" id="sh-notice-list" style="margin-top:10px;gap:0"></div>
+      ${notices.length >= 2 ? `<div class="notice-more-row">
+        <button type="button" class="btn sm ghost notice-more-btn" id="sh-notice-more">📋 지난 공지 ${notices.length - 1}건 더 보기</button>
+      </div>` : ''}
     </div>` : '';
 
   $('#view').innerHTML = `
@@ -8429,11 +8449,13 @@ async function viewStudentHome() {
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
 
-  /* 📢 우리 반 공지 — 마지막 공지 1건만 깔끔하게 */
+  /* 📢 우리 반 공지 — 마지막 공지 1건만 깔끔하게, 그 전 공지는 버튼을 눌러 창에서 */
   if (notices.length) {
     const listEl = $('#sh-notice-list');
     listEl.innerHTML = noticeItemHTML(notices[0]);
     bindNoticeImages(listEl);
+    const moreBtn = $('#sh-notice-more');
+    if (moreBtn) moreBtn.addEventListener('click', () => openOlderNoticesModal(notices.slice(1), info.class_name));
   }
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));

@@ -1056,6 +1056,8 @@ body.fsw-lock{overflow:hidden}
 }
 .notice-thumb-x:hover{background:#FFF4F2; border-color:var(--rose)}
 .notice-all-btn{width:100%; justify-content:center; text-align:center}
+.notice-more-row{display:flex; justify-content:flex-end; margin-top:8px}
+.notice-more-btn{color:var(--navy); border-color:#EBDCBA; background:#FFFDF8; font-size:13px; min-height:32px; padding:6px 12px}
 #modal-root .sheet.sheet-notice{width:min(680px,100%)}
 .notice-all-list .notice-item{padding:14px 0}
 #modal-root .sheet.sheet-img{width:min(900px,100%); padding:14px}
