@@ -1029,6 +1029,10 @@ function openTeacherAdmin() {
                     <button type="button" class="btn sm ${x.is_goyeose ? '' : 'ghost'}"
                       data-ta-act="${x.is_goyeose ? 'goyeose-off' : 'goyeose-on'}" data-ta-id="${esc(x.id)}">
                       🌿 고여세 ${x.is_goyeose ? 'ON' : 'OFF'}</button>
+                    ${x.is_admin ? '' : `<button type="button" class="btn sm ghost" style="color:var(--rose)"
+                      data-ta-act="delete" data-ta-id="${esc(x.id)}"
+                      data-ta-name="${esc(x.name)}" data-ta-classes="${Number(x.class_count) || 0}"
+                      data-ta-writings="${Number(x.writing_count) || 0}">🗑 ${x.is_approved ? '계정 정리' : '신청서 삭제'}</button>`}
                   </div>
                 </div>
               </div>`).join('')}
@@ -1038,6 +1042,15 @@ function openTeacherAdmin() {
         $$('[data-ta-act]', body).forEach((btn) => btn.addEventListener('click', async () => {
           const id = btn.dataset.taId;
           const act = btn.dataset.taAct;
+          /* 🗑 신청서 삭제 — 지우면 되돌릴 수 없으니 한 번 더 물어봅니다. */
+          if (act === 'delete') {
+            openTeacherApplicationDelete(btn.dataset.taName || '', Number(btn.dataset.taClasses) || 0,
+              Number(btn.dataset.taWritings) || 0, async () => {
+                await rpc('teacher_admin_delete', targs({ p_teacher_id: id }));
+                await load();
+              });
+            return;
+          }
           const patch = { p_teacher_id: id };
           if (act === 'approve') patch.p_approved = true;
           else if (act === 'revoke') patch.p_approved = false;
@@ -1059,6 +1072,36 @@ function openTeacherAdmin() {
       };
 
       load();
+    }
+  });
+}
+
+/* 교사 신청서 삭제 확인 창 — 지우면 되돌릴 수 없어 한 번 더 묻고,
+   반·아이들 글이 있는 계정은 무엇이 보관되고 무엇이 지워지는지 밝혀 둡니다.
+   (내 계정 탈퇴 창 openTeacherDelete()와 이름이 겹치지 않게 따로 둡니다) */
+function openTeacherApplicationDelete(name, classCount, writingCount, doDelete) {
+  const hasData = classCount > 0 || writingCount > 0;
+  modal(`
+    <h2 style="margin-bottom:4px">${hasData ? '🗑 계정 정리' : '🗑 신청서 삭제'}</h2>
+    <p class="small" style="margin:0 0 8px"><b>${esc(name)}</b> 선생님의 ${hasData ? '계정을 정리할까요?' : '신청서를 지울까요?'}</p>
+    ${hasData
+      ? `<p class="small muted" style="margin:0 0 6px">이 선생님은 반 <b>${classCount}개</b>·아이들 글 <b>${writingCount}편</b>이 있어요. 계정은 탈퇴 처리되고 <b>반·명단·아이들 질문과 글은 그대로 보관</b>됩니다. 개인 목록·수업 자료·퀴즈만 정리돼요.</p>`
+      : `<p class="small muted" style="margin:0 0 6px">아직 반이나 글이 없어서 아무 기록 없이 <b>완전히 지워집니다.</b> 나중에 같은 이름과 코드로 다시 신청할 수 있어요.</p>`}
+    <p class="tiny muted" style="margin:0">${hasData ? '정리한 계정은 되돌릴 수 없어요.' : '지운 신청서는 되돌릴 수 없어요.'}</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn primary" id="td-ok" style="background:var(--rose);border-color:var(--rose)">${hasData ? '계정 정리' : '삭제'}</button>
+    </div>`, {
+    onMount(wrap, close) {
+      $('#td-ok', wrap).addEventListener('click', async () => {
+        const btn = $('#td-ok', wrap);
+        busy(btn, true);
+        try {
+          await doDelete();
+          close();
+          toast(`${name} 선생님 ${classCount > 0 || writingCount > 0 ? '계정을 정리했어요' : '신청서를 삭제했어요'}`);
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
     }
   });
 }
@@ -1584,7 +1627,11 @@ async function viewClass(classId, query) {
           ${cls.schedule ? `🕒 ${esc(cls.schedule)}` : '🕒 수업 일정 미정'}
         </p>
         ${(cls.description || '').trim() ? `<p class="class-desc class-desc-lg" style="margin:6px 0 0">${esc(cls.description)}</p>` : ''}
-        <p class="tiny muted" style="margin:5px 0 0">📚 학생에게 보여줄 책: ${visibleStagesLabel(cls.visible_stages)}</p>
+        <div class="row wrap" style="gap:6px;align-items:center;margin:8px 0 0">
+          <span class="tiny muted">📚 학생에게 보여줄 책</span>
+          <b class="small">${esc(visibleStagesLabel(cls.visible_stages))}</b>
+          <button type="button" class="btn sm ghost" id="edit-vis">바꾸기</button>
+        </div>
       </div>
       <div class="row wrap">
         <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
@@ -1606,6 +1653,8 @@ async function viewClass(classId, query) {
   $('#copy-code').addEventListener('click', () => copyText(cls.join_code));
   $('#change-code').addEventListener('click', () => openClassCode(cls));
   $('#edit-class').addEventListener('click', () => openClassEdit(cls));
+  const visBtn = $('#edit-vis');
+  if (visBtn) visBtn.addEventListener('click', () => openStudentVisibility(cls));
 
   const body = $('#tab-body');
   if (tab === 'writings') return classWritings(body, cls, query);
@@ -1625,8 +1674,80 @@ function randomClassCode() {
 }
 
 function visibleStagesLabel(v) {
-  if (!Array.isArray(v) || !v.length) return '전체 노출';
-  return `${v.join(' · ')}만 노출`;
+  if (!Array.isArray(v) || !v.length) return '모든 목록 공개';
+  return `${v.join(' · ')}만 공개`;
+}
+
+/* ============================================================
+   📚 학생에게 보여줄 도서 목록 고르기 (2026-12-16 지영님 요청)
+   ------------------------------------------------------------
+   반마다 어떤 목록(단계)의 책을 학생 화면에 공개할지 정합니다.
+   고른 목록의 책만 학생 '도서 목록'과 '질문·글쓰기 책 고르기'에 보이고,
+   이미 읽은 책('우리 반 책')은 그대로 보입니다(읽은 기록이기 때문).
+   ============================================================ */
+async function openStudentVisibility(cls) {
+  let cat = [];
+  try { cat = await rpc('catalog', targs()) || []; } catch (e) { cat = []; }
+  const count = new Map();
+  cat.forEach((b) => { if (b && b.stage) count.set(b.stage, (count.get(b.stage) || 0) + 1); });
+  const order = Array.isArray(store.teacher && store.teacher.list_order) ? store.teacher.list_order : [];
+  const names = Array.from(new Set(order.concat(Array.from(count.keys())).filter(Boolean)));
+  names.sort((a, b) => {
+    const ia = STAGE_ORDER.indexOf(a), ib = STAGE_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), 'ko');
+  });
+  const picked = new Set(Array.isArray(cls.visible_stages) ? cls.visible_stages : []);
+  const total = cat.length;
+
+  modal(`
+    <h2 style="margin-bottom:4px">📚 학생에게 보여줄 책</h2>
+    <p class="small muted" style="margin:0 0 12px">고른 목록의 책만 학생 화면의 <b>도서 목록</b>과 <b>질문·글쓰기 책 고르기</b>에 보입니다. 이미 함께 읽은 책(<b>우리 반 책</b>)과 아이들이 쓴 글은 그대로 보여요.</p>
+    <div class="chips" id="vs-chips">
+      <button type="button" class="chip ${picked.size ? '' : 'on'}" data-vs-all="1">전체 목록 공개</button>
+      ${names.map((s) => `<button type="button" class="chip ${picked.has(s) ? 'on' : ''}" data-vs-stage="${esc(s)}">${esc(s)}${count.get(s) ? ` ${count.get(s)}권` : ''}</button>`).join('')}
+    </div>
+    <p class="tiny muted" id="vs-hint" style="margin:10px 0 0"></p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost" data-close>취소</button>
+      <button class="btn primary" id="vs-save">저장</button>
+    </div>`, {
+    onMount(wrap, close) {
+      const chips = $$('#vs-chips .chip', wrap);
+      const hint = $('#vs-hint', wrap);
+      const chosen = () => chips.filter((c) => c.dataset.vsStage && c.classList.contains('on'))
+        .map((c) => c.dataset.vsStage);
+      const paint = () => {
+        const all = $('[data-vs-all]', wrap);
+        const list = chosen();
+        all.classList.toggle('on', !list.length);
+        const n = list.reduce((s, st) => s + (count.get(st) || 0), 0);
+        hint.innerHTML = list.length
+          ? `학생은 지금 <b>${esc(list.join(' · '))}</b> ${n}권만 봅니다.`
+          : `학생은 지금 도서 목록 <b>${total}권 전부</b>를 봅니다.`;
+      };
+      chips.forEach((c) => c.addEventListener('click', () => {
+        if (c.dataset.vsAll) chips.forEach((x) => { if (x.dataset.vsStage) x.classList.remove('on'); });
+        else c.classList.toggle('on');
+        paint();
+      }));
+      paint();
+      $('#vs-save', wrap).addEventListener('click', async () => {
+        const btn = $('#vs-save', wrap);
+        busy(btn, true);
+        try {
+          const list = chosen();
+          const r = await rpc('class_update', targs({ p_class_id: cls.id, p_visible_stages: list }));
+          if (store.classes) {
+            const c = store.classes.find((x) => x.id === cls.id);
+            if (c) c.visible_stages = (r && r.visible_stages) || list;
+          }
+          close();
+          toast(list.length ? `학생에게 ${list.join(' · ')}만 보여 줄게요` : '학생에게 모든 목록을 보여 줄게요');
+          render();
+        } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
 }
 
 async function openClassEdit(cls) {
@@ -1653,10 +1774,10 @@ async function openClassEdit(cls) {
       <textarea id="ce-desc" style="min-height:90px" placeholder="어떤 아이들과 무엇을 읽는지">${esc(cls.description || '')}</textarea></label>
     <div class="field"><span>학생에게 보여줄 도서 목록</span>
       <div class="chips" id="ce-stages" style="margin-top:2px">
-        <button type="button" class="chip ${picked.size ? '' : 'on'}" data-all="1">전체 노출</button>
+        <button type="button" class="chip ${picked.size ? '' : 'on'}" data-all="1">전체 목록 공개</button>
         ${stages.map((s) => `<button type="button" class="chip ${picked.has(s) ? 'on' : ''}" data-stage="${esc(s)}">${esc(s)}</button>`).join('')}
       </div>
-      <p class="tiny muted" style="margin:6px 0 0">고른 목록의 책만 학생 <b>도서 목록</b>에 보입니다. (보통은 ‘전체 노출’로 두세요)</p>
+      <p class="tiny muted" style="margin:6px 0 0">고른 목록의 책만 학생 <b>도서 목록</b>에 보입니다. (보통은 ‘전체 목록 공개’로 두세요) 반 화면의 <b>📚 학생에게 보여줄 책 → 바꾸기</b>에서도 같은 설정을 할 수 있어요.</p>
     </div>
     <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:4px 0 10px">
       <label class="checkline"><input type="checkbox" id="ce-goyeose" ${cls.is_goyeose ? 'checked' : ''}>
@@ -1777,7 +1898,9 @@ function openClassCode(cls) {
 
 /* ---------- 책별 · 학생별 · 날짜별 묶기 ---------- */
 function dateSortValue(w) {
-  return String(w.session_date || (w.created_at || '').slice(0, 10) || '').slice(0, 10);
+  /* 수업날짜가 비어 있는 옛 글(가져오기 한 글)은 그 책을 반에서 읽은 날짜(read_on)를
+     수업날짜로 대신 씁니다. 그래야 '최신순'이 책 제목 순서로 흐트러지지 않습니다. */
+  return String(w.session_date || w.read_on || (w.created_at || '').slice(0, 10) || '').slice(0, 10);
 }
 /* 빈 날짜는 방향과 상관없이 항상 아래로 */
 function cmpDateText(a, b, dir) {
@@ -1796,9 +1919,10 @@ function groupByBook(list) {
   const map = new Map();
   list.forEach((w) => {
     const key = w.book_id || (w.book_title ? 'title:' + w.book_title : '__none');
-    if (!map.has(key)) map.set(key, { key, title: w.book_title || '책 미지정', cover: '', items: [] });
+    if (!map.has(key)) map.set(key, { key, title: w.book_title || '책 미지정', cover: '', items: [], read_on: '' });
     const b = map.get(key);
     if (!b.cover && w.cover_url) b.cover = w.cover_url;
+    if (!b.read_on && w.read_on) b.read_on = String(w.read_on).slice(0, 10);
     b.items.push(w);
   });
   const arr = Array.from(map.values());
@@ -2094,6 +2218,8 @@ function bookGroupHTML(b, bi, isCol, opts) {
             ? `<h3><button type="button" class="linkbtn bg-title" data-bkview="${bi}" title="이 책 질문·글만 보기">${esc(b.title)}</button></h3>`
             : `<h3>${esc(b.title)}</h3>`}
           <div class="small muted">${sum}</div>
+          ${(!b.items.some((w) => w.session_date) && b.read_on)
+            ? `<div class="tiny muted">${fmtDate(b.read_on)} 함께 읽은 날</div>` : ''}
         </div>
         <button type="button" class="btn sm ghost" data-bk="${bi}">${isCol ? '펼치기 ▾' : '접기 ▴'}</button>
       </header>
@@ -4850,7 +4976,8 @@ async function viewCatalog() {
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:8px">
       <div><h1>도서 목록</h1>
-        <p class="small muted" style="margin:2px 0 0">${books.length}권 · 단계별 인문고전 목록과 수업 자료</p></div>
+        <p class="small muted" style="margin:2px 0 0">${books.length}권 · 단계별 인문고전 목록과 수업 자료</p>
+        <p class="tiny muted" style="margin:4px 0 0">반별로 학생에게 보여줄 목록은 <a href="#/teacher">내 반</a> → 반을 연 뒤 <b>📚 학생에게 보여줄 책 → 바꾸기</b>에서 정해요.</p></div>
       <div class="searchbox" style="max-width:320px"><input id="book-q" placeholder="책 제목·지은이·출판사로 찾기"></div>
     </div>
     <div class="chips" id="stage-chips" style="margin:16px 0">
@@ -7527,26 +7654,38 @@ function groupEntries(data) {
 function anthologyBooks(data) {
   const map = new Map();
   const order = [];
-  const ensure = (title, cover, author) => {
+  const ensure = (title, cover, author, readOn) => {
     const t = String(title || '').trim() || '이름 없는 책';
     if (!map.has(t)) {
-      const b = { title: t, cover: '', author: '', count: 0, entries: [] };
+      const b = { title: t, cover: '', author: '', count: 0, entries: [], read_on: '' };
       map.set(t, b);
       order.push(b);
     }
     const b = map.get(t);
     if (!b.cover && cover) b.cover = cover;
     if (!b.author && author) b.author = author;
+    if (!b.read_on && readOn) b.read_on = String(readOn).slice(0, 10);
     return b;
   };
-  // 반에서 읽은 책(정해진 순서) 먼저, 그다음 글에만 있는 책
-  (data.classBooks || []).forEach((c) => { if (c && c.title) ensure(c.title, c.cover_url, c.author); });
+  // 반에서 읽은 책 먼저, 그다음 글에만 있는 책
+  (data.classBooks || []).forEach((c) => {
+    if (c && c.title) ensure(c.title, c.cover_url, c.author, c.read_on);
+  });
   (data.entries || []).forEach((e) => {
-    const b = ensure(e.book_title, e.cover_url, e.author);
+    const b = ensure(e.book_title, e.cover_url, e.author, e.read_on);
     b.count++;
     b.entries.push(e);
   });
-  return order;
+  /* '함께 읽은 책' 순서 = 반에서 읽은 날짜(read_on) 차례. 수정·등록 순서(seq)나
+     글에 붙은 날짜가 아니라 실제 수업에서 읽은 날짜를 따르고, 날짜가 없는 책은 뒤로. */
+  const seq = new Map(order.map((b, i) => [b, i]));
+  return order.slice().sort((a, b) => {
+    const ar = a.read_on || '', br = b.read_on || '';
+    if (!ar && !br) return seq.get(a) - seq.get(b);
+    if (!ar) return 1;
+    if (!br) return -1;
+    return ar.localeCompare(br) || seq.get(a) - seq.get(b);
+  });
 }
 
 /* 한 학생의 질문·글을 책별로 묶는다. 같은 책의 질문과 글은 한 페이지 흐름으로
@@ -8564,6 +8703,25 @@ async function viewStudentAnthology(query) {
     })));
   });
   const failed = packs.filter((p) => p.err).map((p) => p.entry.nick);
+
+  /* 반 책의 '읽은 날짜'(read_on) — 예전에 가져온 글은 수업날짜(session_date)가 비어 있어
+     최신순이 책 제목 순서로 흐트러집니다. 그 책을 반에서 읽은 날짜를 수업날짜로
+     대신 쓰고, 문집 '함께 읽은 책'도 이 날짜 차례로 진열합니다. */
+  const classBooksByCode = new Map();
+  await Promise.all(entries.map(async (e) => {
+    try {
+      const cb = await rpc('student_class_books', { p_code: e.code, p_student_name: e.name });
+      classBooksByCode.set(e.code, cb || []);
+    } catch (err) { classBooksByCode.set(e.code, []); }
+  }));
+  const readOnOf = (code, bookId, title) => {
+    const t = goyNormTitle(title);
+    const hit = (classBooksByCode.get(code) || []).find((b) =>
+      (bookId && String(b.book_id) === String(bookId)) || (t && goyNormTitle(b.title) === t));
+    return hit && hit.read_on ? String(hit.read_on).slice(0, 10) : '';
+  };
+  merged.forEach((w) => { if (!w.read_on) w.read_on = readOnOf(w._code, w.book_id, w.book_title); });
+
   const list = scope === 'all' ? merged : merged.filter((w) => w._code === scope);
   const scopeEntry = entries.find((e) => e.code === scope);
   const scopeNick = scopeEntry ? scopeEntry.nick : '전체 반';
@@ -8681,11 +8839,30 @@ async function viewStudentAnthology(query) {
     const to = $('#sa-to').value || null;
     const title = $('#sa-title').value.trim() || `${st.name}의 문집`;
     const chosen = scope === 'all' ? entries : entries.filter((e) => e.code === scope);
+    /* 이 기간에 읽은 책 — 문집 책장과 '함께 읽은 책' 순서를 읽은 날짜로 맞추는 데 씁니다. */
+    const inRange = (code) => (classBooksByCode.get(code) || []).filter((b) => {
+      const d = String(b.read_on || '').slice(0, 10);
+      if (!d) return true;
+      return (!from || d >= from) && (!to || d <= to);
+    });
+    const booksFor = (codes) => {
+      const seen = new Set();
+      const out = [];
+      codes.forEach((code) => inRange(code).forEach((b) => {
+        const t = String(b.title || '').trim();
+        if (!t) return;
+        const k = goyNormTitle(t) || t;
+        if (seen.has(k)) return;
+        seen.add(k); out.push(b);
+      }));
+      return out;
+    };
     if (chosen.length === 1) {
       const data = await rpc('student_anthology', {
         p_code: chosen[0].code, p_name: chosen[0].name, p_from: from, p_to: to,
       });
       data.title = title;
+      data.classBooks = booksFor([chosen[0].code]);
       return data;
     }
     // 여러 반: 반마다 받아 한 문집으로 합칩니다.
@@ -8705,6 +8882,7 @@ async function viewStudentAnthology(query) {
       count: all.length,
       students: [],
       entries: all,
+      classBooks: booksFor(chosen.map((e) => e.code)),
     };
   };
 
