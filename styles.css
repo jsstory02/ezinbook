@@ -1033,8 +1033,10 @@ body.fsw-lock{overflow:hidden}
   white-space:pre-wrap; overflow-wrap:anywhere;
   font-size:15px; line-height:1.75; color:var(--ink)
 }
-/* 공지 사진 — 여러 장은 작은 갤러리로, 누르면 크게 */
-.notice-imgs{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
+/* 공지 사진 — 여러 장은 작은 갤러리로, 누르면 크게
+   (white-space:normal — 교사 공지 카드의 .wcard .body{white-space:pre-wrap} 이
+   버튼 안 줄바꿈·공백을 살려 사진이 아래로 밀리고 위에 빈 칸이 보이던 것 방지) */
+.notice-imgs{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; white-space:normal}
 .notice-img{
   width:118px; height:118px; padding:0; border:1px solid var(--line); border-radius:12px;
   overflow:hidden; background:var(--ivory-2); cursor:zoom-in; display:block;
