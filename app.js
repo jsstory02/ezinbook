@@ -2375,24 +2375,6 @@ function noticeItemHTML(n) {
     ${noticeBodyHTML(n.body)}
   </div>`;
 }
-/* 학생 화면 ‘지난 공지 모두 보기’ — 날짜순(최근이 위)으로 모든 공지를 한 창에 */
-function openNoticeListModal(notices, className) {
-  const ordered = notices.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  const box = modal(`
-    <div class="spread" style="margin-bottom:6px">
-      <h2 style="margin:0">📢 우리 반 공지</h2>
-      <span class="tiny muted">${esc(classNick(className))} 반 · 전체 ${ordered.length}건</span>
-    </div>
-    <p class="small muted" style="margin:0 0 10px">최근 공지부터 날짜순으로 모두 보여요. 사진을 누르면 크게 볼 수 있어요.</p>
-    <div class="stack notice-all-list" id="na-list"></div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px">
-      <button type="button" class="btn ghost" data-close>닫기</button>
-    </div>`, { sheetClass: 'sheet-notice' });
-  const list = $('#na-list', box.wrap);
-  list.innerHTML = ordered.map(noticeItemHTML).join('');
-  bindNoticeImages(list);
-}
-
 /* ============================================================
    반별 공지 (교사)
    ============================================================ */
@@ -2420,7 +2402,7 @@ async function classNotices(body, cls) {
         <h3 id="nt-form-title">새 공지 쓰기</h3>
         <span class="tiny muted" id="nt-editing"></span>
       </div>
-      <p class="small muted" style="margin:4px 0 12px">이 반 아이들 화면 맨 위에 <b>📢 우리 반 공지</b>로 보입니다. <b>📌 상단 고정</b>을 켜 두면 가장 위에 오래 남아요.</p>
+      <p class="small muted" style="margin:4px 0 12px">이 반 아이들 화면 맨 위에 <b>📢 우리 반 공지</b>로 보이며, <b>가장 마지막 공지 1건</b>만 보입니다. <b>📌 상단 고정</b>을 켜 두면 그 공지가 계속 보여요.</p>
       <label class="field"><span>제목 (선택)</span>
         <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
       <label class="field"><span>내용</span>
@@ -2447,7 +2429,7 @@ async function classNotices(body, cls) {
       <h2>지난 공지</h2>
       <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
     </div>
-    <p class="small muted" style="margin:-4px 0 10px">올린 공지는 날짜순으로 모두 남아 있어요. 언제든 <b>수정</b>·<b>삭제</b>할 수 있습니다.</p>
+    <p class="small muted" style="margin:-4px 0 10px">기본으로는 <b>마지막 공지 1건</b>만 보여요. 그 전 공지는 아래 <b>이전 공지 더 보기</b>로 펼쳐서 <b>수정</b>·<b>삭제</b>할 수 있어요.</p>
     <div class="stack" id="nt-list"></div>`;
 
   const fTitle = $('#nt-title');
@@ -2514,6 +2496,24 @@ async function classNotices(body, cls) {
     drawThumbs();
   };
 
+  let olderOpen = false;  // ‘이전 공지 더 보기’ 펼침 상태 — 기본은 접힘(마지막 공지 1건만)
+
+  const noticeCardHTML = (n) => {
+    const edited = n.updated_at && n.created_at && String(n.updated_at) !== String(n.created_at);
+    return `<div class="wcard notice-card">
+      <div class="who">
+        ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
+        <span>${fmtNoticeWhen(n.created_at)}</span>
+        ${edited ? `<span class="tiny muted">· 수정 ${fmtNoticeWhen(n.updated_at)}</span>` : ''}
+        <span class="grow"></span>
+        <button type="button" class="btn sm ghost" data-edit="${n.id}">수정</button>
+        <button type="button" class="btn sm ghost danger" data-del="${n.id}">삭제</button>
+      </div>
+      ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
+      <div class="body">${noticeBodyHTML(n.body)}</div>
+    </div>`;
+  };
+
   const drawList = () => {
     const box = $('#nt-list');
     $('#nt-count').textContent = String(notices.length);
@@ -2521,22 +2521,23 @@ async function classNotices(body, cls) {
       box.innerHTML = `<div class="card empty"><span class="ico">📢</span>아직 올린 공지가 없어요.<br><span class="tiny">위에서 첫 공지를 써 보세요. 아이 화면에는 공지 칸이 아예 보이지 않아요.</span></div>`;
       return;
     }
-    box.innerHTML = notices.map((n) => {
-      const edited = n.updated_at && n.created_at && String(n.updated_at) !== String(n.created_at);
-      return `<div class="wcard notice-card">
-        <div class="who">
-          ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
-          <span>${fmtNoticeWhen(n.created_at)}</span>
-          ${edited ? `<span class="tiny muted">· 수정 ${fmtNoticeWhen(n.updated_at)}</span>` : ''}
-          <span class="grow"></span>
-          <button type="button" class="btn sm ghost" data-edit="${n.id}">수정</button>
-          <button type="button" class="btn sm ghost danger" data-del="${n.id}">삭제</button>
-        </div>
-        ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
-        <div class="body">${noticeBodyHTML(n.body)}</div>
-      </div>`;
-    }).join('');
+    /* 마지막 공지 1건만 바로 보이고, 그 전 공지는 ‘이전 공지 N건 더 보기’로 접어 둡니다. */
+    const older = notices.slice(1);
+    box.innerHTML = noticeCardHTML(notices[0]) + (older.length ? `
+      <div class="stack hide" id="nt-older" style="gap:10px">${older.map(noticeCardHTML).join('')}</div>
+      <div><button type="button" class="btn sm ghost notice-all-btn" id="nt-older-toggle"></button></div>` : '');
     bindNoticeImages(box);
+
+    const olderBox = $('#nt-older', box);
+    const olderBtn = $('#nt-older-toggle', box);
+    if (olderBox && olderBtn) {
+      const paint = () => {
+        olderBox.classList.toggle('hide', !olderOpen);
+        olderBtn.textContent = olderOpen ? '이전 공지 접기' : `이전 공지 ${older.length}건 더 보기`;
+      };
+      olderBtn.addEventListener('click', () => { olderOpen = !olderOpen; paint(); });
+      paint();
+    }
 
     $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => {
       const n = notices.find((x) => String(x.id) === b.dataset.edit);
@@ -8362,16 +8363,14 @@ async function viewStudentHome() {
   const entries = studentEntries();
   const multi = entries.length > 1;
   const notices = Array.isArray(info.notices) ? info.notices : [];
-  /* 📢 우리 반 공지 — 고정·최신 두 건을 먼저 보여 주고, 그 뒤 지난 공지는 버튼으로 모두 봅니다. */
+  /* 📢 우리 반 공지 — 반마다 마지막(가장 최근) 공지 1건만 보여 줍니다 (2026-12-16 지영님 요청).
+     📌 상단 고정한 공지가 있으면 그 공지가 먼저이므로, 고정한 공지가 계속 보입니다. */
   const noticeHome = notices.length ? `<div class="card notice-home" style="margin:14px 0">
       <div class="spread" style="margin-bottom:2px">
         <h2 style="font-size:20px">📢 우리 반 공지</h2>
-        <span class="tiny muted">${esc(classNick(info.class_name))} 반 · 전체 ${notices.length}건</span>
+        <span class="tiny muted">${esc(classNick(info.class_name))} 반</span>
       </div>
       <div class="stack" id="sh-notice-list" style="margin-top:10px;gap:0"></div>
-      ${notices.length >= 2 ? `<div style="margin-top:12px">
-        <button type="button" class="btn sm ghost notice-all-btn" id="sh-notice-all">📋 지난 공지 모두 보기 (전체 ${notices.length}건)</button>
-      </div>` : ''}
     </div>` : '';
 
   $('#view').innerHTML = `
@@ -8430,14 +8429,11 @@ async function viewStudentHome() {
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
 
-  /* 📢 우리 반 공지 — 고정·최신 2건을 먼저, 나머지는 ‘지난 공지 모두 보기’ 창에서 */
+  /* 📢 우리 반 공지 — 마지막 공지 1건만 깔끔하게 */
   if (notices.length) {
-    const SHOW = 2;
     const listEl = $('#sh-notice-list');
-    listEl.innerHTML = notices.slice(0, SHOW).map(noticeItemHTML).join('');
+    listEl.innerHTML = noticeItemHTML(notices[0]);
     bindNoticeImages(listEl);
-    const allBtn = $('#sh-notice-all');
-    if (allBtn) allBtn.addEventListener('click', () => openNoticeListModal(notices, info.class_name));
   }
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
