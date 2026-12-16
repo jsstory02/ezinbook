@@ -331,6 +331,30 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function nl2br(s) { return esc(s).replace(/\n/g, '<br>'); }
+
+/* Supabase Storage는 물체 이름(key)에 한글·공백 같은 비ASCII 글자를 받지 않습니다
+   (`Invalid key: .../사기꾼클럽.png`). 그래서 파일 이름에서 확장자만 떼어 내고
+   본문은 영문·숫자·하이픈·밑줄만 남기며, 남는 글자가 없으면 fallback(photo·file)과
+   시각·난수로 채웁니다. key에는 이 값만 쓰고, 원래 이름은 화면 표시용으로만 씁니다. */
+const SAFE_EXT = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
+  'image/heic': 'heic', 'image/heif': 'heif', 'image/svg+xml': 'svg', 'application/pdf': 'pdf',
+};
+function safeStorageName(name, opts) {
+  const o = opts || {};
+  const raw = String(name || '');
+  const dot = raw.lastIndexOf('.');
+  let ext = dot > 0 ? raw.slice(dot + 1).toLowerCase() : '';
+  if (!/^[a-z0-9]{1,8}$/.test(ext)) ext = SAFE_EXT[String(o.type || '').toLowerCase()] || '';
+  let base = (dot > 0 ? raw.slice(0, dot) : raw)
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(-40);
+  if (!base) base = o.fallback || 'file';
+  const stamp = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${base}-${stamp}-${rand}${ext ? '.' + ext : ''}`;
+}
 /* 수업 자료 주소가 이미지 파일인지 — 확장자로 판단(주소 뒤 ?쿼리·#해시는 뺀다).
    Supabase 스토리지에 올린 파일(/storage/v1/object/public/materials/…png)도 포함된다. */
 function isImageUrl(u) {
@@ -2588,8 +2612,10 @@ async function classNotices(body, cls) {
       for (let i = 0; i < newFiles.length; i++) {
         const f = newFiles[i];
         if (newFiles.length > 1) btnSave.textContent = `사진 올리는 중 ${i + 1}/${newFiles.length}`;
-        const safe = String(f.name || 'photo').replace(/[^\w.\-가-힣]+/g, '_').slice(-60);
-        const path = `notices/${cls.id}/${Date.now()}-${i}-${safe}`;
+        /* 한글 파일명(사기꾼클럽.png)이 그대로 key에 들어가 `Invalid key`가 나던 문제 —
+           key는 ASCII 안전 이름만 쓰고, 원래 이름은 화면(사진 목록)에서만 씁니다. */
+        const safe = safeStorageName(f.name, { type: f.type, fallback: 'photo' });
+        const path = `notices/${cls.id}/${safe}`;
         const { error } = await sb.storage.from('materials').upload(path, f, { upsert: false, contentType: f.type || undefined });
         if (error) throw new Error('사진 올리기에 실패했어요: ' + error.message);
         const { data } = sb.storage.from('materials').getPublicUrl(path);
@@ -6649,8 +6675,8 @@ function openMaterialModal(bookId, material) {
           let url = form.url.value.trim();
           const file = form.file && form.file.files[0];
           if (sel.value === 'file' && file) {
-            const path = `${bookId}/${Date.now()}-${file.name.replace(/[^\w.\-가-힣]+/g, '_')}`;
-            const { error } = await sb.storage.from('materials').upload(path, file, { upsert: false });
+            const path = `${bookId}/${safeStorageName(file.name, { type: file.type, fallback: 'file' })}`;
+            const { error } = await sb.storage.from('materials').upload(path, file, { upsert: false, contentType: file.type || undefined });
             if (error) throw new Error('파일 올리기에 실패했어요: ' + error.message);
             const { data } = sb.storage.from('materials').getPublicUrl(path);
             url = data.publicUrl;
