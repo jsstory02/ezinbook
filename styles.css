@@ -55,6 +55,11 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
 .stack{display:flex; flex-direction:column; gap:10px}
 .grow{flex:1}
 .hide{display:none !important}
+/* 파일 입력칸을 화면에서 감추되 지우지 않고 1px 자리에 투명하게 둡니다.
+   display:none 인 input[type=file] 은 안드로이드 웹뷰·일부 모바일 브라우저에서
+   고르기 창이 안 열릴 수 있어서, label(for) 로 여는 입력칸에 씁니다. */
+.file-vh{position:absolute; width:1px; height:1px; margin:-1px; padding:0; border:0;
+  overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; opacity:0}
 
 /* ---------- top bar ---------- */
 .topbar{
@@ -125,6 +130,7 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
 .btn.danger{color:var(--rose); border-color:#E7C9C5}
 .btn.wide{width:100%}
 .btn[disabled]{opacity:.5; pointer-events:none}
+label.btn{cursor:pointer}
 .linkbtn{background:none;border:0;color:var(--gold);padding:0;font-size:14px}
 
 /* ---------- cards ---------- */

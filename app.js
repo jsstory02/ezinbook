@@ -339,6 +339,14 @@ function isImageUrl(u) {
   const path = s.split('#')[0].split('?')[0];
   return /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(path);
 }
+/* 삼성 인터넷(SamsungBrowser) 29 이상은 <input type="file" accept="image/*" multiple>에서
+   갤러리로 사진을 고르면 입력칸이 멈춰(change 가 오지 않아) 사진이 붙지 않는 버그가 있습니다.
+   (2025년 10월 삼성 인터넷 29부터 알려진 버그 · 탭을 완전히 닫아야 풀림)
+   그래서 삼성 인터넷에서는 multiple 을 빼고 한 장씩 고르게 합니다 — 한 장씩 여러 번
+   골라도 newFiles 에 차례로 쌓여 결과는 같습니다. */
+function multiFilePickAllowed() {
+  return !/SamsungBrowser\//i.test(navigator.userAgent || '');
+}
 function fmtDate(d) {
   if (!d) return '';
   const s = String(d).slice(0, 10);
@@ -2396,9 +2404,9 @@ async function classNotices(body, cls) {
       <div class="field">
         <span>🖼️ 이미지 첨부 (여러 장 가능)</span>
         <div class="row wrap" style="gap:8px;align-items:center;margin-top:2px">
-          <button type="button" class="btn sm gold" id="nt-pick">🖼️ 이미지 고르기</button>
-          <input id="nt-files" type="file" accept="image/*" multiple class="hide">
-          <span class="tiny muted" id="nt-file-note">글 없이 사진만 올려도 돼요. 한 장에 20MB까지, 10장까지.</span>
+          <label class="btn sm gold" for="nt-files" id="nt-pick" role="button" tabindex="0">🖼️ 이미지 고르기</label>
+          <input id="nt-files" type="file" accept="image/*" class="file-vh">
+          <span class="tiny muted" id="nt-file-note"></span>
         </div>
         <div class="notice-thumbs hide" id="nt-thumbs"></div>
       </div>
@@ -2424,6 +2432,14 @@ async function classNotices(body, cls) {
   const fileInput = $('#nt-files');
   const btnSave = $('#nt-save');
   const btnCancel = $('#nt-cancel');
+
+  /* 사진 고르기 — 삼성 인터넷에서는 여러 장(multiple)을 뺍니다. 한 장씩 골라도 차례로 쌓입니다. */
+  const multiOK = multiFilePickAllowed();
+  if (multiOK) fileInput.setAttribute('multiple', '');
+  else fileInput.removeAttribute('multiple');
+  const pickHelp = multiOK
+    ? '글 없이 사진만 올려도 돼요. 한 장에 20MB까지, 10장까지.'
+    : '사진은 한 장씩 골라요. 여러 번 누르면 여러 장 붙어요. (한 장 20MB, 10장까지)';
 
   const clearBlobs = () => {
     blobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} });
@@ -2456,7 +2472,7 @@ async function classNotices(body, cls) {
     const note = $('#nt-file-note');
     if (note) note.textContent = items.length
       ? `사진 ${items.length}장이 붙어 있어요. × 를 누르면 뺄 수 있어요.`
-      : '글 없이 사진만 올려도 돼요. 한 장에 20MB까지, 10장까지.';
+      : pickHelp;
   };
 
   const resetForm = () => {
@@ -2539,7 +2555,12 @@ async function classNotices(body, cls) {
 
   btnCancel.addEventListener('click', resetForm);
 
-  $('#nt-pick').addEventListener('click', () => fileInput.click());
+  /* '이미지 고르기'는 input 을 가리키는 label(for) — 손가락으로 누르면 브라우저가 직접
+     파일 고르기 창을 엽니다. (예전에는 display:none 인 input 에 .click() 을 불렀는데,
+     안드로이드 웹뷰·일부 브라우저에서 그 방식이 파일 창을 안 여는 경우가 있었습니다) */
+  $('#nt-pick').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  });
   fileInput.addEventListener('change', () => {
     const picked = Array.from(fileInput.files || []);
     for (const f of picked) {
@@ -7435,12 +7456,12 @@ async function viewAnthology(query) {
             <b class="small">내가 만든 표지 이미지</b>
             <p class="tiny muted" style="margin:2px 0 8px">PNG·JPG·WebP · A5(148×210mm) 비율이면 페이지에 꼭 차게 들어가요. 글자는 가장자리에서 5mm 안쪽에 두면 잘리지 않아요.</p>
             <div class="row wrap" style="gap:8px">
-              <button type="button" class="btn sm primary" id="a-cover-pickbtn">이미지 고르기</button>
+              <label class="btn sm primary" for="a-cover-file" id="a-cover-pickbtn" role="button" tabindex="0">이미지 고르기</label>
               <button type="button" class="btn sm ghost ${customCover ? '' : 'hide'}" id="a-cover-del">지우기</button>
             </div>
           </div>
         </div>
-        <input type="file" id="a-cover-file" accept="image/*" class="hide">
+        <input type="file" id="a-cover-file" accept="image/*" class="file-vh">
       </div>
       <div class="spread" style="margin:18px 0 10px">
         <h3>전체 구성 컬러</h3>
@@ -7548,7 +7569,9 @@ async function viewAnthology(query) {
   }));
 
   const fileEl = $('#a-cover-file');
-  $('#a-cover-pickbtn').addEventListener('click', () => fileEl.click());
+  $('#a-cover-pickbtn').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileEl.click(); }
+  });
   fileEl.addEventListener('change', () => {
     const f = fileEl.files && fileEl.files[0];
     fileEl.value = '';
