@@ -107,6 +107,29 @@ function teacherPendingNotice(name) {
     </div>`);
 }
 
+/* 선생님 승인 대기 안내 (학생) — 반 코드로 처음 들어온 학생은 선생님이 허락해야 들어갑니다.
+   승인 전에는 반 안의 공지·책·글·퀴즈를 서버에서도 보내지 않습니다. */
+function studentPendingNotice(name, info) {
+  const who = info && info.teacher_name ? `${info.teacher_name} 선생님` : '선생님';
+  const cls = info && info.class_name ? `${esc(info.class_name)}` : '';
+  modal(`
+    <h2 style="margin-bottom:4px">⏳ 선생님 승인을 기다리고 있어요</h2>
+    ${cls ? `<p class="small muted" style="margin:0 0 6px">${cls}</p>` : ''}
+    <p class="small" style="margin:0 0 6px"><b>${esc(name)}</b> 학생으로 들어오려면 ${esc(who)}의 허락이 필요해요.</p>
+    <p class="tiny muted" style="margin:0">${esc(who)}이 허락하면 <b>같은 반 코드와 이름</b>으로 다시 들어와 주세요.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn primary" data-close>알겠어요</button>
+    </div>`);
+  const view = $('#view');
+  if (view && view.querySelector('#s-login')) {
+    const note = el(`<div class="card" style="max-width:440px;margin:14px auto 0;border:1px solid #E7C97A;background:#FFF9EC">
+      <b class="small">⏳ 선생님 승인을 기다리고 있어요</b>
+      <p class="tiny muted" style="margin:4px 0 0">${esc(name)} 학생 신청이 접수됐어요. ${esc(who)}이 허락하면 같은 반 코드와 이름으로 다시 들어와 주세요.</p>
+    </div>`);
+    view.appendChild(note);
+  }
+}
+
 /* 선생님 권한·목록 순서를 서버에서 한 번 받아 옵니다(예전에 로그인한 기기 대비). */
 let teacherFlagsSynced = false;
 async function syncTeacherFlags() {
@@ -494,6 +517,13 @@ async function rpc(fn, args, timeoutMs) {
     const { data, error } = await Promise.race([sb.rpc(fn, args), timeout]);
     if (error) {
       const msg = (error.message || '').replace(/^.*?:\s*/, '') || '문제가 생겼어요.';
+      /* 승인이 취소된 학생이 남아 있는 화면에서 서버가 막으면, 바로 승인 대기 안내로 돌립니다. */
+      if (msg.indexOf('승인을 기다리고') >= 0 && store.student) {
+        const nm = store.student.name;
+        saveStudent(null);
+        if (String(location.hash).indexOf('#/student') === 0) location.hash = '#/student/login';
+        setTimeout(() => studentPendingNotice(nm, null), 120);
+      }
       throw new Error(msg);
     }
     return data;
@@ -913,6 +943,7 @@ async function viewTeacherHome() {
         <div><b>${c.writing_count}</b>질문·글</div>
         <div><b>${c.quiz_count}</b>퀴즈</div>
       </div>
+      ${Number(c.pending_count) > 0 ? `<div class="tag gold" style="margin-top:8px">⏳ 승인을 기다리는 학생 ${c.pending_count}명</div>` : ''}
       <div class="tiny muted" style="margin-top:8px">📚 학생에게 보여줄 책: ${visibleStagesLabel(c.visible_stages)}</div>
     </a>`;
 
@@ -935,7 +966,7 @@ async function viewTeacherHome() {
     <div id="th-list"></div>
     <div class="card flat" style="margin-top:18px">
       <div class="spread wrap" style="gap:8px">
-        <p class="small muted" style="margin:0">학생에게는 <b>반 코드</b>만 알려 주세요. 학생은 가입 없이 이름만 넣고 들어옵니다.</p>
+        <p class="small muted" style="margin:0">학생에게는 <b>반 코드</b>만 알려 주세요. 학생은 이름만 넣고 들어오며, <b>처음 들어온 학생은 선생님이 허락</b>해야 반에 들어옵니다.</p>
         <div class="row wrap">
           <a class="btn sm" href="#/teacher/catalog">도서 목록</a>
           <a class="btn sm" href="#/teacher/quizzes">퀴즈</a>
@@ -1642,7 +1673,7 @@ async function viewClass(classId, query) {
     <div class="chips" style="margin:16px 0">
       <a class="chip ${tab === 'notice' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=notice">📢 공지</a>
       <a class="chip ${tab === 'writings' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=writings">✍️ 질문·글 ${cls.writing_count}</a>
-      <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}</a>
+      <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}${Number(cls.pending_count) > 0 ? ` <span class="tag gold">⏳${cls.pending_count}</span>` : ''}</a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
       <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
       <a class="chip ${tab === 'journal' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=journal">📝 수업일지</a>
@@ -4567,8 +4598,29 @@ async function classWritings(body, cls, query) {
 }
 
 async function classRoster(body, cls) {
-  const roster = await rpc('class_roster', targs({ p_class_id: cls.id }));
+  const rosterAll = await rpc('class_roster', targs({ p_class_id: cls.id }));
+  /* 승인을 기다리는 학생(반 코드로 새로 들어온 이름)과 이미 승인된 학생을 나눕니다. */
+  const pendingSt = rosterAll.filter((r) => r.is_approved === false);
+  const roster = rosterAll.filter((r) => r.is_approved !== false);
   body.innerHTML = `
+    ${pendingSt.length ? `<div class="card" style="margin-bottom:14px;border:1px solid #E7C97A;background:#FFF9EC">
+      <div class="spread wrap" style="gap:8px">
+        <h3 style="margin:0">⏳ 승인을 기다리는 학생 ${pendingSt.length}명</h3>
+        <span class="tiny muted">반 코드로 들어왔어요</span>
+      </div>
+      <p class="tiny muted" style="margin:6px 0 10px">허락하면 그 학생은 바로 반에 들어와 공지·책·퀴즈를 보고 글을 쓸 수 있어요. 거절하면 명단에서 지워집니다.</p>
+      <div class="stack" style="gap:8px">
+        ${pendingSt.map((r) => `
+          <div class="spread wrap" style="gap:8px;background:#fff;border:1px solid #EDE3C8;border-radius:12px;padding:8px 10px">
+            <div><b>${esc(r.name)}</b>
+              <span class="tiny muted">${r.created_at ? `${fmtNoticeWhen(r.created_at)} 신청` : '신청'}</span></div>
+            <div class="row wrap" style="gap:6px">
+              <button type="button" class="btn sm primary" data-approve="${r.id}" data-name="${esc(r.name)}">✓ 허락</button>
+              <button type="button" class="btn sm ghost" style="color:var(--rose)" data-reject="${r.id}" data-name="${esc(r.name)}">거절</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>` : ''}
     <div class="card">
       <div class="spread" style="margin-bottom:12px">
         <h3>학생 명단 ${roster.length}명</h3>
@@ -4586,8 +4638,24 @@ async function classRoster(body, cls) {
           <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
         </tbody></table></div>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
-      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오니, 명단에 없는 이름으로 들어오면 자동으로 추가됩니다. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
+      <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오고, 명단에 없는 이름이면 자동으로 추가되어 <b>선생님 허락을 기다립니다</b>. 위에서 <b>허락</b>을 누르면 그때부터 반에 들어올 수 있어요. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
     </div>`;
+
+  $$('[data-approve]', body).forEach((b) => b.addEventListener('click', async () => {
+    busy(b, true);
+    try {
+      await rpc('teacher_student_approve', targs({ p_class_id: cls.id, p_student_id: b.dataset.approve, p_approve: true }));
+      toast(`${b.dataset.name} 학생을 들여보냈어요`); render();
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
+  $$('[data-reject]', body).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`${b.dataset.name} 학생의 신청을 거절할까요? 명단에서 지워집니다.`)) return;
+    busy(b, true);
+    try {
+      await rpc('teacher_student_approve', targs({ p_class_id: cls.id, p_student_id: b.dataset.reject, p_approve: false }));
+      toast('신청을 거절했어요'); render();
+    } catch (e) { toast(e.message, 'err'); busy(b, false); }
+  }));
 
   $('#add-student', body).addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -8179,7 +8247,7 @@ function viewStudentLogin(query) {
   $('#view').innerHTML = `
     <div style="max-width:440px;margin:16px auto">
       <h1 style="margin-bottom:4px">반 들어가기</h1>
-      <p class="small muted" style="margin-bottom:16px">선생님께 받은 <b>반 코드</b>와 내 이름만 넣으면 돼요. 가입은 없습니다.</p>
+      <p class="small muted" style="margin-bottom:16px">선생님께 받은 <b>반 코드</b>와 내 이름만 넣으면 돼요. 가입은 없고, 처음 들어올 땐 선생님 허락을 기다려요.</p>
       <form class="card" id="s-login">
         <label class="field"><span>반 코드</span>
           <input name="code" required maxlength="6" placeholder="예: AB12CD" value="${esc(pre)}"
@@ -8201,6 +8269,7 @@ function viewStudentLogin(query) {
       const nm = f.name.value.trim();
       if (isNonStudentName(nm)) { toast(`'${nm}'은(는) 학생 이름으로 쓸 수 없어요.`, 'err'); busy(btn, false); return; }
       const info = await rpc('student_join', { p_code: code, p_name: nm });
+      if (info && info.pending) { busy(btn, false); studentPendingNotice(nm, info); return; }
       loginStudent(code, nm, info);
       toast(`${classNick(info.class_name)} 반에 들어왔어요`);
       location.hash = '#/student';
@@ -8212,8 +8281,15 @@ function viewStudentLogin(query) {
 async function viewStudentHome() {
   renderTopbar('home');
   const st = store.student;
-  const [info, read, mineList, lookup] = await Promise.all([
-    rpc('student_join', { p_code: st.code, p_name: st.name }),
+  /* 반 코드로 처음 들어온 학생은 선생님 허락을 기다립니다 — 승인 전에는 아무것도 안 보입니다. */
+  const info = await rpc('student_join', { p_code: st.code, p_name: st.name });
+  if (info && info.pending) {
+    saveStudent(null);
+    location.hash = '#/student/login';
+    setTimeout(() => studentPendingNotice(st.name, info), 80);
+    return;
+  }
+  const [read, mineList, lookup] = await Promise.all([
     rpc('student_class_books', { p_code: st.code, p_student_name: st.name }),
     rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
