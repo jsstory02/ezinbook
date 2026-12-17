@@ -4495,7 +4495,7 @@ async function classBooks(body, cls) {
             <span class="t">${esc(b.title)}</span>
             <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
             ${b.read_on ? `<span class="row" style="gap:4px;align-self:flex-start"><span class="tag gold">${fmtDate(b.read_on)}</span></span>` : ''}
-            ${b.writing_topic ? `<span class="rb-topic">✍️ ${esc(b.writing_topic)}</span>` : ''}
+            ${b.writing_topic ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
           </div>
         </a>`;
     }).join('');
@@ -4510,7 +4510,7 @@ async function classBooks(body, cls) {
           <a class="rb-main" href="${toBook}">
             <b class="rb-title">${esc(b.title)}</b>
             <span class="rb-sub">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span>
-            ${b.writing_topic ? `<span class="rb-topic">✍️ ${esc(b.writing_topic)}</span>` : ''}
+            ${b.writing_topic ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
           </a>
           <span class="rb-date small muted">${b.read_on ? fmtDate(b.read_on) : ''}</span>
         </div>`;
