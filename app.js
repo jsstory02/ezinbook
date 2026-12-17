@@ -731,6 +731,8 @@ function renderTopbar(active) {
    않아서, 앱 자체 확인 창(modal)으로 한 번 더 묻고 나갑니다. */
 function logoutTeacher() {
   stopSubmitWatch();
+  alertWatch.cards = [];
+  renderAlertCards();
   clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
 }
 function logoutStudent() {
@@ -982,7 +984,14 @@ function stopSubmitWatch() {
 }
 function syncSubmitWatch() {
   if (store.teacher && alertEnabled()) startSubmitWatch();
-  else stopSubmitWatch();
+  else {
+    stopSubmitWatch();
+    /* 로그아웃했는데 지난 알림 카드가 남아 있으면 지웁니다(누를 수 없는 카드). */
+    if (!store.teacher && alertWatch.cards.length) {
+      alertWatch.cards = [];
+      renderAlertCards();
+    }
+  }
   paintAlertToggles();
 }
 
