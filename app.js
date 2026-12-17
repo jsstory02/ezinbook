@@ -715,7 +715,7 @@ function renderTopbar(active) {
       <nav class="topnav">${nav.join('')}</nav>
       <div class="top-actions">
         ${isTeacher
-          ? `<span class="who">${who}</span><button type="button" class="btn sm logout" data-logout="teacher">로그아웃</button>`
+          ? `${alertToggleHTML('top')}<span class="who">${who}</span><button type="button" class="btn sm logout" data-logout="teacher">로그아웃</button>`
           : isStudent
             ? `<span class="who">${who}</span><button type="button" class="btn sm logout" data-logout="student">로그아웃</button>`
             : `<a href="#/teacher/login">선생님</a><a href="#/student/login">학생</a>`}
@@ -723,12 +723,14 @@ function renderTopbar(active) {
     </div>`;
   renderClassBar();
   renderTabbar(active, role);
+  syncSubmitWatch();
 }
 
 /* ---------- 로그아웃 ----------
    window.confirm은 삼성 인터넷·카카오톡 같은 인앱 브라우저에서 막히거나 잘 보이지
    않아서, 앱 자체 확인 창(modal)으로 한 번 더 묻고 나갑니다. */
 function logoutTeacher() {
+  stopSubmitWatch();
   clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
 }
 function logoutStudent() {
@@ -860,6 +862,335 @@ function renderTabbar(active, role) {
   ];
   bar.innerHTML = items.map(([href, ico, label, key]) =>
     `<a href="${href}" class="${active === key ? 'on' : ''}"><b>${ico}</b>${label}</a>`).join('');
+}
+
+/* ============================================================
+   🔔 제출 알림 — 수업 중 아이가 질문·글쓰기를 올리면 반 교사에게 바로
+   ------------------
+   · 교사가 로그인해 있는 동안 7초마다 내 반들의 글 수(class_list)를 가볍게 확인하고,
+     수가 늘어난 반만 class_writings 로 최신 글을 받아 '새 글'을 골라 알립니다.
+     (DB는 그대로 두고 이미 있는 RPC 만 씁니다.)
+   · 화면 위쪽에 팝업 카드가 뜨고(브라우저 알림 권한이 없어도 뜹니다),
+     브라우저 알림을 켜 두면 다른 창·탭을 보고 있을 때도 함께 뜹니다.
+   · 상단바·내 반·반 화면의 🔔 알림 켜짐/꺼짐 단추로 켜고 끕니다(기기에 저장).
+   ============================================================ */
+const ALERT_KEY = 'ijiin.submitAlert';   // '0' 이면 꺼짐 · 그 밖에는 켜짐(기본)
+const ALERT_POLL_MS = 7000;              // 7초마다 새 글 확인
+const ALERT_MAX_CARDS = 12;              // 한꺼번에 쌓일 때 화면에 남길 카드 수
+
+const alertWatch = {
+  timer: null,
+  worker: null,
+  running: false,
+  busy: false,
+  startedAt: 0,
+  lastPoll: 0,
+  counts: {},   // class_id → 마지막으로 본 글 수
+  names: {},    // class_id → 반 이름
+  seen: {},     // 이미 알린 writing id
+  cards: [],    // 지금 떠 있는 알림 카드(최신이 앞)
+};
+
+function alertEnabled() {
+  try { return localStorage.getItem(ALERT_KEY) !== '0'; } catch (e) { return true; }
+}
+function alertMs(v) {
+  const t = new Date(String(v || '')).getTime();
+  return isNaN(t) ? 0 : t;
+}
+function alertClock(ms) {
+  const d = new Date(ms || Date.now());
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function alertPreview(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  return s.length > 90 ? `${s.slice(0, 90)}…` : s;
+}
+
+/* ---- 켜고 끄는 단추 (상단바 · 내 반 · 반 화면) ---- */
+function alertToggleHTML(extra) {
+  const on = alertEnabled();
+  return `<button type="button" class="btn sm alert-toggle ${on ? 'on' : 'off'}${extra ? ` ${extra}` : ''}" data-alert-toggle
+    title="${on ? '새 질문·글이 올라오면 바로 알려 드려요. 눌러서 끕니다.' : '알림이 꺼져 있어요. 눌러서 켭니다.'}">
+    <span class="at-ico">${on ? '🔔' : '🔕'}</span><span class="atlabel">알림 ${on ? '켜짐' : '꺼짐'}</span></button>`;
+}
+function paintAlertToggles() {
+  const on = alertEnabled();
+  $$('[data-alert-toggle]').forEach((b) => {
+    b.classList.toggle('on', on);
+    b.classList.toggle('off', !on);
+    b.innerHTML = `<span class="at-ico">${on ? '🔔' : '🔕'}</span><span class="atlabel">알림 ${on ? '켜짐' : '꺼짐'}</span>`;
+    b.title = on ? '새 질문·글이 올라오면 바로 알려 드려요. 눌러서 끕니다.' : '알림이 꺼져 있어요. 눌러서 켭니다.';
+  });
+  const hint = document.getElementById('alert-hint');
+  if (hint) {
+    hint.innerHTML = on
+      ? '🔔 알림 켜짐 — 아이들이 질문·글을 올리면 몇 초 안에 위쪽에 팝업으로 떠요.'
+      : '🔕 알림 꺼짐 — 알림을 켜면 새 질문·글이 올라올 때 바로 알려 드려요.';
+  }
+}
+
+async function toggleSubmitAlert() {
+  const next = !alertEnabled();
+  try { localStorage.setItem(ALERT_KEY, next ? '1' : '0'); } catch (e) { /* 저장이 막혀도 이번에는 적용 */ }
+  if (!next) {
+    stopSubmitWatch();
+    alertWatch.cards = [];
+    renderAlertCards();
+    paintAlertToggles();
+    toast('🔕 알림을 껐어요');
+    return;
+  }
+  /* 켤 때 브라우저 알림 권한이 아직 정해지지 않았으면 이 클릭에서 함께 물어봅니다.
+     거부돼도 앱 안 팝업은 그대로 뜹니다. */
+  let said = false;
+  if ('Notification' in window && Notification.permission === 'default') {
+    try {
+      const p = await Notification.requestPermission();
+      toast(p === 'granted'
+        ? '🔔 알림을 켰어요. 브라우저 알림도 함께 받아요.'
+        : '🔔 알림을 켰어요. 앱 안 팝업으로 알려 드릴게요.');
+      said = true;
+    } catch (e) { /* 권한 창을 못 띄우면 앱 안 팝업만 */ }
+  } else if ('Notification' in window && Notification.permission === 'denied') {
+    toast('🔔 알림을 켰어요. 브라우저 알림은 브라우저 설정에서 켤 수 있어요.');
+    said = true;
+  }
+  alertWatch.counts = {};          // 켤 때의 글 수를 새 기준선으로
+  startSubmitWatch();
+  paintAlertToggles();
+  if (!said) toast('🔔 알림을 켰어요');
+}
+
+/* ---- 새 글 확인 (탭이 백그라운드여도) ---- */
+function startSubmitWatch() {
+  if (!store.teacher || !alertEnabled() || alertWatch.running) return;
+  alertWatch.running = true;
+  alertWatch.startedAt = Date.now();
+  alertWatch.counts = {};
+  alertWatch.seen = {};
+  alertWatch.lastPoll = 0;
+  pollSubmissions(true);            // 지금 글 수를 기준선으로 잡습니다(이때는 알리지 않음)
+  alertWatch.timer = setInterval(() => pollSubmissions(false), ALERT_POLL_MS);
+  startAlertWorker();
+}
+function stopSubmitWatch() {
+  if (alertWatch.timer) clearInterval(alertWatch.timer);
+  alertWatch.timer = null;
+  stopAlertWorker();
+  alertWatch.running = false;
+}
+function syncSubmitWatch() {
+  if (store.teacher && alertEnabled()) startSubmitWatch();
+  else stopSubmitWatch();
+  paintAlertToggles();
+}
+
+/* 브라우저가 뒤에 있는 탭의 setInterval 을 늦춰도(분에 한 번) 알림이 늦지 않게,
+   웹 워커에서도 같은 주기로 한 번씩 찔러 줍니다. 워커를 못 만들면 그냥 넘어갑니다. */
+function startAlertWorker() {
+  if (alertWatch.worker) return;
+  try {
+    const src = 'let t=null;self.onmessage=function(e){'
+      + 'if(e.data==="start"){clearInterval(t);t=setInterval(function(){self.postMessage("tick")},' + ALERT_POLL_MS + ')}'
+      + 'else if(e.data==="stop"){clearInterval(t);t=null}}';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = () => { if (document.visibilityState === 'hidden') pollSubmissions(false); };
+    w.postMessage('start');
+    alertWatch.worker = w;
+  } catch (e) { alertWatch.worker = null; }
+}
+function stopAlertWorker() {
+  const w = alertWatch.worker;
+  alertWatch.worker = null;
+  if (!w) return;
+  try { w.postMessage('stop'); w.terminate(); } catch (e) { /* 무시 */ }
+}
+
+async function pollSubmissions(first) {
+  if (!alertWatch.running || !store.teacher || !alertEnabled()) return;
+  if (alertWatch.busy) return;
+  const now = Date.now();
+  /* 두 갈래(타이머·워커)에서 겹쳐 불러도 한 번만 */
+  if (!first && now - alertWatch.lastPoll < 2500) return;
+  alertWatch.busy = true;
+  alertWatch.lastPoll = now;
+  try {
+    const classes = await rpc('class_list', targs(), 12000);
+    if (!Array.isArray(classes)) return;
+    const grown = [];
+    classes.forEach((c) => {
+      if (!c || !c.id) return;
+      alertWatch.names[c.id] = c.name || '';
+      const n = Number(c.writing_count) || 0;
+      const prev = alertWatch.counts[c.id];
+      alertWatch.counts[c.id] = n;
+      if (prev === undefined) return;          // 첫 확인은 기준선
+      if (n > prev) grown.push({ cls: c, n: n, add: n - prev });
+    });
+    if (!grown.length) return;
+    for (const g of grown) {
+      let fresh = [];
+      try { fresh = await newAlertsForClass(g); } catch (e) { /* 이 반은 다음 차례에 */ }
+      if (!fresh.length) continue;
+      pushSubmitAlerts(fresh);
+      notifyBrowserAlerts(fresh);
+    }
+  } catch (e) {
+    /* 통신이 잠깐 끊겨도 조용히 넘기고 다음 차례에 다시 시도합니다. */
+  } finally {
+    alertWatch.busy = false;
+  }
+}
+
+/* 그 반에서 새로 올라온 질문·글 — 최신 60편에서 먼저 찾고,
+   지난 날짜로 남긴 글이라 못 찾으면 최근 일주일치에서 한 번 더 찾습니다. */
+async function newAlertsForClass(g) {
+  const floor = alertWatch.startedAt - 15000;   // 감지 시작보다 조금 앞까지
+  const grab = async (extra) => {
+    const rows = await rpc('class_writings',
+      targs(Object.assign({ p_class_id: g.cls.id, p_limit: 60 }, extra || {})), 15000);
+    return Array.isArray(rows) ? rows : [];
+  };
+  const pick = (rows) => {
+    const out = [];
+    rows.forEach((w) => {
+      if (!w || !w.id) return;
+      const dup = !!alertWatch.seen[w.id];
+      alertWatch.seen[w.id] = true;
+      if (dup) return;
+      if (isNonStudentName(w.student_name)) return;     // 선생님이 남긴 질문은 빼고
+      if (alertMs(w.created_at) < floor) return;        // 예전 글은 알리지 않음
+      out.push(w);
+    });
+    return out;
+  };
+  let fresh = pick(await grab({}));
+  if (!fresh.length) {
+    fresh = pick(await grab({ p_from: addDaysISO(todayISO(), -7), p_limit: 200 }));
+  }
+  return fresh.map((w) => ({
+    id: w.id,
+    classId: g.cls.id,
+    className: g.cls.name || alertWatch.names[g.cls.id] || '',
+    student: String(w.student_name || '').trim() || '이름 없음',
+    kind: String(w.kind || '질문'),
+    book: String(w.book_title || '').trim(),
+    bookId: w.book_id || '',
+    preview: alertPreview(w.content),
+    at: alertMs(w.created_at) || Date.now(),
+  })).sort((a, b) => a.at - b.at);   // 오래된 것부터 담아 최신이 맨 위로
+}
+
+/* ---- 화면 위쪽 팝업 카드 ---- */
+function alertRoot() {
+  let root = document.getElementById('submit-alerts');
+  if (root) return root;
+  root = document.createElement('div');
+  root.id = 'submit-alerts';
+  root.className = 'sa-root';
+  root.hidden = true;
+  root.setAttribute('role', 'status');
+  root.setAttribute('aria-live', 'polite');
+  root.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('[data-sa-clear]')) {
+      alertWatch.cards = [];
+      renderAlertCards();
+      return;
+    }
+    const close = t.closest('[data-sa-close]');
+    if (close) { dismissAlert(close.dataset.saClose); return; }
+    const go = t.closest('[data-sa-go]');
+    if (go) {
+      const a = alertWatch.cards.find((x) => x.id === go.dataset.saGo);
+      dismissAlert(go.dataset.saGo);
+      if (!a) return;
+      const h = alertHash(a);
+      if (location.hash === h) render(); else location.hash = h;
+    }
+  });
+  document.body.appendChild(root);
+  return root;
+}
+function alertHash(a) {
+  const p = new URLSearchParams();
+  p.set('tab', 'writings');
+  if (a.student) p.set('student', a.student);
+  if (a.bookId) p.set('book', a.bookId);
+  p.set('group', 'date');
+  p.set('sort', 'desc');
+  if (a.id) p.set('w', a.id);
+  return `#/teacher/class/${a.classId}?${p.toString()}`;
+}
+function dismissAlert(id) {
+  alertWatch.cards = alertWatch.cards.filter((x) => x.id !== id);
+  renderAlertCards();
+}
+function pushSubmitAlerts(items) {
+  items.forEach((a) => alertWatch.cards.unshift(a));
+  if (alertWatch.cards.length > ALERT_MAX_CARDS) {
+    alertWatch.cards = alertWatch.cards.slice(0, ALERT_MAX_CARDS);
+  }
+  renderAlertCards();
+}
+function renderAlertCards() {
+  const root = alertRoot();
+  const list = alertWatch.cards;
+  if (!list.length) {
+    root.hidden = true;
+    root.innerHTML = '';
+    return;
+  }
+  root.hidden = false;
+  root.innerHTML = `
+    <div class="sa-head">
+      <b>🔔 새 제출 ${list.length}건</b>
+      <button type="button" class="sa-closeall" data-sa-clear>모두 닫기</button>
+    </div>
+    <div class="sa-list">
+      ${list.map((a) => `
+        <article class="sa-card" data-sa="${esc(a.id)}">
+          <div class="sa-top">
+            <span class="sa-class">${esc(classNick(a.className) || '우리 반')}</span>
+            <span class="sa-kind ${a.kind === '질문' ? 'q' : 'w'}">${esc(a.kind)}</span>
+            <span class="sa-time">${esc(alertClock(a.at))}</span>
+          </div>
+          <div class="sa-main"><b>${esc(a.student)}</b>${a.book ? ` · ${esc(a.book)}` : ''}</div>
+          ${a.preview ? `<p class="sa-prev">${esc(a.preview)}</p>` : ''}
+          <div class="sa-acts">
+            <button type="button" class="btn sm primary" data-sa-go="${esc(a.id)}">바로 보기</button>
+            <button type="button" class="btn sm ghost" data-sa-close="${esc(a.id)}">닫기</button>
+          </div>
+        </article>`).join('')}
+    </div>`;
+}
+
+/* ---- 브라우저(OS) 알림 ---- */
+async function notifyBrowserAlerts(items) {
+  if (!items.length) return;
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const a = items[0];
+    const title = items.length > 1
+      ? `🔔 새 질문·글 ${items.length}건 — ${classNick(a.className)}`
+      : `🔔 ${classNick(a.className)} · ${a.student} ${a.kind}`;
+    const body = items.length > 1
+      ? items.slice(0, 3).map((x) => `${x.student} ${x.kind}${x.book ? ` · ${x.book}` : ''}`).join('\n')
+      : [a.book, a.preview].filter(Boolean).join(' · ');
+    const opts = {
+      body,
+      tag: items.length > 1 ? `submit-${a.classId}-${a.at}` : `submit-${a.id}`,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/favicon-64.png',
+      data: { url: alertHash(a) },
+    };
+    let reg = null;
+    try { reg = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null; } catch (e) { reg = null; }
+    if (reg && reg.showNotification) { await reg.showNotification(title, opts); return; }
+    new Notification(title, opts);
+  } catch (e) { /* 브라우저 알림을 못 띄워도 앱 안 팝업은 그대로 뜹니다 */ }
 }
 
 /* ---------------- router ---------------- */
@@ -1079,11 +1410,13 @@ async function viewTeacherHome() {
         <h1 style="margin-top:2px">내 반</h1>
       </div>
       <div class="row wrap">
+        ${alertToggleHTML('big')}
         ${isListAdmin() ? '<button class="btn ghost sm" id="btn-teacher-admin">👥 선생님 관리</button>' : ''}
         <button class="btn ghost sm" id="btn-teacher-set">선생님 설정</button>
         <button class="btn primary" id="btn-new-class">+ 새 반 만들기</button>
       </div>
     </div>
+    <p class="tiny muted" id="alert-hint" style="margin:-6px 0 14px"></p>
     <div class="chips" id="th-tabs" style="margin:0 0 14px">
       <button type="button" class="chip" data-thtab="mine">🏫 내 북클럽 <b>${mine.length}</b></button>
       <button type="button" class="chip" data-thtab="goyeose">🌿 고여세 독서모임 <b>${goy.length}</b></button>
@@ -1142,6 +1475,7 @@ async function viewTeacherHome() {
   if (setBtn) setBtn.addEventListener('click', openTeacherSettings);
   const adminBtn = $('#btn-teacher-admin');
   if (adminBtn) adminBtn.addEventListener('click', openTeacherAdmin);
+  paintAlertToggles();
 }
 
 /* ============================================================
@@ -2353,6 +2687,7 @@ async function viewClass(classId, query) {
         </div>
       </div>
       <div class="row wrap">
+        ${alertToggleHTML()}
         <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
         <button class="btn sm ghost" id="change-code">코드 바꾸기</button>
         <button class="btn sm ghost" id="edit-class">반 정보 수정</button>
@@ -2374,6 +2709,7 @@ async function viewClass(classId, query) {
   $('#edit-class').addEventListener('click', () => openClassEdit(cls));
   const visBtn = $('#edit-vis');
   if (visBtn) visBtn.addEventListener('click', () => openStudentVisibility(cls));
+  paintAlertToggles();
 
   const body = $('#tab-body');
   if (tab === 'writings') return classWritings(body, cls, query);
@@ -2838,7 +3174,7 @@ function writingItemHTML(w, i, o) {
         ${delOk ? `<button class="btn sm ghost wdel" data-del="${w.id}">지우기</button>` : ''}
       </span>` : '';
   return `
-    <li class="witem">
+    <li class="witem" data-wid="${esc(w.id)}">
       <div class="wmeta">
         <span class="wnum">${i + 1}</span>
         ${opts.showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
@@ -5957,6 +6293,17 @@ async function classWritings(body, cls, query) {
   const goyBtn = $('#f-goyeose', body);
   if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, book: filterState.book || '', onCopied: () => render() }));
   draw();
+
+  /* 🔔 알림의 '바로 보기'로 들어오면 그 글을 화면 가운데로 끌어와 잠깐 빛나게 합니다. */
+  const qW = (query && query.get('w')) || '';
+  if (qW) {
+    const hit = body.querySelector(`[data-wid="${qW}"]`);
+    if (hit) {
+      try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { hit.scrollIntoView(); }
+      hit.classList.add('alert-hit');
+      setTimeout(() => hit.classList.remove('alert-hit'), 4500);
+    }
+  }
 }
 
 async function classRoster(body, cls) {
@@ -10753,6 +11100,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // 로그아웃 버튼은 상단바·학생 홈 어디에 있든 화면을 다시 그려도 계속 동작하도록
   //(버튼마다 리스너를 붙이지 않고) 한 곳에서 받습니다.
   document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest('[data-alert-toggle]');
+    if (t) { e.preventDefault(); toggleSubmitAlert(); return; }
     const b = e.target.closest && e.target.closest('[data-logout]');
     if (!b) return;
     e.preventDefault();
@@ -10762,12 +11111,26 @@ window.addEventListener('DOMContentLoaded', () => {
   render();
   /* 앱을 켜 둔 채였다가 다시 열 때도 반 이름을 새로 맞춥니다 (수업 중 반 이름 변경 반영) */
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') syncClassNamesOnResume();
+    if (document.visibilityState === 'visible') {
+      syncClassNamesOnResume();
+      /* 화면으로 돌아오면 밀려 있던 확인을 바로 한 번 */
+      if (alertWatch.running) pollSubmissions(false);
+    }
   });
   window.addEventListener('pageshow', (e) => { if (e.persisted) syncClassNamesOnResume(); });
   window.addEventListener('focus', syncClassNamesOnResume);
   // 홈 화면에 추가(PWA) — 오프라인 첫 화면용 서비스 워커
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  /* 브라우저 알림을 누르면 서비스 워커가 보내는 '그 글 열기' */
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const d = (e.data || {});
+      if (d.type !== 'open-alert' || !d.url) return;
+      const h = String(d.url).replace(/^.*#/, '#');
+      if (h && h !== location.hash) location.hash = h;
+      else render();
+    });
   }
 });
