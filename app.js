@@ -1018,6 +1018,7 @@ async function pollSubmissions(first) {
   try {
     const classes = await rpc('class_list', targs(), 12000);
     if (!Array.isArray(classes)) return;
+    store.classes = classes;   // 반 목록도 조용히 최신으로 (새 반·이름·글 수)
     const grown = [];
     classes.forEach((c) => {
       if (!c || !c.id) return;
@@ -2663,8 +2664,16 @@ function openNewClass(goyeose) {
    ============================================================ */
 async function viewClass(classId, query) {
   renderTopbar('classes');
-  const classes = store.classes || await rpc('class_list', targs());
-  const cls = classes.find((c) => c.id === classId);
+  let classes = store.classes || await rpc('class_list', targs());
+  let cls = classes.find((c) => c.id === classId);
+  if (!cls) {
+    /* 🔔 알림에서 막 만든 반으로 바로 올 때처럼 목록이 낡아 있으면 한 번 새로 받아 봅니다. */
+    try {
+      classes = await rpc('class_list', targs());
+      store.classes = classes;
+      cls = classes.find((c) => c.id === classId);
+    } catch (e) { /* 그냥 아래 '반을 찾을 수 없어요'로 */ }
+  }
   if (!cls) { $('#view').innerHTML = `<div class="card">반을 찾을 수 없어요.</div>`; return; }
   /* 반에 들어오면 📢 공지가 먼저 보입니다 (2026-12-11 지영님 요청).
      ?tab=… 로 들어오면 그 탭을 그대로 엽니다. */
