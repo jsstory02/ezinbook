@@ -16,8 +16,11 @@
   var STAGE_ORDER = { '새싹': 1, '나무': 2, '열매': 3, '우리고전': 4, '한국사': 5, '세계사': 6 };
 
   function stageRank(name) {
-    var s = String(name || '').split(' ')[0];
-    return (STAGE_ORDER[s] || 9) * 100 + '가나다라마바'.indexOf(String(name || '').split(' ')[1] || '가');
+    var full = String(name || '');
+    var s = full.split(' ')[0];
+    var sub = '가나다라마바'.indexOf(full.split(' ')[1] || '가');
+    if (sub < 0) sub = 9;   // '(단계 공통)' 같은 이름은 뒤로
+    return (STAGE_ORDER[s] || 9) * 100 + sub;
   }
   function cafeLink(id) { return DATA.meta.cafe + '/' + id; }
 

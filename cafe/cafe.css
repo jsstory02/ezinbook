@@ -28,7 +28,10 @@ main{max-width:900px;margin:0 auto;padding:14px 14px 60px}
 .h2{font-family:'Jua',sans-serif;font-size:19px;color:var(--navy);margin:22px 0 8px}
 .note{font-size:13px;line-height:1.6;color:var(--muted);background:#fffdf8;border:1px solid var(--line);
   border-radius:12px;padding:10px 12px;margin:0 0 12px}
-.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;-webkit-overflow-scrolling:touch}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.gtabs{scrollbar-width:none}
+.gtabs::-webkit-scrollbar{display:none}
 .chip{flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--navy2);font-size:13px;
   padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
 .chip.on{background:var(--gold2);border-color:var(--gold);color:#4a3510;font-weight:700}
