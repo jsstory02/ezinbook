@@ -274,7 +274,7 @@
       blocked.forEach(function (b) {
         html += '<div class="q"><div class="top"><span class="who">' + esc(b.name) + '</span>' +
           '<span class="tag">' + b.count + '건 회원공개</span></div>' +
-          '<div class="body muted">' + b.e.g.map(esc).join(' · ') + '</div></div>';
+          '<div class="body muted">' + (b.examples||[]).map(esc).join(' · ') + '</div></div>';
       });
       html += '</div>';
     }
