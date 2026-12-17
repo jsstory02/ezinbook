@@ -1107,6 +1107,7 @@ async function viewTeacherHome() {
       const tools = canSeeGoyeoseHistory() ? `<div class="row wrap" style="gap:8px;margin:0 0 12px">
           <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
           <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 전체 질문</button>
+          <a class="btn sm ghost" href="/cafe/" target="_blank" rel="noopener">🗂 고여세 자료실</a>
         </div>` : '';
       box.innerHTML = tools + (goy.length
         ? `<p class="small muted" style="margin:0 0 12px">🌿 고여세 독서모임 반들이에요. 고여세 반끼리는 선생님 질문을 책별로 모아 보고, 다른 시즌 질문을 이 반에 담아 쓸 수 있어요.</p>
