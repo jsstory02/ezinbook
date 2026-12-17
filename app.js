@@ -397,6 +397,88 @@ function todayISO() {
   const off = n.getTimezoneOffset() * 60000;
   return new Date(n - off).toISOString().slice(0, 10);
 }
+
+/* ============================================================
+   📅 공지 회차 · 모임 날짜 (2026-12-17 지영님 요청)
+   ------------------------------------------------------------
+   공지에 '모임 날짜(event_date)'를 넣어 두면, 한국 시간 오늘 기준으로
+   아직 지나지 않은 **가장 가까운 회차 공지**가 맨 위에 뜨고,
+   지난 회차는 '지난 공지'로 내려가며, 아직 오지 않은 회차는 숨습니다.
+   (예: 1/5 모임이 지나면 1/6부터 1/19 2회차 공지가 맨 위)
+   날짜가 없는 일반 공지는 예전처럼 마지막에 쓴 1건이 보입니다.
+   ============================================================ */
+const NOTICE_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+/* 한국 시간 오늘 'YYYY-MM-DD' — 기기 시간대와 상관없이 한국 날짜로 셉니다. */
+function todayKST() {
+  try {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  } catch (e) {
+    return todayISO();
+  }
+}
+/* 'YYYY-MM-DD' 에 며칠을 더한 날짜 */
+function addDaysISO(iso, days) {
+  const s = String(iso || '').slice(0, 10);
+  if (!s) return '';
+  const [y, m, d] = s.split('-').map(Number);
+  const t = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  t.setUTCDate(t.getUTCDate() + days);
+  return t.toISOString().slice(0, 10);
+}
+/* 모임 날짜 — '2027. 1. 19 (화)' */
+function fmtEventDate(d, withWeekday) {
+  const s = String(d || '').slice(0, 10);
+  const [y, m, dd] = s.split('-');
+  if (!y || !m || !dd) return s;
+  const t = new Date(`${y}-${m}-${dd}T00:00:00`);
+  const w = withWeekday && !isNaN(t.getTime()) ? ` (${NOTICE_WEEKDAYS[t.getDay()]})` : '';
+  return `${y}. ${Number(m)}. ${Number(dd)}${w}`;
+}
+function noticeEventDate(n) {
+  return String((n && n.event_date) || '').slice(0, 10);
+}
+/* 공지 목록을 화면 순서로 정리합니다.
+   · 회차 번호: 저장된 round_no 가 있으면 그것, 없으면 날짜 순서로 자동
+   · state: current(맨 위에 뜨는 회차) / upcoming(아직 안 온 회차)
+            / past(지난 회차) / general(날짜 없는 일반 공지)
+   · forStudent 면 아직 오지 않은 회차는 빼고 돌려줍니다(서버도 같은 기준).
+   · 정렬: 📌 고정 → 이번 회차 → 지난 회차(최근 순) → 일반(최신 순) → 다가오는(가까운 순) */
+function arrangeNotices(list, opts) {
+  const forStudent = !!(opts && opts.forStudent);
+  const today = todayKST();
+  const rows = (list || []).map((n) => Object.assign({}, n, { _d: noticeEventDate(n) }));
+  const dated = rows.filter((r) => r._d)
+    .sort((a, b) => a._d.localeCompare(b._d) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  /* 회차 번호: 선생님이 회차를 직접 넣은 공지가 하나라도 있으면 그 번호를 쓰고,
+     번호 없이 날짜만 넣은 공지는 번호를 지어내지 않습니다(번호가 엇갈리지 않게).
+     회차를 아예 안 넣은 반은 날짜 순서로 1·2·3… 을 붙입니다. */
+  const anyRound = dated.some((r) => Number(r.round_no) > 0);
+  dated.forEach((r, i) => {
+    r._round = Number(r.round_no) > 0 ? Number(r.round_no) : (anyRound ? 0 : i + 1);
+  });
+  rows.forEach((r) => { if (!r._d) r._round = 0; });
+  const upcoming = dated.filter((r) => r._d >= today);
+  const cur = upcoming.length ? upcoming[0] : (dated.length ? dated[dated.length - 1] : null);
+  const cut = cur ? cur._d : today;
+  rows.forEach((r) => {
+    if (!r._d) r._state = 'general';
+    else if (cur && String(r.id) === String(cur.id)) r._state = 'current';
+    else if (r._d <= cut) r._state = 'past';
+    else r._state = 'upcoming';
+  });
+  const shown = forStudent ? rows.filter((r) => r._state !== 'upcoming') : rows;
+  const rank = (s) => (s === 'current' ? 0 : s === 'past' ? 1 : s === 'general' ? 2 : 3);
+  shown.sort((a, b) => {
+    const pa = a.pinned ? 0 : 1, pb = b.pinned ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ra = rank(a._state), rb = rank(b._state);
+    if (ra !== rb) return ra - rb;
+    if (a._state === 'past' && a._d !== b._d) return b._d.localeCompare(a._d);
+    if (a._state === 'upcoming' && a._d !== b._d) return a._d.localeCompare(b._d);
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  });
+  return shown;
+}
 function el(html) {
   const d = document.createElement('div');
   d.innerHTML = html.trim();
@@ -793,6 +875,15 @@ async function render() {
   const view = $('#view');
   view.innerHTML = '<div class="empty"><span class="ico">📖</span>불러오는 중…</div>';
   try {
+    /* 📢 학부모 공개 공지 — 로그인 없이 ?notice=<ID> 또는 #/notice/<ID> 로 엽니다.
+       한 번 열면 주소를 #/notice/<ID> 로 바꿔 두어, 앱 안 다른 화면으로 넘어갈 때
+       공개 화면에 묶이지 않게 합니다. */
+    const pubNotice = new URLSearchParams(location.search || '').get('notice')
+      || (parts[0] === 'notice' ? parts[1] : '');
+    if (pubNotice) {
+      try { history.replaceState(null, '', `${location.pathname}#/notice/${encodeURIComponent(pubNotice)}`); } catch (e) {}
+      return viewPublicNotice(pubNotice);
+    }
     if (parts.length === 0) return viewHome();
     if (parts[0] === 'teacher') {
       if (parts[1] === 'login') return viewTeacherLogin();
@@ -2365,10 +2456,20 @@ function openNoticeImage(url) {
       <button type="button" class="btn ghost" data-close>닫기</button>
     </div>`, { sheetClass: 'sheet-img' });
 }
+/* 공지 위에 붙는 이름표 — 이번 회차 / 다가오는 회차 / 지난 회차 / 모임 날짜·회차 */
+function noticeTagHTML(n) {
+  const d = noticeEventDate(n);
+  const st = (n && n._state) || 'general';
+  return `${st === 'current' ? '<span class="tag gold">📢 이번 회차</span>' : ''}
+    ${st === 'upcoming' ? '<span class="tag green">🕓 다가오는 회차</span>' : ''}
+    ${st === 'past' ? '<span class="tag">지난 회차</span>' : ''}
+    ${d ? `<span class="tag date">📅 ${esc(fmtEventDate(d, true))}${n._round ? ` · ${n._round}회차` : ''}</span>` : ''}`;
+}
 function noticeItemHTML(n) {
-  return `<div class="notice-item${n.pinned ? ' pinned' : ''}">
+  return `<div class="notice-item${n.pinned ? ' pinned' : ''}${n._state === 'current' ? ' is-current' : ''}">
     <div class="notice-meta">
       ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
+      ${noticeTagHTML(n)}
       <span class="tiny muted">${fmtNoticeWhen(n.created_at)}</span>
     </div>
     ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
@@ -2392,6 +2493,167 @@ function openOlderNoticesModal(older, className) {
   list.innerHTML = older.map(noticeItemHTML).join('');
   bindNoticeImages(list);
 }
+/* ============================================================
+   📤 공지 공유 · 🌐 학부모 공개 보기 (2026-12-17 지영님 요청)
+   ------------------------------------------------------------
+   공개 주소: https://inbookclub.vercel.app/?notice=<공지ID>
+   로그인 없이 **그 공지 1건만** 보입니다 — 반 이름·선생님 이름·제목·
+   본문·사진뿐이고, 학생 이름·아이들 글·반 코드는 절대 나오지 않습니다.
+   ============================================================ */
+function noticePublicUrl(id) {
+  const path = String(location.pathname || '/').replace(/index\.html$/, '');
+  return `${location.origin}${path || '/'}?notice=${encodeURIComponent(String(id || ''))}`;
+}
+/* 카톡에 붙여 넣을 안내 문구 — 제목·날짜·링크가 한 번에 들어갑니다. */
+function noticeShareText(n, cls) {
+  const d = noticeEventDate(n);
+  const nick = classNick((cls && cls.name) || n.class_name || '');
+  const round = n._round || n.round_no || 0;
+  const lines = [`📢 ${nick} 반 ${round ? round + '회차 ' : ''}안내${d ? ` · ${fmtEventDate(d, true)}` : ''}`];
+  const title = String(n.title || '').trim();
+  const text = parseNoticeBody(n.body).text;
+  if (title) lines.push(title);
+  else if (text) lines.push(text.split('\n').filter(Boolean)[0].slice(0, 90));
+  lines.push(noticePublicUrl(n.id));
+  return lines.join('\n');
+}
+/* 이미지 저장 — blob 내려받기가 되면 그대로, 안 되면 새 창에서 열어
+   길게 눌러 저장하게 합니다. (삼성 인터넷·인앱 브라우저 대비) */
+async function saveNoticeImage(url, name) {
+  const file = String(name || 'inbook-notice').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60);
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (!res.ok) throw new Error('no');
+    const blob = await res.blob();
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = /\.[a-z0-9]{2,4}$/i.test(file) ? file : `${file}.jpg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(href); } catch (e) {} }, 8000);
+    toast('이미지를 저장했어요. 폰의 다운로드 폴더를 봐 주세요.');
+  } catch (e) {
+    try { window.open(url, '_blank'); } catch (e2) { location.href = url; }
+    toast('이미지를 새 창에서 열었어요. 길게 눌러 저장해 주세요.');
+  }
+}
+function openNoticeShare(n, cls) {
+  const imgs = parseNoticeBody(n.body).images;
+  const url = noticePublicUrl(n.id);
+  const nick = classNick((cls && cls.name) || n.class_name || '');
+  const when = noticeEventDate(n);
+  const m = modal(`
+    <div class="spread" style="margin-bottom:2px">
+      <h2 style="margin:0">📤 공지 공유</h2>
+      <span class="tiny muted">${esc(nick)} 반${when ? ` · ${esc(fmtEventDate(when, true))}` : ''}</span>
+    </div>
+    <p class="small muted" style="margin:6px 0 12px">학부모님·아이들 단톡방에 붙여 넣으세요. <b>로그인 없이</b> 이 공지 1건만 열립니다. (학생 이름·아이들 글·반 코드는 보이지 않아요)</p>
+    ${(n.title || '').trim() ? `<div class="notice-title" style="margin:0 0 8px">${esc(n.title)}</div>` : ''}
+    <label class="field"><span>공개 주소</span>
+      <input id="sh-url" type="text" readonly value="${esc(url)}" style="font-size:13px" onfocus="this.select()"></label>
+    <div class="row wrap" style="gap:8px;margin-top:2px">
+      <button type="button" class="btn primary" id="sh-copy">🔗 링크 복사</button>
+      <button type="button" class="btn gold" id="sh-copy-all">💬 안내 문구까지 복사</button>
+      <button type="button" class="btn ghost" id="sh-open">👀 학부모 화면</button>
+    </div>
+    <p class="tiny muted" style="margin:10px 0 0">💬 를 누르면 아래처럼 복사돼요.</p>
+    <pre class="share-preview">${esc(noticeShareText(n, cls))}</pre>
+    ${imgs.length ? `<div class="spread" style="margin:18px 0 8px">
+        <h3 style="margin:0">🖼️ 공지 이미지 ${imgs.length}장</h3>
+        <button type="button" class="btn sm ghost" id="sh-save-all">전체 저장</button>
+      </div>
+      <p class="tiny muted" style="margin:0 0 8px">'저장'을 누르면 폰의 다운로드 폴더에 담깁니다. 안 되면 이미지가 새 창에서 열리니 길게 눌러 저장해 주세요.</p>
+      <div class="share-imgs">${imgs.map((u, i) => `
+        <div class="share-img">
+          <img src="${esc(u)}" alt="공지 그림 ${i + 1}" loading="lazy">
+          <div class="row" style="gap:6px;justify-content:center">
+            <button type="button" class="btn sm gold" data-save-img="${esc(u)}">저장</button>
+            <button type="button" class="btn sm ghost" data-view-img="${esc(u)}">크게</button>
+          </div>
+        </div>`).join('')}</div>` : '<p class="tiny muted" style="margin:14px 0 0">이 공지에는 붙인 사진이 없어요.</p>'}
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button type="button" class="btn ghost" data-close>닫기</button>
+    </div>`, { sheetClass: 'sheet-notice' });
+
+  $('#sh-copy', m.wrap).addEventListener('click', () => copyText(url));
+  $('#sh-copy-all', m.wrap).addEventListener('click', () => copyText(noticeShareText(n, cls)));
+  $('#sh-open', m.wrap).addEventListener('click', () => window.open(url, '_blank'));
+  const saveAll = $('#sh-save-all', m.wrap);
+  if (saveAll) saveAll.addEventListener('click', async () => {
+    busy(saveAll, true);
+    for (let i = 0; i < imgs.length; i++) await saveNoticeImage(imgs[i], `공지-${nick}-${i + 1}`);
+    busy(saveAll, false);
+  });
+  $$('[data-save-img]', m.wrap).forEach((b) => b.addEventListener('click', () => saveNoticeImage(b.dataset.saveImg, `공지-${nick}`)));
+  $$('[data-view-img]', m.wrap).forEach((b) => b.addEventListener('click', () => openNoticeImage(b.dataset.viewImg)));
+}
+
+/* 학부모가 링크로 여는 공개 공지 — 학생·교사 화면과 무관하게 그 공지 1건만. */
+function renderPublicTopbar() {
+  const bar = $('#topbar');
+  const cb = document.getElementById('classbar');
+  if (cb) cb.remove();
+  $('#tabbar').hidden = true;
+  bar.innerHTML = `<div class="topbar-in">
+      <a class="logo" href="./"><span class="mark">북</span><span class="logo-txt">인문고전 북클럽</span></a>
+      <div class="top-actions"><span class="tiny muted">공지 안내</span></div>
+    </div>`;
+}
+async function viewPublicNotice(id) {
+  renderPublicTopbar();
+  const view = $('#view');
+  view.innerHTML = '<div class="empty"><span class="ico">📢</span>불러오는 중…</div>';
+  let n = null;
+  try {
+    n = await rpc('notice_public_get', { p_notice_id: id }, 15000);
+  } catch (e) {
+    view.innerHTML = `<div class="card empty"><span class="ico">😥</span>공지를 불러오지 못했어요.<br><span class="tiny">${esc(e.message || '')}</span></div>`;
+    return;
+  }
+  if (!view.isConnected) return;
+  if (!n || !n.ok) {
+    view.innerHTML = `<div class="pub-wrap"><div class="pub-card" style="text-align:center">
+      <div style="font-size:38px;line-height:1.2">📭</div>
+      <h2 style="margin:10px 0 6px">안내를 찾을 수 없어요</h2>
+      <p class="small muted" style="margin:0">링크가 잘못되었거나, 선생님이 이 공지를 내렸을 수 있어요.<br>선생님께 새 링크를 받아 주세요.</p>
+      <div class="row" style="justify-content:center;margin-top:16px"><a class="btn ghost" href="./">북클럽 앱 열기</a></div>
+    </div></div>`;
+    return;
+  }
+  const parsed = parseNoticeBody(n.body);
+  const round = Number(n.round_no) > 0 ? Number(n.round_no) : 0;
+  const when = String(n.event_date || '').slice(0, 10);
+  const nick = classNick(n.class_name || '');
+  document.title = `${(n.title || '').trim() || '공지'} · 인문고전 북클럽`;
+  view.innerHTML = `<div class="pub-wrap">
+    <div class="pub-card">
+      <div class="pub-kicker">📢 ${esc(nick)} 반 ${round ? round + '회차 ' : ''}안내</div>
+      ${when ? `<div class="pub-when">🗓 ${esc(fmtEventDate(when, true))}</div>` : ''}
+      ${(n.title || '').trim() ? `<h1 class="pub-title">${esc(n.title)}</h1>` : ''}
+      ${parsed.text ? `<div class="pub-body">${esc(parsed.text)}</div>` : ''}
+      ${parsed.images.length ? `<div class="pub-imgs">${parsed.images.map((u, i) => `
+        <div class="pub-img">
+          <img src="${esc(u)}" alt="공지 그림 ${i + 1}" loading="lazy">
+          <div class="row" style="justify-content:center;gap:6px;margin-top:8px">
+            <button type="button" class="btn sm gold" data-save-img="${esc(u)}">🖼 이미지 저장</button>
+            <button type="button" class="btn sm ghost" data-view-img="${esc(u)}">크게 보기</button>
+          </div>
+        </div>`).join('')}</div>` : ''}
+      <div class="pub-foot">
+        ${esc(nick)} 반${(n.teacher_name || '').trim() ? ` · ${esc(n.teacher_name)} 선생님` : ''}${n.posted_at ? ` · ${esc(fmtNoticeWhen(n.posted_at))} 올림` : ''}<br>
+        인문고전 북클럽
+      </div>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:14px">
+      <a class="btn ghost sm" href="./">북클럽 앱 열기</a>
+    </div>
+  </div>`;
+  $$('[data-save-img]', view).forEach((b) => b.addEventListener('click', () => saveNoticeImage(b.dataset.saveImg, `공지-${nick}`)));
+  $$('[data-view-img]', view).forEach((b) => b.addEventListener('click', () => openNoticeImage(b.dataset.viewImg)));
+}
+
 /* ============================================================
    반별 공지 (교사)
    ============================================================ */
@@ -2419,9 +2681,17 @@ async function classNotices(body, cls) {
         <h3 id="nt-form-title">새 공지 쓰기</h3>
         <span class="tiny muted" id="nt-editing"></span>
       </div>
-      <p class="small muted" style="margin:4px 0 12px">이 반 아이들 화면 맨 위에 <b>📢 우리 반 공지</b>로 보이며, <b>가장 마지막 공지 1건</b>만 보입니다. <b>📌 상단 고정</b>을 켜 두면 그 공지가 계속 보여요.</p>
+      <p class="small muted" style="margin:4px 0 12px">아이·학부모 화면 위쪽 <b>📢 우리 반 공지</b>에 <b>1건</b>이 보입니다. <b>모임 날짜</b>를 넣으면 그 회차 공지가 맨 위에 뜨고, <b>모임 날짜가 지나면 다음 회차 공지로 저절로 바뀝니다</b>. 날짜를 넣지 않은 공지는 지금처럼 마지막에 쓴 1건이 보이고, <b>📌 고정</b>한 공지는 회차와 상관없이 계속 맨 위에 보여요.</p>
       <label class="field"><span>제목 (선택)</span>
-        <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 다음 주 수업 안내"></label>
+        <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 2회차 《명심보감》 안내"></label>
+      <div class="formline">
+        <label class="field"><span>📅 모임 날짜 (선택)</span>
+          <input type="date" id="nt-date"></label>
+        <label class="field"><span>회차 (선택)</span>
+          <input type="number" id="nt-round" min="1" max="200" inputmode="numeric" placeholder="날짜 순서로 자동"></label>
+      </div>
+      <p class="tiny muted" id="nt-date-hint" style="margin:-6px 0 8px"></p>
+      <div class="row wrap" id="nt-round-chips" style="gap:6px;margin:0 0 12px"></div>
       <label class="field"><span>내용</span>
         <textarea id="nt-body" style="min-height:130px" placeholder="아이들에게 전할 내용을 적어 주세요. 줄바꿈도 그대로 보여요."></textarea></label>
       <div class="field">
@@ -2443,18 +2713,59 @@ async function classNotices(body, cls) {
     </div>
 
     <div class="spread" style="margin:22px 0 10px">
-      <h2>지난 공지</h2>
+      <h2>올린 공지</h2>
       <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
     </div>
-    <p class="small muted" style="margin:-4px 0 10px">기본으로는 <b>마지막 공지 1건</b>만 보여요. 그 전 공지는 아래 <b>이전 공지 더 보기</b>로 펼쳐서 <b>수정</b>·<b>삭제</b>할 수 있어요.</p>
+    <p class="small muted" id="nt-now" style="margin:-4px 0 10px"></p>
     <div class="stack" id="nt-list"></div>`;
 
   const fTitle = $('#nt-title');
   const fBody = $('#nt-body');
   const fPin = $('#nt-pinned');
+  const fDate = $('#nt-date');
+  const fRound = $('#nt-round');
   const fileInput = $('#nt-files');
   const btnSave = $('#nt-save');
   const btnCancel = $('#nt-cancel');
+
+  /* 회차 날짜 — 지난 회차 공지(가장 늦은 모임 날짜)를 보고 '다음 회차'를 짐작해
+     한 번에 채워 넣는 칩을 마련합니다. (격주 화요일이면 +14일)
+     ※ 날짜를 미리 채워 두지는 않습니다 — 일반 공지를 쓰다 회차 공지가 되는 일이 없게. */
+  const drawDateHelp = () => {
+    const hint = $('#nt-date-hint');
+    const chips = $('#nt-round-chips');
+    if (!hint || !chips) return;
+    const dated = notices.filter((n) => noticeEventDate(n))
+      .sort((a, b) => noticeEventDate(a).localeCompare(noticeEventDate(b)));
+    const last = dated.length ? dated[dated.length - 1] : null;
+    const lastD = last ? noticeEventDate(last) : '';
+    const lastR = last ? (Number(last.round_no) > 0 ? Number(last.round_no) : dated.length) : 0;
+    const nextD = lastD ? addDaysISO(lastD, 14) : '';
+    const nextR = lastR ? lastR + 1 : 1;
+    const picked = String(fDate.value || '').slice(0, 10);
+    hint.innerHTML = picked
+      ? `📅 <b>${esc(fmtEventDate(picked, true))}</b> — 이 날짜까지 이 공지가 맨 위에 뜨고, 다음 날부터 다음 회차 공지로 바뀝니다. 날짜를 비우면 일반 공지가 돼요.`
+      : (lastD
+        ? `지난 회차는 <b>${esc(fmtEventDate(lastD, true))}${lastR ? ` · ${lastR}회차` : ''}</b>예요. 날짜를 넣지 않으면 일반 공지로 올라가요.`
+        : '날짜를 비우면 일반 공지로 올라가고, 날짜를 넣으면 그 회차 공지가 맨 위에 떠요.');
+    let html = '';
+    if (!picked && nextD) html += `<button type="button" class="chip" data-next-round="${nextD}|${nextR}">📅 다음 회차로 넣기 · 2주 뒤 ${esc(fmtEventDate(nextD, true))}${nextR ? ` · ${nextR}회차` : ''}</button>`;
+    if (picked) html += `<button type="button" class="chip" data-clear-date="1">날짜 비우기</button>`;
+    chips.innerHTML = html;
+    $$('[data-next-round]', chips).forEach((b) => b.addEventListener('click', () => {
+      const [d, r] = String(b.dataset.nextRound || '').split('|');
+      fDate.value = d;
+      if (!String(fRound.value || '').trim()) fRound.value = r || '';
+      drawDateHelp();
+    }));
+    $$('[data-clear-date]', chips).forEach((b) => b.addEventListener('click', () => {
+      fDate.value = ''; fRound.value = ''; drawDateHelp();
+    }));
+  };
+  fDate.addEventListener('change', () => {
+    if (!fDate.value) fRound.value = '';
+    drawDateHelp();
+  });
 
   /* 사진 고르기 — 삼성 인터넷에서는 여러 장(multiple)을 뺍니다. 한 장씩 골라도 차례로 쌓입니다. */
   const multiOK = multiFilePickAllowed();
@@ -2505,52 +2816,81 @@ async function classNotices(body, cls) {
     fTitle.value = '';
     fBody.value = '';
     fPin.checked = false;
+    fDate.value = '';
+    fRound.value = '';
     fileInput.value = '';
     $('#nt-form-title').textContent = '새 공지 쓰기';
     $('#nt-editing').textContent = '';
     btnSave.textContent = '공지 올리기';
     btnCancel.classList.add('hide');
     drawThumbs();
+    drawDateHelp();
   };
 
   let olderOpen = false;  // ‘이전 공지 더 보기’ 펼침 상태 — 기본은 접힘(마지막 공지 1건만)
 
   const noticeCardHTML = (n) => {
     const edited = n.updated_at && n.created_at && String(n.updated_at) !== String(n.created_at);
-    return `<div class="wcard notice-card">
+    const d = noticeEventDate(n);
+    return `<div class="wcard notice-card${n._state === 'current' ? ' is-current' : ''}">
       <div class="who">
+        ${n._state === 'current' ? '<span class="tag gold">📢 지금 맨 위에 뜨는 공지</span>' : ''}
+        ${n._state === 'upcoming' ? '<span class="tag green">🕓 다가오는 회차</span>' : ''}
+        ${n._state === 'past' ? '<span class="tag">지난 회차</span>' : ''}
+        ${d ? `<span class="tag date">📅 ${esc(fmtEventDate(d, true))}${n._round ? ` · ${n._round}회차` : ''}</span>` : ''}
         ${n.pinned ? '<span class="tag gold">📌 고정</span>' : ''}
-        <span>${fmtNoticeWhen(n.created_at)}</span>
-        ${edited ? `<span class="tiny muted">· 수정 ${fmtNoticeWhen(n.updated_at)}</span>` : ''}
         <span class="grow"></span>
+        <button type="button" class="btn sm gold" data-share="${esc(n.id)}">📤 공유</button>
         <button type="button" class="btn sm ghost" data-edit="${n.id}">수정</button>
         <button type="button" class="btn sm ghost danger" data-del="${n.id}">삭제</button>
       </div>
       ${(n.title || '').trim() ? `<div class="notice-title">${esc(n.title)}</div>` : ''}
       <div class="body">${noticeBodyHTML(n.body)}</div>
+      <div class="tiny muted" style="margin-top:8px">${fmtNoticeWhen(n.created_at)}에 올림${edited ? ` · ${fmtNoticeWhen(n.updated_at)} 수정` : ''}</div>
     </div>`;
   };
 
   const drawList = () => {
     const box = $('#nt-list');
     $('#nt-count').textContent = String(notices.length);
-    if (!notices.length) {
+    const rows = arrangeNotices(notices);
+    /* 지금 학부모·아이 화면에 무엇이 맨 위에 뜨는지 한 줄로 알려 줍니다. */
+    const nowEl = $('#nt-now');
+    if (nowEl) {
+      const cur = rows.find((r) => r._state === 'current');
+      const pin = rows.find((r) => r.pinned);
+      if (pin && (!cur || String(pin.id) !== String(cur.id))) {
+        nowEl.innerHTML = `아이·학부모 화면에는 📌 고정한 공지가 계속 맨 위에 보입니다.${cur ? ` (그 아래에 이번 회차 공지가 함께 보여요)` : ''}`;
+      } else if (cur) {
+        nowEl.innerHTML = `지금 아이·학부모 화면 맨 위에는 <b>${cur._round ? cur._round + '회차 ' : ''}${esc(fmtEventDate(noticeEventDate(cur), true))}</b> 공지가 뜸니다. 모임 날짜가 지나면 다음 회차로 저절로 바뀝니다.`;
+      } else if (rows.length) {
+        nowEl.innerHTML = '날짜를 넣은 회차 공지가 아직 없어서, 마지막에 쓴 공지가 맨 위에 뜸니다.';
+      } else {
+        nowEl.innerHTML = '';
+      }
+    }
+    if (!rows.length) {
       box.innerHTML = `<div class="card empty"><span class="ico">📢</span>아직 올린 공지가 없어요.<br><span class="tiny">위에서 첫 공지를 써 보세요. 아이 화면에는 공지 칸이 아예 보이지 않아요.</span></div>`;
       return;
     }
-    /* 마지막 공지 1건만 바로 보이고, 그 전 공지는 ‘이전 공지 N건 더 보기’로 접어 둡니다. */
-    const older = notices.slice(1);
-    box.innerHTML = noticeCardHTML(notices[0]) + (older.length ? `
+    /* 맨 위에 뜨는 공지 1건만 펼쳐 보이고, 나머지는 ‘나머지 공지 더 보기’로 접어 둡니다. */
+    const older = rows.slice(1);
+    box.innerHTML = noticeCardHTML(rows[0]) + (older.length ? `
       <div class="stack hide" id="nt-older" style="gap:10px">${older.map(noticeCardHTML).join('')}</div>
       <div><button type="button" class="btn sm ghost notice-all-btn" id="nt-older-toggle"></button></div>` : '');
     bindNoticeImages(box);
+
+    $$('[data-share]', box).forEach((b) => b.addEventListener('click', () => {
+      const n = rows.find((x) => String(x.id) === b.dataset.share) || notices.find((x) => String(x.id) === b.dataset.share);
+      if (n) openNoticeShare(n, cls);
+    }));
 
     const olderBox = $('#nt-older', box);
     const olderBtn = $('#nt-older-toggle', box);
     if (olderBox && olderBtn) {
       const paint = () => {
         olderBox.classList.toggle('hide', !olderOpen);
-        olderBtn.textContent = olderOpen ? '이전 공지 접기' : `이전 공지 ${older.length}건 더 보기`;
+        olderBtn.textContent = olderOpen ? '나머지 공지 접기' : `나머지 공지 ${older.length}건 더 보기`;
       };
       olderBtn.addEventListener('click', () => { olderOpen = !olderOpen; paint(); });
       paint();
@@ -2567,6 +2907,9 @@ async function classNotices(body, cls) {
       fTitle.value = n.title || '';
       fBody.value = parsed.text;
       fPin.checked = !!n.pinned;
+      fDate.value = noticeEventDate(n);
+      fRound.value = Number(n.round_no) > 0 ? String(n.round_no) : '';
+      drawDateHelp();
       $('#nt-form-title').textContent = '공지 수정';
       $('#nt-editing').textContent = `${fmtNoticeWhen(n.created_at)}에 올린 공지`;
       btnSave.textContent = '수정 저장';
@@ -2645,11 +2988,14 @@ async function classNotices(body, cls) {
         p_title: title,
         p_body: composeNoticeBody(text, urls),
         p_pinned: !!fPin.checked,
+        p_event_date: String(fDate.value || '').slice(0, 10) || null,
+        p_round_no: String(fRound.value || '').trim() ? Number(fRound.value) : null,
       }));
       notices = notices.filter((x) => x.id !== saved.id).concat([saved]);
       notices.sort((a, b) => (b.pinned - a.pinned) || String(b.created_at).localeCompare(String(a.created_at)));
       resetForm();
       drawList();
+      drawDateHelp();
       toast(wasEditing ? '공지를 고쳤어요' : '공지를 올렸어요');
     } catch (err) { toast(err.message || String(err), 'err'); }
     btnSave.disabled = false;
@@ -2658,6 +3004,7 @@ async function classNotices(body, cls) {
 
   drawList();
   drawThumbs();
+  drawDateHelp();
 }
 
 /* ============================================================
@@ -8380,16 +8727,19 @@ async function viewStudentHome() {
   const entries = studentEntries();
   const multi = entries.length > 1;
   const notices = Array.isArray(info.notices) ? info.notices : [];
-  /* 📢 우리 반 공지 — 반마다 마지막(가장 최근) 공지 1건만 보여 줍니다 (2026-12-16 지영님 요청).
-     📌 상단 고정한 공지가 있으면 그 공지가 먼저이므로, 고정한 공지가 계속 보입니다. */
-  const noticeHome = notices.length ? `<div class="card notice-home" style="margin:14px 0">
+  /* 📢 우리 반 공지 — 모임 날짜가 지나면 다음 회차 공지로 저절로 바뀝니다 (2026-12-17).
+     · 지금 맨 위에 뜨는 것: 아직 지나지 않은 가장 가까운 회차 공지(또는 📌 고정한 공지)
+     · 지난 회차 공지는 아래 '지난 공지'로, 아직 오지 않은 회차는 아예 보지 않습니다.
+     · 날짜 없는 일반 공지만 있는 반은 예전처럼 마지막에 쓴 1건이 보입니다. */
+  const shownNotices = arrangeNotices(notices, { forStudent: true });
+  const noticeHome = shownNotices.length ? `<div class="card notice-home" style="margin:14px 0">
       <div class="spread" style="margin-bottom:2px">
         <h2 style="font-size:20px">📢 우리 반 공지</h2>
         <span class="tiny muted">${esc(classNick(info.class_name))} 반</span>
       </div>
       <div class="stack" id="sh-notice-list" style="margin-top:10px;gap:0"></div>
-      ${notices.length >= 2 ? `<div class="notice-more-row">
-        <button type="button" class="btn sm ghost notice-more-btn" id="sh-notice-more">📋 지난 공지 ${notices.length - 1}건 더 보기</button>
+      ${shownNotices.length >= 2 ? `<div class="notice-more-row">
+        <button type="button" class="btn sm ghost notice-more-btn" id="sh-notice-more">📋 지난 공지 ${shownNotices.length - 1}건 더 보기</button>
       </div>` : ''}
     </div>` : '';
 
@@ -8449,13 +8799,13 @@ async function viewStudentHome() {
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
 
-  /* 📢 우리 반 공지 — 마지막 공지 1건만 깔끔하게, 그 전 공지는 버튼을 눌러 창에서 */
-  if (notices.length) {
+  /* 📢 우리 반 공지 — 맨 위 1건만 깔끔하게, 그 전 공지는 버튼을 눌러 창에서 */
+  if (shownNotices.length) {
     const listEl = $('#sh-notice-list');
-    listEl.innerHTML = noticeItemHTML(notices[0]);
+    listEl.innerHTML = noticeItemHTML(shownNotices[0]);
     bindNoticeImages(listEl);
     const moreBtn = $('#sh-notice-more');
-    if (moreBtn) moreBtn.addEventListener('click', () => openOlderNoticesModal(notices.slice(1), info.class_name));
+    if (moreBtn) moreBtn.addEventListener('click', () => openOlderNoticesModal(shownNotices.slice(1), info.class_name));
   }
   const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));

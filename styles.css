@@ -1258,3 +1258,42 @@ body.fsw-lock{overflow:hidden}
   .journal-bookfilter{width:100%; border-radius:var(--r-sm)}
   .journal-card .who{gap:6px}
 }
+
+/* ============================================================
+   📅 공지 회차 · 📤 공유 · 🌐 학부모 공개 보기 (2026-12-17)
+   ============================================================ */
+.tag.date{background:#EDF1F8; color:var(--navy-2)}
+.wcard.notice-card.is-current{border-color:#E7C97A; background:linear-gradient(180deg,#FFFDF8 0%,#FFF9EC 100%)}
+.share-preview{
+  background:var(--ivory-2); border:1px solid var(--line); border-radius:10px;
+  padding:10px 12px; font-size:12.5px; line-height:1.65; color:var(--navy-2);
+  white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0 0;
+  font-family:'Gowun Dodum', system-ui, sans-serif;
+}
+.share-imgs{display:flex; flex-wrap:wrap; gap:10px; margin-top:6px}
+.share-img{
+  width:150px; flex:none; border:1px solid var(--line); border-radius:12px;
+  padding:6px; background:var(--ivory-2);
+}
+.share-img img{width:100%; height:110px; object-fit:cover; border-radius:8px; display:block; background:#fff}
+.share-img .row{gap:6px; justify-content:center; margin-top:6px}
+@media (max-width:560px){ .share-img{width:calc(50% - 5px)} }
+
+/* 학부모가 링크로 여는 공개 안내 (?notice=) */
+.pub-wrap{max-width:720px; margin:0 auto; padding:4px 0 40px}
+.pub-card{
+  background:#FFFDF8; border:1px solid #EBDCBA; border-radius:18px;
+  padding:24px 22px 20px; box-shadow:0 10px 30px rgba(27,42,74,.07);
+}
+.pub-kicker{font-size:13px; font-weight:700; color:#8A6520; letter-spacing:.01em}
+.pub-when{margin-top:6px; font-size:14px; color:var(--navy-2); font-weight:700}
+.pub-title{font-family:'Jua',sans-serif; font-size:24px; line-height:1.35; color:var(--navy); margin:10px 0 10px}
+.pub-body{white-space:pre-wrap; overflow-wrap:anywhere; font-size:16px; line-height:1.85; color:var(--ink)}
+.pub-imgs{display:flex; flex-direction:column; gap:16px; margin-top:16px}
+.pub-img img{width:100%; height:auto; display:block; border-radius:12px; border:1px solid var(--line); background:#fff}
+.pub-foot{margin-top:20px; padding-top:14px; border-top:1px dashed var(--line); font-size:13px; color:var(--muted); line-height:1.7}
+@media (max-width:560px){
+  .pub-card{padding:18px 16px 16px; border-radius:14px}
+  .pub-title{font-size:21px}
+  .pub-body{font-size:15.5px}
+}
