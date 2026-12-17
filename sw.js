@@ -8,9 +8,13 @@
 
    v76 — 🔔 제출 알림: 안드로이드 크롬은 페이지의 new Notification() 을 막고
    서비스 워커의 showNotification 만 허용합니다. 알림을 누르면 앱 창을 열어
-   그 학생의 글로 이동할 수 있게 notificationclick 을 받습니다. */
+   그 학생의 글로 이동할 수 있게 notificationclick 을 받습니다.
 
-const CACHE = 'munhwa-bookclub-v77';
+   v78 — 🔔 서버 웹 푸시(2026-12-17): 앱을 완전히 닫아도 오도록 push 이벤트를 받아
+   showNotification 으로 띄웁니다. 누르면 notificationclick 이 그 글 화면을 엽니다.
+   (구독은 앱의 🔔 알림 켜기에서 만들고 supabase teacher_push_subscriptions 에 저장) */
+
+const CACHE = 'munhwa-bookclub-v78';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -54,4 +58,25 @@ self.addEventListener('notificationclick', (event) => {
       })
       .catch(() => self.clients.openWindow(url))
   );
+});
+
+/* 🔔 서버 웹 푸시 — 앱이 닫혀 있어도 여기로 알림이 옵니다.
+   보내는 쪽(Edge Function send-push)이 {title, body, url, tag} JSON 을 담아 보냅니다. */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    try { data = { body: event.data ? event.data.text() : '' }; } catch (e2) { data = {}; }
+  }
+  const title = data.title || '🔔 인문고전 북클럽';
+  const options = {
+    body: data.body || '새 질문·글이 올라왔어요.',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/favicon-64.png',
+    tag: data.tag || 'inbook-submit',
+    renotify: true,
+    data: { url: data.url || '#/teacher' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
 });

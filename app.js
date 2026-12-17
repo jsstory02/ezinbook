@@ -14,6 +14,10 @@ const sb = supabase.createClient(CFG.url, CFG.anon, {
   auth: { persistSession: false },
 });
 
+/* 🔔 서버 웹 푸시(VAPID) 공개키 — 비공개키는 Supabase Edge Function Secret 에만 있습니다.
+   make-push-keys.py 로 새로 만들면 여기 한 줄만 바꾸면 됩니다. */
+const PUSH_PUBLIC_KEY = 'BMiC3wTfSO3cTKiBhdnR0sjvhoFMhmDKFLAW0B55QC_vV9Rf7zLCGPSVFirx9q3J-dFsolLbYHIolX3rOHhn_UM';
+
 const TKEY = 'ijiin.teacher';
 const SKEY = 'ijiin.student';        // 지금 쓰는 반 (active)
 const SLISTKEY = 'ijiin.students';   // 이 기기에 연결된 반 목록
@@ -559,7 +563,7 @@ function openFullscreenWriter(ta, info) {
         <div class="fsw-title">${esc(opt.title || '글쓰기')}</div>
         ${opt.sub ? `<div class="fsw-sub">${esc(opt.sub)}</div>` : ''}
       </div>
-      <span class="fsw-count">0자</span>
+      <span class="fsw-count" aria-live="off"><b class="c1">공백 포함 0자</b><i class="c2">공백 제외 0자</i></span>
       <button type="button" class="btn primary fsw-close" data-fsw-close aria-label="전체화면 닫기">✓<span class="lbl"> 전체화면 닫기</span><span class="lbl-s"> 닫기</span></button>
     </div>
     <div class="fsw-body">
@@ -568,7 +572,12 @@ function openFullscreenWriter(ta, info) {
   </div>`);
   const fsTa = $('.fsw-body textarea', root);
   const count = $('.fsw-count', root);
-  const paint = () => { count.textContent = `${fsTa.value.length.toLocaleString('ko-KR')}자`; };
+  const paint = () => {
+    const v = String(fsTa.value || '');
+    const excl = v.replace(/\s/g, '').length;
+    $('.c1', root).textContent = `공백 포함 ${v.length.toLocaleString('ko-KR')}자`;
+    $('.c2', root).textContent = `공백 제외 ${excl.toLocaleString('ko-KR')}자`;
+  };
   fsTa.value = ta.value;
   paint();
   fsTa.addEventListener('input', () => {
@@ -750,6 +759,9 @@ function askLogout(kind) {
       <button type="button" class="btn primary" id="ask-logout-ok">로그아웃</button>
     </div>`);
   $('#ask-logout-ok', m.wrap).addEventListener('click', () => {
+    /* 선생님이 나가면 폰으로 오던 푸시도 이 기기에서 함께 끕니다
+       (같은 폰에 다른 선생님이 로그인했는데 앞 선생님 알림이 오면 안 되니까요) */
+    if (isTeacher && store.teacher) syncPushSubscription(false).catch(() => {});
     m.close();
     if (isTeacher) logoutTeacher(); else logoutStudent();
   });
@@ -890,6 +902,7 @@ const alertWatch = {
   counts: {},   // class_id → 마지막으로 본 글 수
   names: {},    // class_id → 반 이름
   seen: {},     // 이미 알린 writing id
+  pushSynced: false,   // 이번 화면에서 푸시 구독을 서버와 한 번 맞췄는지
   cards: [],    // 지금 떠 있는 알림 카드(최신이 앞)
 };
 
@@ -931,11 +944,85 @@ function paintAlertToggles() {
       const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
       if (perm === 'default') tail = ' <button type="button" class="linkbtn" data-alert-perm>브라우저 알림도 함께 켜기</button>';
       else if (perm === 'denied') tail = ' <span class="muted">· 브라우저 알림은 차단되어 있어 앱 안 팝업으로만 알려 드려요</span>';
-      else if (perm === 'granted') tail = ' <span class="muted">· 브라우저 알림까지 켜져 있어요</span>';
+      else if (perm === 'granted') tail = pushSupported()
+        ? ' <span class="muted">· 폰을 닫아도 오는 알림까지 켜져 있어요</span>'
+        : ' <span class="muted">· 브라우저 알림까지 켜져 있어요</span>';
     }
     hint.innerHTML = (on
       ? '🔔 알림 켜짐 — 아이들이 질문·글을 올리면 몇 초 안에 위쪽에 팝업으로 떠요.'
       : '🔕 알림 꺼짐 — 알림을 켜면 새 질문·글이 올라올 때 바로 알려 드려요.') + tail;
+  }
+}
+
+/* ---------- 🔔 서버 웹 푸시 (앱을 닫아도 폰으로 오는 알림) ----------
+   앱 안 팝업(pollSubmissions)은 앱이 떠 있을 때만 뜹니다. 창을 닫아도 오도록
+   서비스 워커에 푸시 구독을 만들어 서버(teacher_push_subscribe)에 저장합니다.
+   브라우저가 push 를 지원하지 않거나 권한이 없으면 조용히 넘어가고, 앱 안 팝업은 그대로. */
+let pushSyncBusy = false;
+function pushSupported() {
+  return !!(('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window));
+}
+function urlB64ToUint8Array(base64) {
+  const pad = '='.repeat((4 - (base64.length % 4)) % 4);
+  const s = String(base64 || '').replace(/-/g, '+').replace(/_/g, '/') + pad;
+  const raw = atob(s);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function pushSwReg() {
+  if (!('serviceWorker' in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) return reg;
+    /* boot 에서 등록하지만, 늦게 열린 화면이면 여기서 한 번 더 기다립니다 */
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((r) => setTimeout(() => r(null), 4000)),
+    ]);
+  } catch (e) { return null; }
+}
+/* enable=true: 구독 만들고 서버에 저장 / false: 구독 지우고 서버에서도 지움 */
+async function syncPushSubscription(enable) {
+  if (!store.teacher || !pushSupported()) return { ok: false, reason: 'unsupported' };
+  if (pushSyncBusy) return { ok: false, reason: 'busy' };
+  /* 로그아웃 직후에도 서버 정리가 되도록 이름·코드를 지금 값으로 붙잡아 둡니다 */
+  const who = targs();
+  pushSyncBusy = true;
+  try {
+    const reg = await pushSwReg();
+    if (!reg || !reg.pushManager) return { ok: false, reason: 'no-sw' };
+    let sub = await reg.pushManager.getSubscription();
+    if (!enable) {
+      if (sub) {
+        const endpoint = sub.endpoint;
+        try { await sub.unsubscribe(); } catch (e) { /* 이미 버려진 구독 */ }
+        try { await rpc('teacher_push_unsubscribe', Object.assign({}, who, { p_endpoint: endpoint }), 12000); } catch (e) { /* 서버 정리는 다음에 */ }
+      }
+      return { ok: true, off: true };
+    }
+    if (!('Notification' in window) || Notification.permission !== 'granted') {
+      return { ok: false, reason: 'permission' };
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlB64ToUint8Array(PUSH_PUBLIC_KEY),
+      });
+    }
+    const j = sub.toJSON ? sub.toJSON() : { endpoint: sub.endpoint, keys: {} };
+    const keys = j.keys || {};
+    if (!j.endpoint || !keys.p256dh || !keys.auth) return { ok: false, reason: 'no-keys' };
+    await rpc('teacher_push_subscribe', Object.assign({}, who, {
+      p_endpoint: j.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth,
+      p_ua: (navigator.userAgent || '').slice(0, 300),
+    }), 12000);
+    return { ok: true, on: true };
+  } catch (e) {
+    /* 권한 거부·브라우저 미지원·서버 오류 — 앱 안 팝업만 계속 씁니다 */
+    return { ok: false, reason: (e && e.message) || 'error' };
+  } finally {
+    pushSyncBusy = false;
   }
 }
 
@@ -947,9 +1034,12 @@ async function askAlertPermission() {
   }
   try {
     const p = await Notification.requestPermission();
-    toast(p === 'granted'
-      ? '🔔 브라우저 알림도 함께 켰어요.'
-      : '앱 안 팝업으로 알려 드릴게요. (브라우저 알림은 꺼져 있어요)');
+    if (p === 'granted') {
+      const pr = await syncPushSubscription(true);
+      toast(pr.ok ? '🔔 폰을 닫아도 오는 알림까지 켰어요.' : '🔔 브라우저 알림도 함께 켰어요.');
+    } else {
+      toast('앱 안 팝업으로 알려 드릴게요. (브라우저 알림은 꺼져 있어요)');
+    }
   } catch (e) {
     toast('브라우저 알림을 켜지 못했어요. 앱 안 팝업으로 알려 드릴게요.');
   }
@@ -964,6 +1054,8 @@ async function toggleSubmitAlert() {
     alertWatch.cards = [];
     renderAlertCards();
     paintAlertToggles();
+    /* 폰으로 오던 푸시도 함께 끕니다 (브라우저 구독 해제 + 서버 정리) */
+    syncPushSubscription(false).catch(() => {});
     toast('🔕 알림을 껐어요');
     return;
   }
@@ -985,6 +1077,9 @@ async function toggleSubmitAlert() {
   alertWatch.counts = {};          // 켤 때의 글 수를 새 기준선으로
   startSubmitWatch();
   paintAlertToggles();
+  /* 브라우저 알림까지 허용돼 있으면 창을 닫아도 오는 푸시도 함께 켭니다 */
+  const pr = await syncPushSubscription(true);
+  if (pr && pr.ok) { paintAlertToggles(); toast('🔔 알림을 켰어요 · 폰을 닫아도 알림이 와요'); return; }
   if (!said) toast('🔔 알림을 켰어요');
 }
 
@@ -999,6 +1094,12 @@ function startSubmitWatch() {
   pollSubmissions(true);            // 지금 글 수를 기준선으로 잡습니다(이때는 알리지 않음)
   alertWatch.timer = setInterval(() => pollSubmissions(false), ALERT_POLL_MS);
   startAlertWorker();
+  /* 앱을 다시 열었을 때 브라우저가 구독을 바꿔 두었을 수 있어 한 번 맞춰 둡니다
+     (한 번만 — startSubmitWatch 는 켜져 있는 동안 다시 돌지 않습니다) */
+  if (!alertWatch.pushSynced) {
+    alertWatch.pushSynced = true;
+    syncPushSubscription(true).catch(() => {});
+  }
 }
 function stopSubmitWatch() {
   if (alertWatch.timer) clearInterval(alertWatch.timer);
@@ -1188,7 +1289,7 @@ function renderAlertCards() {
         <article class="sa-card" data-sa="${esc(a.id)}">
           <div class="sa-top">
             <span class="sa-class">${esc(classNick(a.className) || '우리 반')}</span>
-            <span class="sa-kind ${a.kind === '질문' ? 'q' : 'w'}">${esc(a.kind)}</span>
+            <span class="sa-kind ${a.kind === '질문' ? 'q' : (a.kind === '생각' ? 't' : 'w')}">${a.kind === '생각' ? '💡 생각' : esc(a.kind)}</span>
             <span class="sa-time">${esc(alertClock(a.at))}</span>
           </div>
           <div class="sa-main"><b>${esc(a.student)}</b>${a.book ? ` · ${esc(a.book)}` : ''}</div>
@@ -2304,7 +2405,7 @@ const GOY9_BOOK_INFO = {
   '해저 2만리': ['쥘 베른 지음 · 쥘베르 모렐 그림 · 김석희 옮김', '작가정신', 767, 'https://image.aladin.co.kr/product/445/23/cover200/8972883549_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4452381', '어린이'],
   '셰익스피어 4대 비극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', 175, 'https://image.aladin.co.kr/product/38457/60/cover200/k782135714_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=384576032', '어린이'],
   '금오신화': ['김시습 지음 · 김종규 옮김', '현대지성', 232, 'https://image.aladin.co.kr/product/33573/54/cover200/k962939295_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3357354', '문학'],
-  '대지': ['펄 S. 벅 지음 · 안정효 옮김', '문예출판사', 488, 'https://image.aladin.co.kr/product/41/31/cover200/893100415x_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=413101', '문학'],
+  '대지': ['펄 S. 벅 지음 · 안정효 옮김', '문예출판사', 496, 'https://image.aladin.co.kr/product/36254/72/cover200/8931024894_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=362547290', '문학'],
   '1984': ['조지 오웰 지음 · 정영수 옮김', '더스토리', 504, 'https://image.aladin.co.kr/product/36069/72/cover200/k672037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360697217', '문학'],
   '변신': ['프란츠 카프카 지음 · 한영란 옮김', '더스토리', 164, 'https://image.aladin.co.kr/product/35803/7/cover200/k582036559_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358030747', '문학'],
   '노인과 바다': ['어니스트 헤밍웨이 지음 · 이수정 옮김', '더스토리', 164, 'https://image.aladin.co.kr/product/35803/19/cover200/k952036550_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358031941', '문학'],
@@ -3205,7 +3306,8 @@ function groupByDate(list, order) {
 }
 /* '12', '12-15쪽', 'p.12~15' 같은 쪽수에서 첫 숫자만 뽑아 정렬에 씁니다. */
 function pageNumOf(w) {
-  if (!w || String(w.kind || '') === '글쓰기') return null;
+  /* 글쓰기·생각은 쪽수 순서에 끼지 않고 뒤로 보냅니다 */
+  if (!w || String(w.kind || '') === '글쓰기' || String(w.kind || '') === '생각') return null;
   const m = String(w.page || '').match(/(\d+)/);
   return m ? Number(m[1]) : null;
 }
@@ -3259,7 +3361,7 @@ function writingItemHTML(w, i, o) {
       <div class="wmeta">
         <span class="wnum">${i + 1}</span>
         ${opts.showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
-        <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+        ${kindBadgeHTML(w)}
         ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
         ${w.round ? `<span>${esc(w.round)}</span>` : ''}
         ${opts.showDate ? (dateKeyOf(w) ? `<span>${fmtDate(dateKeyOf(w))}</span>` : '<span class="tiny muted">날짜 미상</span>') : ''}
@@ -3268,6 +3370,7 @@ function writingItemHTML(w, i, o) {
       </div>
       ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
       <div class="wbody">${nl2br(w.content)}</div>
+      ${charCountLine(w.content)}
       ${commentBlockHTML(w, opts)}
     </li>`;
 }
@@ -3276,15 +3379,15 @@ function writingItemHTML(w, i, o) {
 function dateGroupsHTML(list, o) {
   const opts = o || {};
   return groupByDate(list, opts.itemOrder).map((g) => {
-    const nQ = g.items.filter((w) => w.kind === '질문').length;
-    const nW = g.items.length - nQ;
+    const kc = kindCounts(g.items);
     return `
       <section class="dategroup">
         <header class="dg-head">
           <b class="dg-date">📅 ${g.date ? dateHeadLabel(g.date) : '날짜 미상'}</b>
           <span class="small muted">${g.items.length}편</span>
-          ${nQ ? `<span class="tag navy">질문 ${nQ}</span>` : ''}
-          ${nW ? `<span class="tag gold">글쓰기 ${nW}</span>` : ''}
+          ${kc.q ? `<span class="tag navy">질문 ${kc.q}</span>` : ''}
+          ${kc.w ? `<span class="tag gold">글쓰기 ${kc.w}</span>` : ''}
+          ${kc.t ? `<span class="tag think">💡 생각 ${kc.t}</span>` : ''}
         </header>
         <ol class="witems">${g.items.map((w, i) => writingItemHTML(w, i, Object.assign({}, opts, { showStudent: true, showDate: false }))).join('')}</ol>
       </section>`;
@@ -3297,8 +3400,7 @@ function studentGroupsHTML(list, o) {
   /* 쪽수순·이름순에서는 위에서부터 쪽수대로 읽도록 뒤집지 않습니다. */
   const keepOrder = opts.itemOrder === 'page' || opts.itemOrder === 'name';
   return groupByStudent(list, opts.itemOrder).map((g) => {
-    const nQ = g.items.filter((w) => w.kind === '질문').length;
-    const nW = g.items.length - nQ;
+    const kc = kindCounts(g.items);
     return `
       <div class="wgroup">
         <div class="wg-head">
@@ -3306,8 +3408,9 @@ function studentGroupsHTML(list, o) {
           ${opts.teach
             ? `<button type="button" class="linkbtn wg-name" data-student="${esc(g.name)}" title="${esc(g.name)} 글만 보기">${esc(g.name)}</button>`
             : `<b class="wg-name">${esc(g.name)}</b>`}
-          ${nQ ? `<span class="tag navy">질문 ${nQ}</span>` : ''}
-          ${nW ? `<span class="tag gold">글쓰기 ${nW}</span>` : ''}
+          ${kc.q ? `<span class="tag navy">질문 ${kc.q}</span>` : ''}
+          ${kc.w ? `<span class="tag gold">글쓰기 ${kc.w}</span>` : ''}
+          ${kc.t ? `<span class="tag think">💡 생각 ${kc.t}</span>` : ''}
           ${opts.mineTag && g.items.some((w) => w.mine) ? '<span class="tag green">내 글</span>' : ''}
         </div>
         <ol class="witems">${(keepOrder ? g.items : g.items.slice().reverse()).map((w, i) => writingItemHTML(w, i, Object.assign({}, opts, { showDate: true }))).join('')}</ol>
@@ -3323,6 +3426,38 @@ function pageListHTML(list, o) {
     .join('')}</ol>`;
 }
 
+/* ---------- 💡 생각 · 글자 수 · 차수 이름표 — 여러 화면이 같이 쓰는 도우미 ---------- */
+/* 묶음 안의 질문/글쓰기/생각 개수 — 예전엔 '질문이 아니면 글쓰기'로 셌는데
+   💡 생각이 생기면서 세 가지를 따로 셉니다. */
+function kindCounts(list) {
+  const arr = list || [];
+  const q = arr.filter((w) => w.kind === '질문').length;
+  const wr = arr.filter((w) => w.kind === '글쓰기').length;
+  return { q: q, w: wr, t: arr.length - q - wr, n: arr.length };
+}
+function kindBadgeHTML(w) {
+  const k = String((w && w.kind) || '질문');
+  if (k === '생각') return '<span class="tag think">💡 생각</span>';
+  return `<span class="tag ${k === '질문' ? 'navy' : 'gold'}">${esc(k)}</span>`;
+}
+/* 글자 수 — 공백 포함(전체)과 공백 제외(띄어쓰기·줄바꿈 빼고) */
+function charCountText(s) {
+  const t = String(s || '');
+  const excl = t.replace(/\s/g, '').length;
+  return `공백 포함 ${t.length.toLocaleString('ko-KR')}자 · 공백 제외 ${excl.toLocaleString('ko-KR')}자`;
+}
+function charCountLine(s, extra) {
+  return `<div class="charcount wchars${extra ? ' ' + extra : ''}">${charCountText(s)}</div>`;
+}
+/* 글 쓰는 칸 아래에 실시간 글자 수 — input 이벤트마다 바로 바뀝니다.
+   전체화면 글쓰기 창에서 고쳐도 원래 칸으로 input 이벤트가 전해져 함께 바뀝니다. */
+function bindCharCount(ta, box) {
+  if (!ta || !box) return;
+  const paint = () => { box.textContent = charCountText(ta.value); };
+  ta.addEventListener('input', paint);
+  paint();
+  ta._charCount = paint;
+}
 function verLabel(v) {
   const n = Number(v) || 1;
   return n <= 1 ? '초안' : `${n - 1}차 수정`;
@@ -3330,6 +3465,28 @@ function verLabel(v) {
 function updatedAfterComment(w) {
   if (!w.commented_at || !w.updated_at) return false;
   return String(w.updated_at) > String(w.commented_at);
+}
+/* 선생님 코멘트가 달린 원고가 몇 번째 판인지 — 코멘트 뒤에 고쳐 썼으면 그 앞 판입니다. */
+function commentDraftNo(w) {
+  const v = Number(w && w.version) || 1;
+  return updatedAfterComment(w) ? Math.max(1, v - 1) : v;
+}
+/* 코멘트 이력 — 오래된 것부터 [{version, draft, text, at}].
+   서버가 version 을 달아 주지만(2026-12-17~) 예전 이력은 차례와 수정 시각으로 짐작해 붙입니다. */
+function commentHistoryOf(w) {
+  const raw = Array.isArray(w && w.comment_history) ? w.comment_history : [];
+  const list = raw.map((c) => ({
+    text: String((c && c.comment) || '').trim(),
+    at: (c && c.commented_at) || '',
+    v: (c && c.version != null && Number(c.version) > 0) ? Number(c.version) : null,
+  })).filter((c) => c.text);
+  /* 목록 RPC 가 comment_history 를 안 보내는 화면에서는 지금 코멘트만 들어옵니다 */
+  const tail = String((w && w.teacher_comment) || '').trim();
+  if (tail && !list.some((c) => c.text === tail)) list.push({ text: tail, at: (w && w.commented_at) || '', v: null });
+  const n = list.length;
+  const lastV = commentDraftNo(w);
+  list.forEach((c, i) => { if (!c.v) c.v = Math.max(1, lastV - (n - 1 - i)); });
+  return list.map((c) => Object.assign(c, { draft: verLabel(c.v) }));
 }
 function commentBlockHTML(w, o) {
   if (w.kind !== '글쓰기') return '';
@@ -3339,15 +3496,23 @@ function commentBlockHTML(w, o) {
       ? `<div class="tcom empty"><button type="button" class="btn sm ghost" data-comment="${w.id}">✍️ 선생님 코멘트 쓰기</button></div>`
       : '';
   }
+  const hist = commentHistoryOf(w);
   return `
     <div class="tcom">
       <div class="tcom-head">
         <b>선생님 코멘트</b>
+        <span class="tag ver" title="이 원고에 단 코멘트">${esc(verLabel(commentDraftNo(w)))} 코멘트</span>
         ${w.commented_at ? `<span class="tiny muted">${fmtDate(w.commented_at)}</span>` : ''}
         ${updatedAfterComment(w) ? '<span class="tag rose">코멘트 뒤 수정됨</span>' : ''}
         ${o.teach ? `<button type="button" class="btn sm ghost" data-comment="${w.id}">고치기</button>` : ''}
       </div>
       <div class="tcom-body">${nl2br(w.teacher_comment)}</div>
+      ${hist.length > 1 ? `<details class="tcom-hist">
+        <summary>지난 차수 코멘트 ${hist.length - 1}개 더 보기</summary>
+        ${hist.slice(0, -1).map((c) => `<div class="tc-hist">
+          <span class="tag ver">${esc(c.draft)} 코멘트</span>${c.at ? ` <span class="tiny muted">${fmtDate(c.at)}</span>` : ''}
+          <div class="tc-hist-body">${nl2br(c.text)}</div></div>`).join('')}
+      </details>` : ''}
     </div>`;
 }
 
@@ -3387,9 +3552,8 @@ function bookGroupHTML(b, bi, isCol, opts) {
   /* 쪽수순을 고르면 학생별로 나누지 않고 그 책의 질문을 쪽수대로 한 줄로 보여 줍니다. */
   const byPage = o.itemOrder === 'page';
   const groups = byPage ? [] : groupByStudent(b.items, o.itemOrder);
-  const nQ = b.items.filter((w) => w.kind === '질문').length;
-  const nW = b.items.length - nQ;
-  const sum = `${b.items.length}편${nQ ? ` · 질문 ${nQ}` : ''}${nW ? ` · 글쓰기 ${nW}` : ''}`;
+  const kc = kindCounts(b.items);
+  const sum = `${b.items.length}편${kc.q ? ` · 질문 ${kc.q}` : ''}${kc.w ? ` · 글쓰기 ${kc.w}` : ''}${kc.t ? ` · 💡 생각 ${kc.t}` : ''}`;
   const canDel = (w) => o.deletable && (!o.onlyMine || w.mine);
   const roundDup = (w) => {
     if (!w.round || !w.session_date) return false;
@@ -3402,7 +3566,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                 <div class="wmeta">
                   <span class="wnum">${i + 1}</span>
                   ${showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
-                  <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+                  ${kindBadgeHTML(w)}
                   ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
                   ${o.showClass && w.class_label ? `<span class="tag cls">${esc(w.class_label)}</span>` : ''}
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
@@ -3417,6 +3581,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                 </div>
                 ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
                 <div class="wbody">${nl2br(w.content)}</div>
+                ${charCountLine(w.content)}
                 ${commentBlockHTML(w, o)}
               </li>`;
   return `
@@ -3436,10 +3601,9 @@ function bookGroupHTML(b, bi, isCol, opts) {
       ${isCol ? '' : `<div class="bg-body">${byPage
         ? `<ol class="witems">${sortWritingItems(b.items, 'page').map((w, i) => itemHTML(w, i, true)).join('')}</ol>`
         : groups.map((g) => {
-        const q = g.items.filter((w) => w.kind === '질문').length;
-        const wr = g.items.length - q;
-        const kinds = [q ? `질문 ${q}개` : '', wr ? `글쓰기 ${wr}개` : ''].filter(Boolean)
-          .map((t) => `<span class="tag ${t.indexOf('질문') === 0 ? 'navy' : 'gold'}">${t}</span>`).join('');
+        const gk = kindCounts(g.items);
+        const kinds = [gk.q ? `질문 ${gk.q}개` : '', gk.w ? `글쓰기 ${gk.w}개` : '', gk.t ? `💡 생각 ${gk.t}개` : ''].filter(Boolean)
+          .map((t) => `<span class="tag ${t.indexOf('질문') === 0 ? 'navy' : (t.indexOf('💡') === 0 ? 'think' : 'gold')}">${t}</span>`).join('');
         return `
         <div class="wgroup">
           <div class="wg-head">
@@ -5217,10 +5381,11 @@ function goyPersonalBooks(x) {
 function goyPersonalItemHtml(e) {
   const kind = String(e.kind || '글쓰기');
   const isQ = kind === '질문';
+  const isT = kind === '생각';
   return `
     <div class="gq-q">
       <div class="gq-meta">
-        <span class="tag ${isQ ? 'green' : 'navy'}">${esc(kind)}</span>
+        ${isT ? '<span class="tag think">💡 생각</span>' : `<span class="tag ${isQ ? 'green' : 'navy'}">${esc(kind)}</span>`}
         ${e.d ? `<span>${fmtDate(e.d)}</span>` : ''}
         ${!isQ && e.topic ? `<span class="tag gold">${esc(e.topic)}</span>` : ''}
         ${isQ && e.page ? `<span>${esc(e.page)}</span>` : ''}
@@ -5250,8 +5415,7 @@ function goyPersonalPaneHtml(rows) {
     + rows.map((x, ci) => {
       const c = x.cls;
       const books = goyPersonalBooks(x);
-      const nq = (x.entries || []).filter((e) => String(e.kind) === '질문').length;
-      const nw = (x.entries || []).length - nq;
+      const kc = kindCounts(x.entries);
       const dates = (x.entries || []).map((e) => String(e.d || '').slice(0, 10)).filter(Boolean).sort();
       const period = dates.length > 1 ? `${fmtDate(dates[0])} ~ ${fmtDate(dates[dates.length - 1])}` : (dates.length ? fmtDate(dates[0]) : '');
       return `<div class="gh-season ph-class">
@@ -5260,7 +5424,7 @@ function goyPersonalPaneHtml(rows) {
             <b class="nw">${esc(c.name)}</b>
             <span class="tiny muted">${c.schedule ? `<span class="nw">${esc(c.schedule)}</span>` : ''}${x.started_on ? `${c.schedule ? ' · ' : ''}<span class="nw">${esc(fmtDate(x.started_on))}부터</span>` : ''}${x.names.length > 1 ? ` · <span class="nw">${esc(x.names.join('·'))}</span>` : ''}</span>
           </div>
-          <div class="gh-season-right tiny">질문 <b>${nq}</b> · 글 <b>${nw}</b></div>
+          <div class="gh-season-right tiny">질문 <b>${kc.q}</b> · 글 <b>${kc.w}</b>${kc.t ? ` · 💡 <b>${kc.t}</b>` : ''}</div>
         </div>
         ${period ? `<div class="tiny muted ph-period">기간 ${period}</div>` : ''}
         ${books.length
@@ -5783,9 +5947,18 @@ async function openGoyeoseQuestions(opts) {
                     ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.source === 'manual' ? '<span class="tag">직접 넣음</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : ''))}
                   </div>
                   <div class="gq-text">${nl2br(x.content || '')}</div>
-                  ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
-                    ? `<div class="row" style="justify-content:flex-end;margin-top:4px"><button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}" data-gq-src="${esc(x.source)}">＋ 이 반에 담기</button></div>`
-                    : ''}
+                  ${(x.source === 'app'
+                    ? `<div class="gq-foot"><span class="tiny muted">분류는 작성자로 정해져요</span></div>`
+                    : `<div class="gq-foot">
+                        <span class="tiny muted">분류</span>
+                        <div class="gq-kindbar" role="group" aria-label="질문 분류 바꾸기">
+                          ${GOY_QKINDS.slice().sort((a, b) => (a.key === '학생' ? -1 : b.key === '학생' ? 1 : a.key === '교사' ? -1 : 1))
+                            .map((z) => `<button type="button" class="gq-kchip${goyQKindOf(x) === z.key ? ' on' : ''}" data-gq-kind="${z.key}" data-gq-id="${esc(x.id)}" title="${esc(z.hint)}">${z.icon} ${z.key}</button>`).join('')}
+                        </div>
+                        ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
+                          ? `<button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}" data-gq-src="${esc(x.source)}">＋ 이 반에 담기</button>`
+                          : ''}
+                      </div>`)}
                 </div>`).join('')}</div>
             </div>`).join('')}`;
 
@@ -5801,6 +5974,21 @@ async function openGoyeoseQuestions(opts) {
         }));
         $$('[data-gq-stu]', body).forEach((btn) => btn.addEventListener('click', () => {
           openGoyeoseStudentByName(btn.dataset.gqStu);
+        }));
+
+        $$('[data-gq-kind]', body).forEach((btn) => btn.addEventListener('click', async () => {
+          const id = btn.dataset.gqId;
+          const k = btn.dataset.gqKind;
+          const it = items.find((x) => String(x.id) === String(id));
+          if (!it || goyQKindOf(it) === k) return;
+          busy(btn, true);
+          try {
+            await rpc('goyeose_question_set_kind', targs({ p_id: id, p_kind: k }), 20000);
+            it.question_kind = k;
+            drawKindChips();
+            draw();
+            toast(`${k} 질문으로 바꿨어요`);
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
         }));
 
         $$('[data-gq-copy]', body).forEach((btn) => btn.addEventListener('click', async () => {
@@ -5921,7 +6109,7 @@ async function classWritings(body, cls, query) {
           ${hasTeacherWritings ? `<option value="${TEACHER_WRITER}" ${filterState.student === TEACHER_WRITER ? 'selected' : ''}>✍️ 교사 질문 (선생님)</option>` : ''}
         </select>
         <select id="f-kind" style="flex:1;min-width:110px">
-          <option value="">질문+글쓰기</option><option>질문</option><option>글쓰기</option>
+          <option value="">전체 종류</option><option>질문</option><option>글쓰기</option><option>생각</option>
         </select>
         <select id="f-book" style="flex:1.4;min-width:150px">
           <option value="">모든 책</option>
@@ -5982,20 +6170,36 @@ async function classWritings(body, cls, query) {
     }));
   };
 
-  const commentFor = (wid) => {
+  const commentFor = async (wid) => {
     const w = writings.find((x) => x.id === wid);
     if (!w) return;
+    /* 차수별 코멘트 이력은 수정본 이력(writing_versions)에 함께 담겨 있습니다.
+       못 받아와도 지금 코멘트만으로 쓸 수 있게 그냥 넘어갑니다. */
+    let hist = commentHistoryOf(w);
+    try {
+      const d = await rpc('writing_versions', targs({ p_writing_id: wid }));
+      if (d) hist = commentHistoryOf(Object.assign({}, w, d));
+    } catch (e) { /* 이력 없이도 코멘트는 남길 수 있어요 */ }
+    const cur = Number(w.version) || 1;
+    const nowC = hist.filter((c) => c.v === cur).slice(-1)[0] || null;
     modal(`
       <h2 style="margin-bottom:2px">선생님 코멘트</h2>
-      <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · ${verLabel(w.version)}</p>
+      <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · 지금 <b>${esc(verLabel(cur))}</b></p>
       ${w.topic ? `<div class="wtopic" style="margin-bottom:4px">${esc(w.topic)}</div>` : ''}
       <div class="card flat" style="background:var(--ivory-2);border:0;max-height:180px;overflow:auto">
         <div class="small" style="white-space:pre-wrap">${esc(w.content)}</div>
       </div>
-      <label class="field" style="margin-top:12px"><span>코멘트</span>
-        <textarea id="c-body" style="min-height:110px" placeholder="아이 글에 남길 말을 적어 주세요.">${esc(w.teacher_comment || '')}</textarea>
+      ${charCountLine(w.content)}
+      ${hist.length ? `<div class="c-hist">
+        <div class="tiny muted" style="margin:10px 0 2px">지금까지 남긴 코멘트 ${hist.length}개</div>
+        ${hist.map((c) => `<div class="tc-hist${c.v === cur ? ' now' : ''}">
+          <span class="tag ver">${esc(c.draft)} 코멘트</span>${c.at ? ` <span class="tiny muted">${fmtDate(c.at)}</span>` : ''}
+          <div class="tc-hist-body">${nl2br(c.text)}</div></div>`).join('')}
+      </div>` : ''}
+      <label class="field" style="margin-top:12px"><span>${esc(verLabel(cur))} 코멘트</span>
+        <textarea id="c-body" style="min-height:110px" placeholder="${esc(verLabel(cur))} 원고에 남길 말을 적어 주세요.">${esc(nowC ? nowC.text : '')}</textarea>
       </label>
-      <p class="tiny muted">${w.commented_at ? `지난 코멘트 ${fmtDate(w.commented_at)} · ` : ''}비우고 저장하면 코멘트가 지워져요.</p>
+      <p class="tiny muted">비우고 저장하면 <b>이번 차수(${esc(verLabel(cur))}) 코멘트만</b> 지워지고, 앞 차수 코멘트는 그대로 남아요.</p>
       <div class="row" style="justify-content:flex-end;margin-top:10px">
         <button class="btn ghost" data-close>취소</button>
         <button class="btn primary" id="c-save">저장</button>
@@ -6011,8 +6215,9 @@ async function classWritings(body, cls, query) {
             const r = await rpc('writing_comment', targs({ p_writing_id: wid, p_comment: v }));
             w.teacher_comment = r.teacher_comment;
             w.commented_at = r.commented_at;
+            w.comment_history = r.comment_history || w.comment_history || [];
             close();
-            toast(v ? '코멘트를 남겼어요' : '코멘트를 지웠어요');
+            toast(v ? `${verLabel(cur)} 코멘트를 남겼어요` : `${verLabel(cur)} 코멘트를 지웠어요`);
             draw();
           } catch (e) { toast(e.message, 'err'); busy(btn, false); }
         });
@@ -6036,11 +6241,11 @@ async function classWritings(body, cls, query) {
     if (w.student_name === TEACHER_WRITER || !names.includes(TEACHER_WRITER)) names.push(TEACHER_WRITER);
     modal(`
       <h2 style="margin-bottom:2px">질문·글 수정</h2>
-      <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · ${verLabel(w.version)}</p>
+      <p class="small muted" style="margin-bottom:10px">${esc(w.student_name)} · ${esc(w.book_title || '책 미지정')} · ${w.kind === '글쓰기' ? `지금 <b>${esc(verLabel(w.version))}</b>` : esc(verLabel(w.version))}</p>
       <form id="we-form">
         <div class="row wrap" style="gap:10px">
           <label class="field" style="flex:1;min-width:110px"><span>종류</span>
-            <select name="kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option></select>
+            <select name="kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option><option ${w.kind === '생각' ? 'selected' : ''}>생각</option></select>
           </label>
           <label class="field" style="flex:1;min-width:120px"><span>작성자</span>
             <select name="student">${names.map((n) => `<option value="${esc(n)}" ${n === w.student_name ? 'selected' : ''}>${esc(n)}${n === TEACHER_WRITER ? ' (선생님)' : ''}</option>`).join('')}</select>
@@ -6057,7 +6262,13 @@ async function classWritings(body, cls, query) {
           <label class="field" style="flex:1;min-width:110px" data-page><span>쪽수</span><input name="page" value="${esc(w.page || '')}" placeholder="질문일 때"></label>
         </div>
         <label class="field" data-topic><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input name="topic" value="${esc(w.topic || '')}" placeholder="선생님 주제와 다른 주제로 쓸 때만 적어 주세요"></label>
-        <label class="field"><span>본문</span><textarea name="content" style="min-height:180px" required>${esc(w.content || '')}</textarea></label>
+        <div class="chkrow hide" data-bump>
+          <label class="chk"><input type="checkbox" name="bump" checked>
+            <span id="we-bump-label">이 수정으로 차수 올리기</span></label>
+          <div class="tiny muted" style="margin-top:4px">고치기 전 원고는 <b>📖 수정 이력</b>에 그대로 남고, 코멘트도 차수별로 따로 달려요.</div>
+        </div>
+        <label class="field"><span>본문</span><textarea name="content" style="min-height:180px" required>${esc(w.content || '')}</textarea>
+          <div class="charcount" data-cc></div></label>
         <p class="tiny muted">종류를 바꾸면 책·주제·쪽수도 함께 정리돼요. 글쓰기 주제는 선택이라 선생님 주제와 다를 때만 적으면 돼요.</p>
         <div class="row" style="justify-content:space-between;margin-top:10px">
           <button type="button" class="btn sm ghost" id="we-del" style="color:var(--rose)">삭제</button>
@@ -6069,18 +6280,27 @@ async function classWritings(body, cls, query) {
       </form>`, {
       onMount(wrap, close) {
         const f = $('#we-form', wrap);
+        const bumpBox = $('[data-bump]', wrap);
+        const bumpLabel = $('#we-bump-label', wrap);
         const syncKind = () => {
           const k = f.kind.value;
           $('[data-topic]', wrap).classList.toggle('hide', k !== '글쓰기');
           $('[data-page]', wrap).classList.toggle('hide', k === '글쓰기');
+          /* 차수 올리기는 지금 글쓰기인 글을 고칠 때만 — 질문·생각에서 막 넘어온 글은 그대로 초안입니다 */
+          const canBump = k === '글쓰기' && w.kind === '글쓰기';
+          bumpBox.classList.toggle('hide', !canBump);
+          if (canBump) bumpLabel.innerHTML = `이 수정으로 <b>${esc(verLabel(w.version))} → ${esc(verLabel(w.version + 1))}</b> 차수 올리기`;
         };
         f.kind.addEventListener('change', syncKind);
         syncKind();
+        const contentTa = $('textarea[name="content"]', wrap);
+        bindCharCount(contentTa, $('[data-cc]', wrap));
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
           const btn = $('button[type=submit]', f);
           busy(btn, true);
           try {
+            const bump = !bumpBox.classList.contains('hide') && $('input[name="bump"]', f).checked;
             const r = await rpc('teacher_writing_update', targs({
               p_writing_id: wid,
               p_kind: f.kind.value,
@@ -6091,11 +6311,12 @@ async function classWritings(body, cls, query) {
               p_page: f.page.value.trim(),
               p_topic: f.topic.value.trim(),
               p_content: f.content.value,
+              p_bump_version: bump,
             }));
             const idx = writings.findIndex((x) => x.id === wid);
             if (idx >= 0) writings[idx] = Object.assign({}, writings[idx], r);
             close();
-            toast('수정했어요');
+            toast(r && r.bumped ? `${verLabel(r.version)}으로 올려 저장했어요` : '수정했어요');
             draw();
           } catch (err) { toast(err.message, 'err'); busy(btn, false); }
         });
@@ -6118,6 +6339,7 @@ async function classWritings(body, cls, query) {
      초안 → 1차 수정 → … → 지금 을 페이지처럼 한 장씩 넘기고,
      그 판이 어떤 선생님 코멘트 뒤에 쓴 글인지 위에 함께 보여 줍니다. */
   const versionsFor = async (wid) => {
+    const w = writings.find((x) => x.id === wid) || {};
     let d;
     try { d = await rpc('writing_versions', targs({ p_writing_id: wid })); }
     catch (e) { toast(e.message, 'err'); return; }
@@ -6133,12 +6355,9 @@ async function classWritings(body, cls, query) {
       at: d.updated_at || '', current: true,
     });
 
-    /* 선생님 코멘트 이력 (오래된 것 → 최근 것) */
+    /* 선생님 코멘트 이력 (오래된 것 → 최근 것) — 어느 차수 원고에 단 코멘트인지 함께 */
     const ms = (t) => { const n = t ? new Date(t).getTime() : 0; return isNaN(n) ? 0 : n; };
-    const cmts = (d.comment_history || [])
-      .map((c) => ({ text: String((c && c.comment) || '').trim(), at: (c && c.commented_at) || '' }))
-      .filter((c) => c.text && c.at)
-      .sort((a, b) => ms(a.at) - ms(b.at));
+    const cmts = commentHistoryOf(Object.assign({}, w, d));
     pages.forEach((p) => {
       const t = ms(p.at);
       p.before = cmts.filter((c) => ms(c.at) <= t).slice(-1)[0] || null;
@@ -6149,12 +6368,12 @@ async function classWritings(body, cls, query) {
       const box = [];
       if (p.before) box.push(`
         <div class="vcom follow">
-          <div class="vcom-head">💬 이 선생님 코멘트 뒤에 ${i === 0 ? '쓴' : '고쳐 쓴'} 원고예요${fmtDate(p.before.at) ? ` <span>· ${fmtDate(p.before.at)}</span>` : ''}</div>
+          <div class="vcom-head">💬 <b>${esc(p.before.draft)} 코멘트</b> 뒤에 ${i === 0 ? '쓴' : '고쳐 쓴'} 원고예요${fmtDate(p.before.at) ? ` <span>· ${fmtDate(p.before.at)}</span>` : ''}</div>
           <div class="vcom-body">${nl2br(p.before.text)}</div>
         </div>`);
       if (p.after) box.push(`
         <div class="vcom on-me">
-          <div class="vcom-head">💬 이 원고에 선생님 코멘트가 달렸어요${fmtDate(p.after.at) ? ` <span>· ${fmtDate(p.after.at)}</span>` : ''}</div>
+          <div class="vcom-head">💬 <b>${esc(p.after.draft)} 코멘트</b>가 이 원고에 달렸어요${fmtDate(p.after.at) ? ` <span>· ${fmtDate(p.after.at)}</span>` : ''}</div>
           <div class="vcom-body">${nl2br(p.after.text)}</div>
           <div class="vcom-note">${p.current ? '아직 고쳐 쓰기 전이에요.' : '다음 판에서 이 코멘트를 보고 고쳐 썼어요.'}</div>
         </div>`);
@@ -8337,13 +8556,12 @@ function mountBookWritings(bookId, list, o) {
       return String(a.name).localeCompare(String(b.name), 'ko');
     });
     root.innerHTML = sections.map((s) => {
-      const nQ = s.items.filter((w) => w.kind === '질문').length;
-      const nW = s.items.length - nQ;
+      const kc = kindCounts(s.items);
       const sel = opts.classId && String(s.id) === String(opts.classId);
       return `
         <div style="margin-bottom:18px">
           <div class="spread wrap" style="margin-bottom:8px;gap:8px">
-            <b>${esc(s.name)} <span class="tiny muted">${s.items.length}편${nQ ? ` · 질문 ${nQ}` : ''}${nW ? ` · 글쓰기 ${nW}` : ''}</span>
+            <b>${esc(s.name)} <span class="tiny muted">${s.items.length}편${kc.q ? ` · 질문 ${kc.q}` : ''}${kc.w ? ` · 글쓰기 ${kc.w}` : ''}${kc.t ? ` · 💡 생각 ${kc.t}` : ''}</span>
               ${sel ? '<span class="tag green">이 반</span>' : ''}</b>
             <a class="btn sm ghost" href="#/teacher/class/${s.id}?tab=writings&book=${bookId}&group=date${itemOrder === 'page' || itemOrder === 'name' ? `&sort=${itemOrder}` : ''}">이 반 질문·글에서 수정·관리 →</a>
           </div>
@@ -9286,6 +9504,9 @@ async function viewAnthology(query) {
     const data = await rpc('anthology', targs({
       p_class_id: o.p_class_id, p_student: o.p_student, p_from: o.p_from, p_to: o.p_to, p_book_id: null,
     }));
+    /* 💡 생각 메모는 수업 글이 아니라 나만의 메모라 문집에는 넣지 않습니다 */
+    data.entries = (data.entries || []).filter((e) => String(e.kind || '') !== '생각');
+    data.count = data.entries.length;
     // 문집 책장 페이지에 쓸 '이 기간에 읽은 책' 목록(표지 포함)
     try {
       const cb = await rpc('class_books_list', targs({ p_class_id: o.p_class_id }));
@@ -10151,8 +10372,8 @@ async function viewStudentHome() {
 
     <div class="grid c3" style="margin:14px 0">
       <a class="card" href="#/student/write">
-        <h3>✍️ 오늘의 질문 · 오늘의 글쓰기</h3>
-        <p class="small muted" style="margin:0">읽은 책에 대해 궁금한 것과 생각을 남겨요.</p>
+        <h3>✍️ 오늘의 질문 · 글쓰기 · 💡 생각</h3>
+        <p class="small muted" style="margin:0">읽은 책에 대해 궁금한 것과 생각을 남겨요. 읽다가 떠오른 메모는 💡 생각으로.</p>
       </a>
       <a class="card" href="#/student/anthology">
         <h3>📖 내 문집</h3>
@@ -10357,8 +10578,7 @@ async function openStudentBook(id) {
     .filter((w) => w.book_id === b.id || (!w.book_id && w.book_title === b.title))
     .sort((x, y) => cmpDateText(dateSortValue(x), dateSortValue(y), 'desc')
       || String(y.created_at || '').localeCompare(String(x.created_at || '')));
-  const nQ = rows.filter((w) => w.kind === '질문').length;
-  const nW = rows.length - nQ;
+  const kc = kindCounts(rows);
   const longText = (t) => String(t || '').replace(/\s/g, '').length > 180
     || String(t || '').split('\n').length > 5;
 
@@ -10369,15 +10589,18 @@ async function openStudentBook(id) {
     return `
       <li class="witem">
         <div class="wmeta">
-          <span class="tag ${w.kind === '질문' ? 'navy' : 'gold'}">${esc(w.kind)}</span>
+          ${kindBadgeHTML(w)}
           ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
           ${d ? `<span>${fmtDate(d)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
-          ${w.kind === '질문' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}
-          <span class="wacts"><button type="button" class="btn sm ghost" data-editw="${w.id}">${w.kind === '질문' ? '✏️ 고치기' : `✏️ 고쳐서 ${v + 1}차 쓰기`}</button></span>
+          ${w.kind !== '글쓰기' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}
+          <span class="wacts"><button type="button" class="btn sm ghost" data-editw="${w.id}">${w.kind === '글쓰기' ? `✏️ 고쳐서 ${v + 1}차 쓰기` : '✏️ 고치기'}</button></span>
         </div>
         ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : (w.kind === '글쓰기' && classTopic ? `<div class="wtopic tiny muted">✍️ 선생님 주제</div>` : '')}
         <div class="wbody" data-body="${w.id}"${long ? ' style="max-height:9.5em;overflow:hidden"' : ''}>${nl2br(w.content)}</div>
-        ${long ? `<div style="text-align:right"><button type="button" class="linkbtn small" data-more="${w.id}">더 보기</button></div>` : ''}
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
+          ${long ? `<button type="button" class="linkbtn small" data-more="${w.id}">더 보기</button>` : '<span></span>'}
+          <span class="charcount" style="margin:0">${charCountText(w.content)}</span>
+        </div>
         ${commentBlockHTML(w, {})}
       </li>`;
   };
@@ -10406,7 +10629,7 @@ async function openStudentBook(id) {
     <hr>
     <div class="spread wrap" style="gap:8px;margin-bottom:6px">
       <h3 style="margin:0">내가 쓴 질문 · 글쓰기 <span class="tag gold" style="margin-left:4px">${rows.length}편</span></h3>
-      ${rows.length ? `<span class="tiny muted">질문 ${nQ} · 글쓰기 ${nW}</span>` : ''}
+      ${rows.length ? `<span class="tiny muted">질문 ${kc.q} · 글쓰기 ${kc.w}${kc.t ? ` · 💡 생각 ${kc.t}` : ''}</span>` : ''}
     </div>
     ${mineErr ? '<p class="tiny muted" style="margin:0">내 글을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>' : ''}
     ${rows.length ? `
@@ -10461,7 +10684,7 @@ async function openEditWriting(w) {
     </label>
     <div class="formline">
       <label class="field"><span>종류</span>
-        <select id="e-kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option></select>
+        <select id="e-kind"><option ${w.kind === '질문' ? 'selected' : ''}>질문</option><option ${w.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option><option ${w.kind === '생각' ? 'selected' : ''}>생각</option></select>
       </label>
       <label class="field"><span>날짜</span><input type="date" id="e-date" value="${esc(when)}"></label>
       <label class="field" id="e-page-wrap"><span>쪽수 <b style="color:var(--rose)">*</b></span><input id="e-page" value="${esc(w.page || '')}" inputmode="numeric" placeholder="예: 48"></label>
@@ -10470,7 +10693,8 @@ async function openEditWriting(w) {
     <p class="tiny muted" id="e-ver" style="margin:-4px 0 10px"></p>
     <div class="field"><div class="field-head"><span>내용</span>
       <button type="button" class="fs-open" id="e-fs">⛶ 전체화면</button></div>
-      <textarea id="e-content" class="write-content">${esc(w.content || '')}</textarea></div>
+      <textarea id="e-content" class="write-content">${esc(w.content || '')}</textarea>
+      <div class="charcount" data-cc></div></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="e-save">저장</button>
@@ -10481,11 +10705,20 @@ async function openEditWriting(w) {
       const pageWrap = $('#e-page-wrap', wrap);
       const topicWrap = $('#e-topic-wrap', wrap);
       const verNote = $('#e-ver', wrap);
+      const pageLab = $('#e-page-wrap > span', wrap);
       const syncKind = () => {
         const k = kindSel.value;
-        pageWrap.classList.toggle('hide', k !== '질문');
+        /* 쪽수는 질문이면 꼭, 생각이면 골라서 / 주제는 글쓰기에만 */
+        pageWrap.classList.toggle('hide', k === '글쓰기');
         topicWrap.classList.toggle('hide', k !== '글쓰기');
-        if (k === '글쓰기') {
+        if (pageLab) {
+          pageLab.innerHTML = k === '질문'
+            ? '쪽수 <b style="color:var(--rose)">*</b>'
+            : '쪽수 <span class="tiny muted">(선택)</span>';
+        }
+        if (k === '생각') {
+          verNote.innerHTML = '💡 생각은 읽다가 떠오른 메모예요. 차수·선생님 코멘트 없이 저장돼요.';
+        } else if (k === '글쓰기') {
           const v = Number(w.version) || 1;
           verNote.innerHTML = (w.kind === '글쓰기')
             ? `지금 <b>${verLabel(v)}</b> · 내용이나 주제를 바꿔 저장하면 <b>${verLabel(v + 1)}</b>이 돼요. 선생님께서 수정본 번호를 보실 수 있어요.`
@@ -10500,6 +10733,7 @@ async function openEditWriting(w) {
       /* 내용 칸 — 쓴 만큼 늘어나고, ⛶ 로 화면 전체에 띄워 쓸 수 있어요. */
       const contentTa = $('#e-content', wrap);
       growTextarea(contentTa, Math.round((window.innerHeight || 800) * 0.5));
+      bindCharCount(contentTa, $('[data-cc]', wrap));
       $('#e-fs', wrap).addEventListener('click', () => {
         const bkSel = $('#e-book', wrap);
         const bk = bkSel.value ? sorted.find((b) => String(b.id) === bkSel.value) : null;
@@ -10509,7 +10743,9 @@ async function openEditWriting(w) {
         const page = $('#e-page', wrap).value.trim();
         openFullscreenWriter(contentTa, {
           title: bkTitle ? `《${bkTitle}》` : '내 글 고치기',
-          sub: [kind, kind === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기'),
+          sub: [kind === '생각' ? '💡 생각' : kind,
+            kind === '질문' ? (page ? `${page}쪽` : '쪽수 없음')
+              : (kind === '생각' ? (page ? `${page}쪽 메모` : '생각 메모') : (topic || '글쓰기')),
             $('#e-date', wrap).value ? fmtLong($('#e-date', wrap).value) : ''].filter(Boolean).join(' · '),
         });
       });
@@ -10529,14 +10765,14 @@ async function openEditWriting(w) {
             p_writing_id: w.id,
             p_kind: kind,
             p_content: content,
-            p_page: kind === '질문' ? (/^\d+$/.test(page) ? `${page}쪽` : page) : '',
+            p_page: kind === '글쓰기' ? '' : (page ? (/^\d+$/.test(page) ? `${page}쪽` : page) : ''),
             p_session_date: $('#e-date', wrap).value || null,
             p_book_id: $('#e-book', wrap).value || null,
             p_book_title: '',
             p_topic: kind === '글쓰기' ? topic : '',
           });
           close();
-          toast(kind === '글쓰기' && r && r.version > 1 ? `${verLabel(r.version)}으로 저장했어요` : '고쳤어요');
+          toast(kind === '글쓰기' && r && r.version > 1 ? `${verLabel(r.version)}으로 저장했어요` : (kind === '생각' ? '💡 생각을 고쳤어요' : '고쳤어요'));
           render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -10653,7 +10889,7 @@ async function viewStudentAnthology(query) {
       <h3 style="margin-bottom:8px">책으로 만들기</h3>
       <p class="tiny muted" style="margin:-2px 0 10px">${multi
         ? (scope === 'all' ? '지금은 연결된 모든 반의 글을 한 문집으로 묶습니다.' : `${esc(scopeNick)} 반 글만 묶습니다.`)
-        : ''}</p>
+        : ''} 💡 생각 메모는 수업 글이 아니라서 문집에 넣지 않아요.</p>
       <div class="formline">
         <label class="field"><span>시작일 (선택)</span><input type="date" id="sa-from"></label>
         <label class="field"><span>끝일 (선택)</span><input type="date" id="sa-to"></label>
@@ -10755,6 +10991,9 @@ async function viewStudentAnthology(query) {
       const data = await rpc('student_anthology', {
         p_code: chosen[0].code, p_name: chosen[0].name, p_from: from, p_to: to,
       });
+      /* 💡 생각 메모는 문집에 넣지 않습니다 */
+      data.entries = (data.entries || []).filter((e) => String(e.kind || '') !== '생각');
+      data.count = data.entries.length;
       data.title = title;
       data.classBooks = booksFor([chosen[0].code]);
       return data;
@@ -10764,7 +11003,7 @@ async function viewStudentAnthology(query) {
       p_code: e.code, p_name: e.name, p_from: from, p_to: to,
     })));
     const all = [];
-    datas.forEach((d) => (d.entries || []).forEach((e) => all.push(e)));
+    datas.forEach((d) => (d.entries || []).forEach((e) => { if (String(e.kind || '') !== '생각') all.push(e); }));
     all.sort((a, b) => String(a.book_title || '').localeCompare(String(b.book_title || ''), 'ko')
       || String(a.d || '').localeCompare(String(b.d || '')));
     const teachers = Array.from(new Set(datas.map((d) => d.teacher).filter(Boolean)));
@@ -10839,8 +11078,8 @@ async function viewStudentWrite(query) {
 
   $('#view').innerHTML = `
     <a href="#/student" class="small muted">← 우리 반</a>
-    <h1 style="margin:8px 0 4px">질문 · 글쓰기</h1>
-    <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 여러 개를 한 번에 써도 돼요.</p>
+    <h1 style="margin:8px 0 4px">질문 · 글쓰기 · 생각</h1>
+    <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 읽다가 떠오른 메모는 <b>💡 생각 남기기</b>로 적어 두면 돼요. 여러 개를 한 번에 써도 돼요.</p>
     ${studentEntries().length > 1 ? `<p class="small" style="margin:-8px 0 16px"><span class="tag cls">${esc(classNick(st.info && st.info.class_name))}</span> 반에 남겨요. 다른 반에 쓰려면 맨 위 <b>내 반</b>에서 바꿔 주세요.</p>` : ''}
     <form class="card" id="w-form">
       <div id="b-chosen" class="hide" style="margin-bottom:16px"></div>
@@ -10854,29 +11093,46 @@ async function viewStudentWrite(query) {
       <div class="chips" id="mode-tabs" style="margin-bottom:8px">
         <button type="button" class="chip on" data-mode="질문">오늘의 질문</button>
         <button type="button" class="chip" data-mode="글쓰기">오늘의 글쓰기</button>
+        <button type="button" class="chip" data-mode="생각">💡 생각 남기기</button>
       </div>
       <p class="tiny muted" id="mode-hint" style="margin:0 0 12px">궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.</p>
 
       <div id="entries-q"></div>
       <div id="entries-w" class="hide"></div>
+      <div id="entries-p" class="hide"></div>
       <button type="button" class="btn sm" id="add-entry" style="margin-bottom:14px">+ 질문 하나 더 쓰기</button>
       <button class="btn primary wide" type="submit" id="w-submit">오늘의 질문 남기기</button>
     </form>`;
 
-  const boxFor = (m) => (m === '질문' ? $('#entries-q') : $('#entries-w'));
+  const boxFor = (m) => (m === '질문' ? $('#entries-q') : (m === '생각' ? $('#entries-p') : $('#entries-w')));
+  const modeOfBox = (box) => (box.id === 'entries-q' ? '질문' : (box.id === 'entries-p' ? '생각' : '글쓰기'));
+  const MODE_LABEL = { '질문': '오늘의 질문', '글쓰기': '오늘의 글쓰기', '생각': '💡 생각' };
+  const ENTRY_HINT = {
+    '질문': '날짜와 쪽수를 넣어 주세요',
+    '글쓰기': '날짜를 넣고, 주제는 다를 때만 적어 주세요',
+    '생각': '날짜만 넣으면 돼요 · 쪽수는 있어도 없어도 괜찮아요',
+  };
+  const ENTRY_PLACE = {
+    '질문': '예: 왜 주인공은 그렇게 했을까요?',
+    '글쓰기': '오늘 읽은 부분에서 든 생각을 적어 주세요.',
+    '생각': '책을 읽다가 떠오른 것, 수업에 쓸 아이디어, 궁금한 낱말… 자유롭게 메모하세요.',
+  };
 
   const entryHTML = (m) => `
     <div class="entry-block" data-entry>
-      <div class="eh"><b class="en">1번째</b><span class="tiny muted">${m === '질문' ? '날짜와 쪽수를 넣어 주세요' : '날짜를 넣고, 주제는 다를 때만 적어 주세요'}</span></div>
+      <div class="eh"><b class="en">1번째</b><span class="tiny muted">${ENTRY_HINT[m] || ''}</span></div>
       <div class="formline">
         <label class="field"><span>날짜</span><input type="date" data-f="date" value="${todayISO()}"></label>
         ${m === '질문'
           ? `<label class="field"><span>쪽수 <b style="color:var(--rose)">*</b></span><input data-f="page" inputmode="numeric" placeholder="예: 48"></label>`
-          : `<label class="field" style="flex:2"><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input data-f="topic" placeholder="선생님 주제와 다를 때만 적어 주세요"><span class="tiny muted" style="margin:2px 0 0">비워 두면 선생님 주제로 쓴 글이 돼요.</span></label>`}
+          : (m === '생각'
+            ? `<label class="field"><span>쪽수 <span class="tiny muted">(선택)</span></span><input data-f="page" inputmode="numeric" placeholder="예: 48 (비워도 돼요)"></label>`
+            : `<label class="field" style="flex:2"><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input data-f="topic" placeholder="선생님 주제와 다를 때만 적어 주세요"><span class="tiny muted" style="margin:2px 0 0">비워 두면 선생님 주제로 쓴 글이 돼요.</span></label>`)}
       </div>
       <div class="field" style="margin-bottom:6px"><div class="field-head"><span>내용</span>
         <button type="button" class="fs-open" data-fs>⛶ 전체화면</button></div>
-        <textarea data-f="content" placeholder="${m === '질문' ? '예: 왜 주인공은 그렇게 했을까요?' : '오늘 읽은 부분에서 든 생각을 적어 주세요.'}"></textarea>
+        <textarea data-f="content" placeholder="${ENTRY_PLACE[m] || ''}"></textarea>
+        <div class="charcount" data-cc></div>
       </div>
       <div class="row" style="justify-content:flex-end"><button type="button" class="btn sm ghost" data-rm-entry style="color:var(--rose)">이 칸 빼기</button></div>
     </div>`;
@@ -10894,6 +11150,7 @@ async function viewStudentWrite(query) {
     if (last) {
       const ta = $('[data-f="content"]', last);
       growTextarea(ta);
+      bindCharCount(ta, $('[data-cc]', last));
       const fsBtn = $('[data-fs]', last);
       if (fsBtn) fsBtn.addEventListener('click', () => {
         const b = fsBtn.closest('[data-entry]');
@@ -10901,11 +11158,14 @@ async function viewStudentWrite(query) {
         const page = $('[data-f="page"]', b) ? $('[data-f="page"]', b).value.trim() : '';
         const topic = $('[data-f="topic"]', b) ? $('[data-f="topic"]', b).value.trim() : '';
         const pb = books.find((x) => String(x.id) === String(picked));
-        const kindLabel = m === '질문' ? '오늘의 질문' : '오늘의 글쓰기';
+        const kindLabel = MODE_LABEL[m] || '글쓰기';
+        const kindSub = m === '질문'
+          ? (page ? `${page}쪽` : '쪽수 없음')
+          : (m === '생각' ? (page ? `${page}쪽 메모` : '생각 메모')
+            : (topic || (classTopicOf[String(picked)] ? '선생님 주제' : '글쓰기')));
         openFullscreenWriter(ta, {
           title: pb ? `《${pb.title}》` : kindLabel,
-          sub: [pb ? kindLabel : '책을 아직 고르지 않았어요',
-            m === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || (classTopicOf[String(picked)] ? '선생님 주제' : '글쓰기')),
+          sub: [pb ? kindLabel : '책을 아직 고르지 않았어요', kindSub,
             date ? fmtLong(date) : ''].filter(Boolean).join(' · '),
         });
       });
@@ -10916,22 +11176,24 @@ async function viewStudentWrite(query) {
     const rm = e.target.closest('[data-rm-entry]');
     if (!rm) return;
     rm.closest('[data-entry]').remove();
-    if (!$$('[data-entry]', box).length) addEntry(box.id === 'entries-q' ? '질문' : '글쓰기', false);
+    if (!$$('[data-entry]', box).length) addEntry(modeOfBox(box), false);
     renumber(box);
   }));
   addEntry('질문', false);
   addEntry('글쓰기', false);
+  addEntry('생각', false);
 
   const syncMode = () => {
     $$('[data-mode]').forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
-    $('#entries-q').classList.toggle('hide', mode !== '질문');
-    $('#entries-w').classList.toggle('hide', mode !== '글쓰기');
+    ['질문', '글쓰기', '생각'].forEach((m) => { boxFor(m).classList.toggle('hide', mode !== m); });
     $$('textarea[data-f="content"]', boxFor(mode)).forEach((t) => { if (t._grow) t._grow(); });
     $('#mode-hint').textContent = mode === '질문'
       ? '궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.'
-      : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고, 주제는 선생님 주제와 다를 때만 적어 주세요.';
-    $('#w-submit').textContent = mode === '질문' ? '오늘의 질문 남기기' : '오늘의 글쓰기 남기기';
-    $('#add-entry').textContent = mode === '질문' ? '+ 질문 하나 더 쓰기' : '+ 글쓰기 하나 더 쓰기';
+      : (mode === '생각'
+        ? '책을 읽으며 수업과 상관없이 떠오른 메모를 자유롭게 적어요. 날짜만 넣으면 되고 쪽수는 비워도 돼요. (선생님 코멘트는 붙지 않아요.)'
+        : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고, 주제는 선생님 주제와 다를 때만 적어 주세요.');
+    $('#w-submit').textContent = mode === '생각' ? '💡 생각 남기기' : (mode === '질문' ? '오늘의 질문 남기기' : '오늘의 글쓰기 남기기');
+    $('#add-entry').textContent = mode === '생각' ? '+ 생각 하나 더 쓰기' : (mode === '질문' ? '+ 질문 하나 더 쓰기' : '+ 글쓰기 하나 더 쓰기');
   };
 
   $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
@@ -11047,7 +11309,7 @@ async function viewStudentWrite(query) {
     let done = 0;
     try {
       for (const r of rows) {
-        const page = mode === '질문' ? (/^\d+$/.test(r.page) ? `${r.page}쪽` : r.page) : '';
+        const page = mode === '글쓰기' ? '' : (/^\d+$/.test(r.page) ? `${r.page}쪽` : r.page);
         await rpc('student_submit', sargs({
           p_book_id: picked, p_kind: mode, p_content: r.content,
           p_page: page, p_session_date: r.date || todayISO(), p_book_title: '',
