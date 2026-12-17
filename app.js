@@ -926,10 +926,34 @@ function paintAlertToggles() {
   });
   const hint = document.getElementById('alert-hint');
   if (hint) {
-    hint.innerHTML = on
+    let tail = '';
+    if (on) {
+      const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+      if (perm === 'default') tail = ' <button type="button" class="linkbtn" data-alert-perm>브라우저 알림도 함께 켜기</button>';
+      else if (perm === 'denied') tail = ' <span class="muted">· 브라우저 알림은 차단되어 있어 앱 안 팝업으로만 알려 드려요</span>';
+      else if (perm === 'granted') tail = ' <span class="muted">· 브라우저 알림까지 켜져 있어요</span>';
+    }
+    hint.innerHTML = (on
       ? '🔔 알림 켜짐 — 아이들이 질문·글을 올리면 몇 초 안에 위쪽에 팝업으로 떠요.'
-      : '🔕 알림 꺼짐 — 알림을 켜면 새 질문·글이 올라올 때 바로 알려 드려요.';
+      : '🔕 알림 꺼짐 — 알림을 켜면 새 질문·글이 올라올 때 바로 알려 드려요.') + tail;
   }
+}
+
+/* 브라우저 알림 권한 — 사용자가 이 버튼을 누를 때 한 번 물어봅니다. */
+async function askAlertPermission() {
+  if (!('Notification' in window)) {
+    toast('이 브라우저는 알림을 지원하지 않아요. 앱 안 팝업으로 알려 드릴게요.');
+    return;
+  }
+  try {
+    const p = await Notification.requestPermission();
+    toast(p === 'granted'
+      ? '🔔 브라우저 알림도 함께 켰어요.'
+      : '앱 안 팝업으로 알려 드릴게요. (브라우저 알림은 꺼져 있어요)');
+  } catch (e) {
+    toast('브라우저 알림을 켜지 못했어요. 앱 안 팝업으로 알려 드릴게요.');
+  }
+  paintAlertToggles();
 }
 
 async function toggleSubmitAlert() {
@@ -11118,6 +11142,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // 로그아웃 버튼은 상단바·학생 홈 어디에 있든 화면을 다시 그려도 계속 동작하도록
   //(버튼마다 리스너를 붙이지 않고) 한 곳에서 받습니다.
   document.addEventListener('click', (e) => {
+    const permBtn = e.target.closest && e.target.closest('[data-alert-perm]');
+    if (permBtn) { e.preventDefault(); askAlertPermission(); return; }
     const t = e.target.closest && e.target.closest('[data-alert-toggle]');
     if (t) { e.preventDefault(); toggleSubmitAlert(); return; }
     const b = e.target.closest && e.target.closest('[data-logout]');
