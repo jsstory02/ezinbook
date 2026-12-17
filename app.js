@@ -1707,52 +1707,242 @@ function openTeacherDelete() {
   });
 }
 
+/* ============================================================
+   🌿 고여세 시즌 9 — 반(단계)만 고르면 도서와 회차 일정이 따라 들어갑니다
+   (2026-12-17 지영님 요청)
+   · 도서: 고여세 홈페이지 선정도서 153권 · 시즌 9 회차 배치(카페 회차별 도서안내 순서)
+   · 날짜: 시즌 9는 2027-01-05 ~ 06-22, 격주 화요일 모두 12회차
+   · null 인 회차는 새 책 없이 '글쓰기'로 진행하는 회차입니다
+     (새싹 가~라는 12회차 모두 책, 나무·열매·우리고전·세계사는 12회차가 글쓰기)
+   ============================================================ */
+const GOY9_DATES = ['2027-01-05', '2027-01-19', '2027-02-02', '2027-02-23', '2027-03-09', '2027-03-23',
+  '2027-04-13', '2027-04-27', '2027-05-11', '2027-05-25', '2027-06-08', '2027-06-22'];
+const GOY9_GROUPS = [
+  { label: '새싹 단계', classes: ['새싹 가', '새싹 나', '새싹 다', '새싹 라'] },
+  { label: '나무 단계', classes: ['나무 가', '나무 나', '나무 다', '나무 라'] },
+  { label: '열매 단계', classes: ['열매 가', '열매 나', '열매 다', '열매 라', '열매 마', '열매 바'] },
+  { label: '주제 집중 과정', classes: ['우리고전', '한국사', '세계사'] },
+];
+/* 반별 1~12회차 도서 (같은 책이 두 회차에 걸치면 두 번 적습니다) */
+const GOY9_STAGE_BOOKS = {
+  '새싹 가': ['무서운 호랑이들의 가슴 찡한 이야기', '무서운 호랑이들의 가슴 찡한 이야기', '배꼽 빠지게 웃기고 재미난 똥 이야기', '배꼽 빠지게 웃기고 재미난 똥 이야기', '올깃 쫄깃 찰지고 맛난 떡 이야기', '올깃 쫄깃 찰지고 맛난 떡 이야기', '사랑이 솔솔 효자 효녀들의 가슴 뭉클한 이야기', '사랑이 솔솔 효자 효녀들의 가슴 뭉클한 이야기', '속이 뻥 뚫리는 유쾌한 명판결 이야기', '속이 뻥 뚫리는 유쾌한 명판결 이야기', '욕심 한 보따리 웃음 한 보따리 돈 이야기', '욕심 한 보따리 웃음 한 보따리 돈 이야기'],
+  '새싹 나': ['어린이 아라비안나이트', '어린이 아라비안나이트', '안데르센', '안데르센', '책 먹는 여우', '책 먹는 여우', '찰스 디킨스', '찰스 디킨스', '오세암', '오세암', '아홉 살 진로 멘토', '아홉 살 진로 멘토'],
+  '새싹 다': ['이솝 이야기', '이솝 이야기', '이솝 이야기', '이솝 이야기', '밤티 마을 큰돌이네 집', '밤티 마을 영미네 집', '밤티 마을 봄이네 집', '밤티 마을 마리네 집', '나쁜 어린이 표', '화요일의 두꺼비', '어린이를 위한 우동 한 그릇', '어린이를 위한 우동 한 그릇'],
+  '새싹 라': ['행복한 왕자', '마법의 설탕 두 조각', '걸리버 여행기', '걸리버 여행기', '토끼전', '내 이름은 삐삐 롱스타킹', '행복한 청소부', '로테와 루이제', '찰리와 초콜릿 공장', '고정욱 선생님이 들려주는 세종대왕', '마틸다', '옹고집전'],
+  '나무 가': ['꽃들에게 희망을', '우리의 챔피언 대니', '이상한 나라의 앨리스', '꿀벌 마야의 모험', '샬롯의 거미줄', '플랜더스의 개', '호두까기 인형', '흥부전', '피터 팬', '마당을 나온 암탉', '장발장', null],
+  '나무 나': ['하이디', '키다리 아저씨', '장애를 넘어 인류애에 이른 헬렌 켈러', '피노키오', '춤추는 소매 바람을 따라 휘날리니', '춤추는 소매 바람을 따라 휘날리니', '홍당무', '안중근', '경제의 핏줄, 화폐', '몽실 언니', '파브르 식물 이야기 1', null],
+  '나무 다': ['사랑의 학교 1', '옹주의 결혼식', '별 : 알퐁스 도데 단편선', '별 : 알퐁스 도데 단편선', '안네의 일기', '갈매기의 꿈', '난중일기', '톰 소여의 모험', '오 헨리 단편선', '오 헨리 단편선', '80일간의 세계일주', null],
+  '나무 라': ['버드나무에 부는 바람', '사자왕 형제의 모험', '청년 노동자 전태일', '보물섬', '정글북', '정글북', '빨간 머리 앤', '빨간 머리 앤', '언젠가 우리가 같은 별을 바라본다면', '초정리 편지', '정민 선생님이 들려주는 고전 독서법', null],
+  '열매 가': ['어린 왕자', '로빈슨 크루소', '로빈슨 크루소', '열하일기', '나의 라임 오렌지나무', '천로역정', '동물농장', '지킬 박사와 하이드 씨', '사람은 무엇으로 사는가', '무엇이 꿈이고 무엇이 꿈이 아니더냐', '프랑켄슈타인', null],
+  '열매 나': ['우리들의 일그러진 영웅', '위대한 영혼, 간디', '춘향전 : 사랑 사랑 내 사랑이야', '허클베리 핀의 모험', '오페라의 유령', '아이작 아시모프의 과학 에세이', '한국단편소설 40', '한국단편소설 40', '한국단편소설 40', '쉽게 읽는 백범일지', '쉽게 읽는 백범일지', null],
+  '열매 다': ['파브르 곤충기 1', '파브르 곤충기 1', '제인 에어', '제인 에어', '해저 2만리', '해저 2만리', '셰익스피어 4대 비극', '셰익스피어 4대 비극', '대지', '1984', '1984', null],
+  '열매 라': ['변신', '변신', '노인과 바다', '오만과 편견', '걸리버 여행기', '걸리버 여행기', '셰익스피어 5대 희극', '셰익스피어 5대 희극', '소크라테스의 변명', '소크라테스의 변명', '멋진 신세계', null],
+  '열매 마': ['대학·중용', '명상록', '역사란 무엇인가', '자유론', '사피엔스', '사피엔스', '코스모스', '코스모스', '페스트', '벤저민 프랭클린 자서전', '박태웅의 AI 강의 2026', null],
+  '열매 바': ['채근담', '플라톤 국가', '플라톤 국가', '공리주의', '호모 데우스', '호모 데우스', '위대한 개츠비', '총 균 쇠', '총 균 쇠', '빅터 프랭클의 죽음의 수용소에서', '빅터 프랭클의 죽음의 수용소에서', null],
+  '우리고전': ['강림도령', '허생전', '장화홍련전', '삼국유사 : 건국 신화', '박씨전', '두껍전', '최치원전', '서사무가', '삼국유사 : 이야기 편', '전우치전', '박문수전', null],
+  '한국사': ['어린이를 위한 역사의 쓸모 1', '고래 233마리', '한국사 편지 1', '나는 비단길로 간다', '한국사 편지 1', '어린이를 위한 역사의 쓸모 2', '한국사 편지 2', '마음으로 새기는 글자, 직지', '첩자가 된 아이', '한국사 편지 2', '붉은 보자기', '조광조와 나뭇잎 글씨'],
+  '세계사': ['교양 있는 우리 아이를 위한 세계역사 이야기 1', '교양 있는 우리 아이를 위한 세계역사 이야기 1', '교양 있는 우리 아이를 위한 세계역사 이야기 2', '교양 있는 우리 아이를 위한 세계역사 이야기 2', '교양 있는 우리 아이를 위한 세계역사 이야기 3', '교양 있는 우리 아이를 위한 세계역사 이야기 3', '교양 있는 우리 아이를 위한 세계역사 이야기 4', '교양 있는 우리 아이를 위한 세계역사 이야기 4', '교양 있는 우리 아이를 위한 세계역사 이야기 5', '교양 있는 우리 아이를 위한 세계역사 이야기 5', '곰브리치 세계사', null],
+};
+const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function goy9TitleKey(s) {
+  return String(s || '').replace(/[\s《》〈〉「」『』()（）\[\]{},.:;·'"’“”`~\-–—_/]/g, '').toLowerCase();
+}
+function goy9Rounds(stage) {
+  const titles = GOY9_STAGE_BOOKS[stage] || [];
+  return GOY9_DATES.map((date, i) => ({ n: i + 1, date, title: titles[i] || '' }));
+}
+/* 이 반이 읽는 책 — 같은 책은 처음 읽는 회차 날짜(read_on)로 한 번만 */
+function goy9Books(stage) {
+  const seen = {};
+  const out = [];
+  goy9Rounds(stage).forEach((r) => {
+    const key = goy9TitleKey(r.title);
+    if (!r.title || seen[key]) return;
+    seen[key] = 1;
+    out.push({ title: r.title, read_on: r.date, round: r.n });
+  });
+  return out;
+}
+function goy9DayLabel(iso) {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  if (!y || !m || !d) return String(iso || '');
+  const w = GOY9_WEEKDAYS[new Date(y, m - 1, d).getDay()] || '';
+  return `${y}년 ${m}월 ${d}일${w ? ` (${w})` : ''}`;
+}
+/* 도서 목록(카탈로그)에서 제목으로 같은 책을 찾아 표지까지 붙입니다. 없으면 제목만. */
+async function goy9CatalogIndex() {
+  let cat = [];
+  try { cat = await rpc('catalog', targs(), 40000) || []; } catch (e) { cat = []; }
+  const idx = {};
+  cat.forEach((b) => {
+    const k = goy9TitleKey(b && b.title);
+    if (k && !idx[k]) idx[k] = b;
+  });
+  return idx;
+}
+/* 반 하나에 도서와 1~12회차 공지를 차례로 넣습니다 (기존 교사 RPC만 사용) */
+async function goy9SeedClass(classId, stage, say) {
+  const books = goy9Books(stage);
+  const rounds = goy9Rounds(stage);
+  const res = { bookTotal: books.length, bookOk: 0, bookFail: 0,
+    noticeTotal: rounds.length, noticeOk: 0, noticeFail: 0, firstErr: '' };
+  const idx = await goy9CatalogIndex();
+  for (let i = 0; i < books.length; i++) {
+    const b = books[i];
+    if (say) say(`📚 도서 ${i + 1}/${books.length} 넣는 중… ${b.title}`);
+    const hit = idx[goy9TitleKey(b.title)];
+    try {
+      await rpc('teacher_book_add', targs({
+        p_class_id: classId, p_title: b.title, p_book_id: hit ? hit.id : null,
+        p_read_on: b.read_on, p_writing_topic: '',
+      }));
+      res.bookOk++;
+    } catch (e) {
+      res.bookFail++;
+      res.firstErr = res.firstErr || (e && e.message) || String(e);
+    }
+  }
+  for (let i = 0; i < rounds.length; i++) {
+    const r = rounds[i];
+    if (say) say(`📢 ${r.n}회차 공지 ${i + 1}/${rounds.length} 올리는 중…`);
+    const lines = [
+      `🌿 고여세 시즌 9 · ${r.n}회차 안내`,
+      '',
+      `🗓 모임: ${goy9DayLabel(r.date)}`,
+    ];
+    if (r.title) {
+      lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 궁금한 점을 하나 이상 정리해 주세요.');
+    } else {
+      lines.push('✍️ 이번 회차는 글쓰기입니다. 함께 읽은 책으로 글을 씁니다.');
+    }
+    try {
+      await rpc('teacher_notice_save', targs({
+        p_class_id: classId, p_notice_id: null,
+        p_title: `${r.n}회차 모임 안내`, p_body: lines.join('\n'), p_pinned: false,
+        p_event_date: r.date, p_round_no: r.n,
+      }));
+      res.noticeOk++;
+    } catch (e) {
+      res.noticeFail++;
+      res.firstErr = res.firstErr || (e && e.message) || String(e);
+    }
+  }
+  return res;
+}
+
 function openNewClass(goyeose) {
   const asGoyeose = !!goyeose;
+  const stageOptions = GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
+    g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
+  const HINT0 = '반 단계를 고르면 그 반의 도서와 시즌 9 모임 일정(1~12회차)이 함께 등록됩니다.';
   modal(`
     <h2 style="margin-bottom:4px">새 반 만들기</h2>
     <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
     <form id="newclass">
       <label class="field"><span>반 이름</span><input name="name" required placeholder="예: 새싹 가"></label>
-      <label class="field"><span>수업 요일·시간</span><input name="schedule" placeholder="예: 격주 수요일 오후 4시"></label>
+      <label class="field"><span>수업 요일·시간</span><input name="schedule" placeholder="예: 격주 화요일 저녁 7시 30분"></label>
       <label class="field"><span>그룹 설명</span><textarea name="description" style="min-height:80px" placeholder="어떤 아이들과 무엇을 읽는지"></textarea></label>
       <div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin:0 0 10px">
         <label class="checkline"><input type="checkbox" name="goyeose" ${asGoyeose ? 'checked' : ''}>
           <span>🌿 고여세 그룹 반으로 지정</span></label>
         <p class="tiny muted" style="margin:2px 0 0">고여세 독서모임 반은 [고여세 독서모임]에 따로 모이고, 다른 고여세 반의 선생님 질문을 시즌별로 모아 볼 수 있어요. 나중에 반 정보 수정에서 바꿀 수 있습니다.</p>
+        <label class="field goy9-field" style="margin:8px 0 0"><span>고여세 반 단계 선택</span>
+          <select name="stage"><option value="">단계 선택 안 함</option>${stageOptions}</select>
+          <span class="tiny muted" id="goy9-hint">${esc(HINT0)}</span>
+        </label>
         <label class="field" style="margin:8px 0 0"><span>고여세 시즌</span>
           <select name="season" class="goy-season-select"></select>
           <span class="tiny muted">이 반이 어느 시즌 반인지 정하면 질문이 그 시즌으로 묶입니다.</span>
         </label>
       </div>
+      <p class="tiny muted hide" id="nc-progress" style="margin:0 0 8px"></p>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn ghost" data-close>취소</button>
         <button class="btn primary" type="submit">만들기</button>
       </div>
     </form>`, {
     onMount(wrap, close) {
-      fillGoyeoseSeasonSelect($('[name=season]', wrap));
-      $('#newclass', wrap).addEventListener('submit', async (e) => {
+      const form = $('#newclass', wrap);
+      const chk = form.elements.namedItem('goyeose');
+      const seasonSel = form.elements.namedItem('season');
+      const nameInp = form.elements.namedItem('name');
+      const schedInp = form.elements.namedItem('schedule');
+      const descInp = form.elements.namedItem('description');
+      const stageSel = form.elements.namedItem('stage');
+      const stageField = $('.goy9-field', wrap);
+      const hint = $('#goy9-hint', wrap);
+      const prog = $('#nc-progress', wrap);
+      let autoName = '';
+      const showStage = () => { stageField.classList.toggle('hide', !chk.checked); };
+      const pickSeason9 = () => {
+        if (!seasonSel || seasonSel.value) return;
+        const opt = Array.from(seasonSel.options)
+          .find((o) => String(o.value).replace(/\s+/g, '') === '시즌9');
+        if (opt) seasonSel.value = opt.value;
+      };
+      showStage();
+      fillGoyeoseSeasonSelect(seasonSel).then(pickSeason9);
+      chk.addEventListener('change', () => {
+        showStage();
+        if (!chk.checked) { stageSel.value = ''; hint.textContent = HINT0; }
+      });
+      stageSel.addEventListener('change', () => {
+        const st = stageSel.value;
+        if (!st) { hint.textContent = HINT0; return; }
+        const nBooks = goy9Books(st).length;
+        hint.innerHTML = `선택한 반의 도서 <b>${nBooks}권</b>과 시즌 9 모임 일정(<b>1~12회차</b>)이 자동으로 등록됩니다.`;
+        const want = `고여세 시즌 9 · ${st}`;
+        if (!nameInp.value.trim() || nameInp.value.trim() === autoName) {
+          nameInp.value = want;
+          autoName = want;
+        }
+        pickSeason9();
+      });
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const f = e.target;
-        const btn = f.querySelector('button[type=submit]');
+        const btn = form.querySelector('button[type=submit]');
+        const name = nameInp.value.trim();
+        const stage = chk.checked ? stageSel.value : '';
+        if (!name) { toast('반 이름을 넣어 주세요.', 'err'); nameInp.focus(); return; }
         busy(btn, true);
+        if (stage) {
+          prog.classList.remove('hide');
+          prog.textContent = '반을 만드는 중…';
+        }
         try {
           const r = await rpc('class_create', targs({
-            p_class_name: f.name.value.trim(),
-            p_schedule: f.schedule.value.trim(),
-            p_description: f.description.value.trim(),
-            p_is_goyeose: !!f.goyeose.checked,
+            p_class_name: name,
+            p_schedule: schedInp.value.trim(),
+            p_description: descInp.value.trim(),
+            p_is_goyeose: !!chk.checked,
           }));
-          if (f.goyeose.checked && f.season.value) {
-            try { await rpc('goyeose_class_set_season', targs({ p_class_id: r.id, p_season: f.season.value })); }
+          let season = seasonSel ? seasonSel.value : '';
+          if (chk.checked && !season && stage) season = '시즌9';
+          if (chk.checked && season) {
+            try { await rpc('goyeose_class_set_season', targs({ p_class_id: r.id, p_season: season })); }
             catch (e3) { /* 시즌은 나중에 반 정보 수정에서 정할 수 있어요 */ }
           }
+          let seeded = null;
+          if (stage) seeded = await goy9SeedClass(r.id, stage, (s) => { prog.textContent = s; });
           close();
-          toast(`반을 만들었어요 · 코드 ${r.join_code}`);
+          if (seeded) {
+            const done = [`도서 ${seeded.bookOk}권`, `회차 공지 ${seeded.noticeOk}건`];
+            const missed = [];
+            if (seeded.bookFail) missed.push(`도서 ${seeded.bookFail}권`);
+            if (seeded.noticeFail) missed.push(`공지 ${seeded.noticeFail}건`);
+            toast(`반을 만들었어요 · 코드 ${r.join_code} · ${done.join(' · ')}${
+              missed.length ? ` (못 넣은 것: ${missed.join(', ')})` : ''}`,
+              missed.length ? 'err' : undefined);
+          } else {
+            toast(`반을 만들었어요 · 코드 ${r.join_code}`);
+          }
           location.hash = `#/teacher/class/${r.id}?tab=notice`;
           if (location.hash.includes(r.id)) render();
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) {
+          toast(err.message || String(err), 'err');
+          prog.classList.add('hide');
+        }
         busy(btn, false);
       });
     }
