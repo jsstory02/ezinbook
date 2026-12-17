@@ -34,7 +34,7 @@
       renderCards();
       renderBoards();
     }).catch(function (e) {
-      $('#view').innerHTML = '<div class="empty">자료를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.<br><span class="tiny">' + esc(e) + '</span></div>';
+      $('#view').innerHTML = '<div class="empty">자료를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.<br><span class="tiny">' + esc(e && (e.stack || e.message || e)) + '</span></div>';
     });
   }
 
