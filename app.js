@@ -1745,8 +1745,217 @@ const GOY9_STAGE_BOOKS = {
 };
 const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
+/* 고여세 선정도서 153권(17개 반)의 서지 정보 — 고여세 홈페이지(books.json)와 알라딘 상품정보
+   반을 만들 때 제목만 넣으면 표지·지은이·출판사가 비어 보여서, 이 정보로 책을 함께 만들어 답니다.
+   [지은이, 출판사, 쪽수, 표지, 링크, 분야] */
+const GOY9_BOOK_INFO = {
+  '무서운 호랑이들의 가슴 찡한 이야기': ['이미애 지음 · 백대승 그림', '미래아이', 105, 'https://image.aladin.co.kr/product/31567/76/cover200/898394708x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=315677621', '어린이'],
+  '배꼽 빠지게 웃기고 재미난 똥 이야기': ['박혜숙 지음 · 한상언 그림', '미래아이', 105, 'https://image.aladin.co.kr/product/457/91/cover200/8983945648_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4579101', '어린이'],
+  '올깃 쫄깃 찰지고 맛난 떡 이야기': ['양혜원 글 · 한상언 그림', '미래아이', 108, 'https://image.aladin.co.kr/product/3269/73/cover200/898394756x_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=32697340', '어린이'],
+  '사랑이 솔솔 효자 효녀들의 가슴 뭉클한 이야기': ['고하은 글 · 신유미 그림', '미래아이', 112, 'https://image.aladin.co.kr/product/9521/40/cover200/898394806x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=95214027', '어린이'],
+  '속이 뻥 뚫리는 유쾌한 명판결 이야기': ['김은의 지음 · 김이솔 그림', '미래아이', 104, 'https://image.aladin.co.kr/product/3106/66/cover200/8983947543_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=31066612', '어린이'],
+  '욕심 한 보따리 웃음 한 보따리 돈 이야기': ['박영란 글 · 이규옥 그림', '미래아이', 109, 'https://image.aladin.co.kr/product/2912/89/cover200/8983947519_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=29128920', '어린이'],
+  '어린이 아라비안나이트': ['김수연 엮음 · 노성욱 그림', '홍진P&M', 216, 'https://image.aladin.co.kr/product/349/81/cover200/8961424017_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3498120', '어린이'],
+  '안데르센': ['이미애 엮음 · 한스 크리스티안 안데르센 원작', '미래엔아이세움', 256, 'https://image.aladin.co.kr/product/11761/43/cover200/8937857472_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=117614370', '어린이'],
+  '책 먹는 여우': ['프란치스카 비어만 지음 · 김경연 옮김', '주니어김영사', 50, 'https://image.aladin.co.kr/product/30/17/cover200/8934908068_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=301709', '어린이'],
+  '찰스 디킨스': ['지연서 지음', '그린북', 197, 'https://image.aladin.co.kr/product/55/61/cover200/8955881428_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=556128', '어린이'],
+  '오세암': ['정채봉 지음 · 송진헌 그림', '샘터사', 200, 'https://image.aladin.co.kr/product/64/99/cover200/8946416319_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=649957', '어린이'],
+  '아홉 살 진로 멘토': ['최수복 지음 · 배현정 그림', '북멘토', 192, 'https://image.aladin.co.kr/product/2074/4/cover200/896319065x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=20740461', '어린이'],
+  '이솝 이야기': ['이솝 글 · 김수희 옮김', '어린이작가정신', 56, 'https://image.aladin.co.kr/product/261/14/cover200/8972889334_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=2611441', '어린이'],
+  '밤티 마을 큰돌이네 집': ['이금이 지음 · 한지선 그림', '밤티', 164, 'https://image.aladin.co.kr/product/33643/25/cover200/k752939311_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=336432508', '어린이'],
+  '밤티 마을 영미네 집': ['이금이 지음 · 한지선 그림', '밤티', 128, 'https://image.aladin.co.kr/product/33643/26/cover200/k702939311_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=336432698', '어린이'],
+  '밤티 마을 봄이네 집': ['이금이 지음 · 한지선 그림', '밤티', 144, 'https://image.aladin.co.kr/product/33643/28/cover200/k862939311_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=336432892', '어린이'],
+  '밤티 마을 마리네 집': ['이금이 지음 · 한지선 그림', '밤티', 200, 'https://image.aladin.co.kr/product/33643/30/cover200/k842939311_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=336433084', '어린이'],
+  '나쁜 어린이 표': ['황선미 지음 · 산사 그림', '시공주니어', 76, 'https://image.aladin.co.kr/product/33316/28/cover200/k132938580_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=333162813', '어린이'],
+  '화요일의 두꺼비': ['러셀 에릭슨 지음 · 햇살과나무꾼 옮김', '사계절', 104, 'https://image.aladin.co.kr/product/3981/11/cover200/8958287489_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=39811151', '어린이'],
+  '어린이를 위한 우동 한 그릇': ['구리 료헤이,다케모도 고노스케 지음 · 최영혁 옮김', '청조사', 152, 'https://image.aladin.co.kr/product/5406/87/cover200/8973223615_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=54068743', '어린이'],
+  '행복한 왕자': ['오스카 와일드 지음 · 이정주 옮김', '어린이작가정신', 48, 'https://image.aladin.co.kr/product/28375/97/cover200/k192835608_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=283759750', '어린이'],
+  '마법의 설탕 두 조각': ['미하엘 엔데 지음 · 유혜자 옮김', '한길사', 92, 'https://image.aladin.co.kr/product/27/73/cover200/8935652792_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=277339', '어린이'],
+  '걸리버 여행기': ['조너선 스위프트 지음 · 고은주 엮음', '미래엔아이세움', 208, 'https://image.aladin.co.kr/product/23140/79/cover200/k352637804_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=231407933', '어린이'],
+  '토끼전': ['장주식 지음 · 김용철 그림', '한겨레아이들', 111, 'https://image.aladin.co.kr/product/93/53/cover200/k362734233_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=935364', '어린이'],
+  '내 이름은 삐삐 롱스타킹': ['아스트리드 린드그렌 지음 · 햇살과나무꾼 옮김', '시공주니어', 200, 'https://image.aladin.co.kr/product/10931/39/cover200/8952785401_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=109313959', '어린이'],
+  '행복한 청소부': ['모니카 페트 지음 · 김경연 옮김', '풀빛', 30, 'https://image.aladin.co.kr/product/25/38/cover200/8974749157_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=253875', '어린이'],
+  '로테와 루이제': ['에리히 캐스트너 지음 · 김서정 옮김', '시공주니어', 232, 'https://image.aladin.co.kr/product/16194/11/cover200/8952787234_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=161941120', '어린이'],
+  '찰리와 초콜릿 공장': ['로알드 달 지음 · 지혜연 옮김', '시공주니어', 260, 'https://image.aladin.co.kr/product/18009/53/cover200/8952788710_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=180095300', '어린이'],
+  '고정욱 선생님이 들려주는 세종대왕': ['고정욱 지음 · 이강 그림', '산하', 104, 'https://image.aladin.co.kr/product/5908/18/cover200/8976504615_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=59081815', '어린이'],
+  '마틸다': ['로알드 달 지음 · 김난령 옮김', '시공주니어', 320, 'https://image.aladin.co.kr/product/16843/39/cover200/s222838039_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=168433923', '어린이'],
+  '옹고집전': ['박철 지음 · 조혜란 그림', '창비', 120, 'https://image.aladin.co.kr/product/49/37/cover200/8936449087_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=493747', '어린이'],
+  '꽃들에게 희망을': ['트리나 폴러스 지음 · 김석희 옮김', '시공주니어', 160, 'https://image.aladin.co.kr/product/10274/15/cover200/8952783506_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=102741580', '어린이'],
+  '우리의 챔피언 대니': ['로알드 달 지음 · 지혜연 옮김', '시공주니어', 316, 'https://image.aladin.co.kr/product/23096/70/cover200/k222637693_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=230967084', '어린이'],
+  '이상한 나라의 앨리스': ['루이스 캐럴 지음 · 김민지 그림 · 김양미 옮김', '인디고(글담)', 216, 'https://image.aladin.co.kr/product/14930/18/cover200/k062533763_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=149301866', '문학'],
+  '꿀벌 마야의 모험': ['발데마르 본젤스 지음 · 프리츠 프랑케 그림 · 김영진 옮김', '시공주니어', 252, 'https://image.aladin.co.kr/product/18559/1/cover200/8952788079_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185590153', '어린이'],
+  '샬롯의 거미줄': ['엘윈 브룩스 화이트 지음 · 김화곤 옮김', '시공주니어', 264, 'https://image.aladin.co.kr/product/17163/92/cover200/8952787595_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=171639221', '어린이'],
+  '플랜더스의 개': ['위다 지음 · 노은정 옮김', '비룡소', 234, 'https://image.aladin.co.kr/product/53/53/cover200/8949140845_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=535360', '어린이'],
+  '호두까기 인형': ['E.T.A. 호프만 지음 · 문성원 옮김', '시공주니어', 175, 'https://image.aladin.co.kr/product/17974/86/cover200/8952788001_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=179748681', '어린이'],
+  '흥부전': ['서정오 지음 · 이부록 그림', '현암사', 156, 'https://image.aladin.co.kr/product/1248/4/cover200/8932372969_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=12480475', '어린이'],
+  '피터 팬': ['제임스 매튜 배리 지음 · 메이블 루시 애트웰 그림 · 김영선 옮김', '시공주니어', 332, 'https://image.aladin.co.kr/product/60/2/cover200/8952744462_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=600211', '어린이'],
+  '마당을 나온 암탉': ['황선미 지음 · 김환영 그림', '사계절', 200, 'https://image.aladin.co.kr/product/34/91/cover200/8971968710_2.gif', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=349172', '어린이'],
+  '장발장': ['빅토르 위고 지음 · 강산 그림 · 신윤덕 옮김 · 김준우 해설', '삼성출판사', 96, 'https://image.aladin.co.kr/product/8096/23/cover200/8915100239_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=80962348', '어린이'],
+  '하이디': ['요한나 슈피리 지음 · 김민지 그림 · 정지현 옮김', '인디고(글담)', 494, 'https://image.aladin.co.kr/product/23419/67/cover200/k782638381_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=234196704', '어린이'],
+  '키다리 아저씨': ['진 웹스터 지음 · 김지혁 그림 · 김양미 옮김', '인디고(글담)', 272, 'https://image.aladin.co.kr/product/14234/56/cover200/k792532636_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=142345653', '문학'],
+  '장애를 넘어 인류애에 이른 헬렌 켈러': ['권태선 지음 · 원혜영 그림', '창비', 184, 'https://image.aladin.co.kr/product/793/74/cover200/8936446096_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=7937469', '어린이'],
+  '피노키오': ['카를로 콜로디 지음 · 야센 기젤레프 그림 · 김홍래 옮김', '시공주니어', 64, 'https://image.aladin.co.kr/product/18027/99/cover200/8952787900_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=180279950', '어린이'],
+  '춤추는 소매 바람을 따라 휘날리니': ['류수열 지음 · 이승민 그림', '나라말', 170, 'https://image.aladin.co.kr/product/44/85/cover200/8996851515_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=448507', '청소년'],
+  '홍당무': ['쥘 르나르 지음 · 프란시스크 풀봇 그림 · 김주경 옮김', '시공주니어', 270, 'https://image.aladin.co.kr/product/18558/28/cover200/8952788109_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185582888', '어린이'],
+  '안중근': ['조정래 지음 · 이택구 그림', '문학동네', 176, 'https://image.aladin.co.kr/product/99/51/cover200/8954604110_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=995130', '어린이'],
+  '경제의 핏줄, 화폐': ['김성호 지음 · 성연 그림', '미래아이', 152, 'https://image.aladin.co.kr/product/2779/9/cover200/8983947489_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=27790940', '어린이'],
+  '몽실 언니': ['권정생 지음 · 이철수 그림', '창비', 300, 'https://image.aladin.co.kr/product/1634/54/cover200/893643389x_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=16345414', '어린이'],
+  '파브르 식물 이야기 1': ['장 앙리 파브르 지음 · 추둘란 엮음 · 이제호 그림', '사계절', null, 'https://image.aladin.co.kr/product/38714/40/cover200/k902136632_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=387144040', ''],
+  '사랑의 학교 1': ['에드몬도 데 아미치스 글 · 이현경 옮김', '창비', 208, 'https://image.aladin.co.kr/product/6/85/cover200/893644154x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=68506', '어린이'],
+  '옹주의 결혼식': ['최나미 지음 · 홍선주 그림', '푸른숲주니어', 188, 'https://image.aladin.co.kr/product/1420/54/cover200/8971846666_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=14205445', '어린이'],
+  '별 : 알퐁스 도데 단편선': ['알퐁스 도데 지음 · 김윤진 옮김', '비룡소', 268, 'https://image.aladin.co.kr/product/3759/55/cover200/8949141108_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=37595571', '어린이'],
+  '안네의 일기': ['안네 프랑크 지음 · 한상남 엮음 · 이주현 그림', '지경사', 484, 'https://image.aladin.co.kr/product/34254/13/cover200/8931934440_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=342541398', '에세이'],
+  '갈매기의 꿈': ['리처드 바크 지음 · 공경희 옮김', '나무옆의자', 160, 'https://image.aladin.co.kr/product/14831/79/cover200/k222532357_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=148317997', '문학'],
+  '난중일기': ['이명애 지음 · 박혜선 그림', '파란자전거', 173, 'https://image.aladin.co.kr/product/51/61/cover200/s182636476_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=516146', '어린이'],
+  '톰 소여의 모험': ['마크 트웨인 지음 · 도널드 매케이 그림 · 지혜연 옮김', '시공주니어', 460, 'https://image.aladin.co.kr/product/18558/31/cover200/8952787870_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185583127', '문학'],
+  '오 헨리 단편선': ['오 헨리 지음 · 김희정 옮김', '인디북(인디아이)', 380, 'https://image.aladin.co.kr/product/67/22/cover200/8958560886_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=672249', '문학'],
+  '80일간의 세계일주': ['쥘 베른 지음 · 레옹 베넷,알퐁스 마리 아돌프 드 뇌빌 그림 · 김주경 옮김', '시공주니어', 272, 'https://image.aladin.co.kr/product/17719/94/cover200/8952788060_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=177199457', '어린이'],
+  '버드나무에 부는 바람': ['케네스 그레이엄 지음 · 천은실 그림 · 정지현 옮김', '인디고(글담)', 322, 'https://image.aladin.co.kr/product/24341/53/cover200/k212630704_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=243415308', '어린이'],
+  '사자왕 형제의 모험': ['아스트리드 린드그렌 지음 · 김경희 옮김', '창비', 344, 'https://image.aladin.co.kr/product/6285/27/cover200/s962032669_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=62852784', '어린이'],
+  '청년 노동자 전태일': ['위기철 지음 · 안미영 그림', '사계절', 212, 'https://image.aladin.co.kr/product/12/87/cover200/8958280999_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=128760', '어린이'],
+  '보물섬': ['로버트 루이스 스티븐슨 지음 · 노먼 밀스 프라이스 그림 · 김영선 옮김', '시공주니어', 452, 'https://image.aladin.co.kr/product/18558/90/cover200/8952787986_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185589084', '어린이'],
+  '정글북': ['조셉 러디어드 키플링 지음 · 김민지 그림 · 정윤희 옮김', '인디고(글담)', 40, 'https://image.aladin.co.kr/product/12569/94/cover200/k432532666_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=125699480', '유아'],
+  '빨간 머리 앤': ['루시 모드 몽고메리 지음 · 김지혁 그림 · 김양미 옮김', '인디고(글담)', 528, 'https://image.aladin.co.kr/product/14930/18/cover200/k082533763_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=149301863', '문학'],
+  '언젠가 우리가 같은 별을 바라본다면': ['차인표 지음 · 제딧 그림', '해결책', 240, 'https://image.aladin.co.kr/product/28513/21/cover200/k882835835_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=285132160', '청소년'],
+  '초정리 편지': ['배유안 지음 · 홍선주 그림', '창비', 214, 'https://image.aladin.co.kr/product/2369/5/cover200/8936461443_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=23690596', '어린이'],
+  '정민 선생님이 들려주는 고전 독서법': ['정민 지음', '보림', 208, 'https://image.aladin.co.kr/product/1960/34/cover200/8943309007_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=19603489', '어린이'],
+  '어린 왕자': ['앙투안 드 생텍쥐페리 지음 · 김민지 그림 · 김미성 옮김', '인디고(글담)', 152, 'https://image.aladin.co.kr/product/11448/66/cover200/k942531907_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=114486625', '문학'],
+  '로빈슨 크루소': ['다니엘 디포 지음 · N. C. 와이어스,프레드릭 레드 그림 · 김영선 옮김', '시공주니어', 224, 'https://image.aladin.co.kr/product/18468/41/cover200/895278801x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=184684100', '어린이'],
+  '열하일기': ['이명애 지음 · 박지원 원작 · 안창숙 그림', '파란자전거', 248, 'https://image.aladin.co.kr/product/50/1/cover200/8989192374_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=500143', '청소년'],
+  '나의 라임 오렌지나무': ['J.M. 바스콘셀로스 지음 · 박동원 옮김', '동녘', 301, 'https://image.aladin.co.kr/product/694/68/cover200/8972976199_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=6946832', '문학'],
+  '천로역정': ['존 번연 지음 · 게리 D. 슈미트 엮음 · 배리 모저 그림 · 배응준 옮김', '규장(규장문화사)', 383, 'https://image.aladin.co.kr/product/93/8/cover200/8960970204_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=930874', '종교/역학'],
+  '동물농장': ['조지 오웰 지음 · 이종인 옮김', '더스토리', 184, 'https://image.aladin.co.kr/product/24943/31/cover200/k362632692_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=249433196', '문학'],
+  '지킬 박사와 하이드 씨': ['로버트 루이스 스티븐슨 지음 · 마도경 옮김', '더스토리', 160, 'https://image.aladin.co.kr/product/34135/93/cover200/k642931398_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=341359355', '어린이'],
+  '사람은 무엇으로 사는가': ['레프 니콜라예비치 톨스토이 지음 · 홍대화 옮김', '현대지성', 384, 'https://image.aladin.co.kr/product/26266/28/cover200/k712738584_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=262662801', '문학'],
+  '무엇이 꿈이고 무엇이 꿈이 아니더냐': ['이상일 글 · 정은희 그림', '나라말', 332, 'https://image.aladin.co.kr/product/96/81/cover200/8987402886_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=968166', '청소년'],
+  '프랑켄슈타인': ['메리 W. 셸리 지음 · 오수원 옮김', '현대지성', 324, 'https://image.aladin.co.kr/product/27148/78/cover200/k612731541_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=271487829', '문학'],
+  '우리들의 일그러진 영웅': ['이문열 지음', '다림', 158, 'https://image.aladin.co.kr/product/10/99/cover200/8987721094_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=109939', '어린이'],
+  '위대한 영혼, 간디': ['이옥순 글 · 김천일 그림', '창비', 182, 'https://image.aladin.co.kr/product/25/99/cover200/8936441906_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=259934', '어린이'],
+  '춘향전 : 사랑 사랑 내 사랑이야': ['임정아 지음 · 이지은 그림', '나라말', 248, 'https://image.aladin.co.kr/product/3563/83/cover200/8997981145_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=35638307', '청소년'],
+  '허클베리 핀의 모험': ['마크 트웨인 지음 · 도널드 매케이 그림 · 김경미 옮김', '시공주니어', 672, 'https://image.aladin.co.kr/product/18558/97/cover200/8952788052_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185589747', '문학'],
+  '오페라의 유령': ['가스통 르루 지음 · 베스트트랜스 옮김', '더스토리', 560, 'https://image.aladin.co.kr/product/37093/11/cover200/k642030156_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=370931197', '문학'],
+  '아이작 아시모프의 과학 에세이': ['아이작 아시모프 지음 · 권루시안 옮김', '아름다운날', 312, 'https://image.aladin.co.kr/product/99/52/cover200/8989354803_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=995262', '청소년'],
+  '한국단편소설 40': ['계용묵,김동인,김유정,나도향,염상섭,이태준,주요섭,채만식,최서해,현진건,전영택 지음 · 박찬영,김형주,성낙수 엮음', '리베르', 656, 'https://image.aladin.co.kr/product/15644/52/cover200/8965820472_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=156445263', '청소년'],
+  '쉽게 읽는 백범일지': ['김구 지음 · 도진순 엮음', '돌베개', null, 'https://image.aladin.co.kr/product/60/31/cover200/8971992298_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=603132', ''],
+  '파브르 곤충기 1': ['장 앙리 파브르 지음 · 김진일 옮김', '현암사', 384, 'https://image.aladin.co.kr/product/68/10/cover200/8932313881_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=681099', '과학'],
+  '제인 에어': ['샬럿 브론테 지음 · 에드먼드 뒬라크 그림 · 나선숙 옮김', '더스토리', null, 'https://image.aladin.co.kr/product/38698/16/cover200/k652136829_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=386981663', ''],
+  '해저 2만리': ['쥘 베른 지음 · 쥘베르 모렐 그림 · 김석희 옮김', '작가정신', 767, 'https://image.aladin.co.kr/product/445/23/cover200/8972883549_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4452381', '어린이'],
+  '셰익스피어 4대 비극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', 175, 'https://image.aladin.co.kr/product/38457/60/cover200/k782135714_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=384576032', '어린이'],
+  '대지': ['펄 S. 벅 지음 · 안정효 옮김', '문예출판사', 496, 'https://image.aladin.co.kr/product/36254/72/cover200/8931024894_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=362547290', '문학'],
+  '1984': ['조지 오웰 지음 · 정영수 옮김', '더스토리', 452, 'https://image.aladin.co.kr/product/36069/72/cover200/k672037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360697217', '문학'],
+  '변신': ['프란츠 카프카 지음 · 한영란 옮김', '더스토리', 110, 'https://image.aladin.co.kr/product/35803/7/cover200/k582036559_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358030747', '문학'],
+  '노인과 바다': ['어니스트 헤밍웨이 지음 · 이수정 옮김', '더스토리', 129, 'https://image.aladin.co.kr/product/35803/19/cover200/k952036550_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358031941', '문학'],
+  '오만과 편견': ['제인 오스틴 지음 · 김유미 옮김', '더스토리', 576, 'https://image.aladin.co.kr/product/36069/68/cover200/k562037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360696856', '문학'],
+  '셰익스피어 5대 희극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', null, 'https://image.aladin.co.kr/product/36653/18/cover200/k752030986_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=366531870', ''],
+  '소크라테스의 변명': ['플라톤 지음 · 황문수 옮김', '문예출판사', 326, 'https://image.aladin.co.kr/product/22/40/cover200/8931003714_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=224035', '인문학'],
+  '멋진 신세계': ['올더스 헉슬리 지음 · 안정효 옮김', '소담출판사', 400, 'https://image.aladin.co.kr/product/6083/61/cover200/8973814729_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=60836103', '문학'],
+  '대학·중용': ['주희 지음 · 김미영 옮김', '홍익', 284, 'https://image.aladin.co.kr/product/30726/0/cover200/k312830449_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=307260022', '인문학'],
+  '명상록': ['마르쿠스 아우렐리우스 지음 · 유동범 옮김', '인디북', null, 'https://image.aladin.co.kr/product/702/32/cover200/895856105x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=7023293', ''],
+  '역사란 무엇인가': ['에드워드 H. 카 지음 · 김택현 옮김', '까치', 264, 'https://image.aladin.co.kr/product/5488/28/cover200/8972915815_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=54882836', '역사'],
+  '자유론': ['존 스튜어트 밀 지음 · 박문재 옮김', '현대지성', 256, 'https://image.aladin.co.kr/product/14712/56/cover200/s732635364_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=147125674', '인문학'],
+  '사피엔스': ['유발 하라리 지음 · 조현욱 옮김', '김영사', 648, 'https://image.aladin.co.kr/product/31424/4/cover200/k482832219_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=314240466', '인문학'],
+  '코스모스': ['칼 세이건 지음 · 홍승수 옮김', '사이언스북스', 719, 'https://image.aladin.co.kr/product/87/9/cover200/s412032094_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=870950', '과학'],
+  '페스트': ['알베르 카뮈 지음 · 변광배 옮김', '더스토리', 508, 'https://image.aladin.co.kr/product/36080/37/cover200/k252037349_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360803715', '문학'],
+  '벤저민 프랭클린 자서전': ['벤자민 프랭클린 지음 · 강주헌 옮김', '현대지성', 312, 'https://image.aladin.co.kr/product/29872/60/cover200/k872838625_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=298726053', '자기계발'],
+  '박태웅의 AI 강의 2026': ['박태웅 지음', '한빛비즈', 476, 'https://image.aladin.co.kr/product/38808/31/cover200/k552137982_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=388083105', '경제경영'],
+  '채근담': ['홍자성 지음 · 김성중 옮김', '홍익', 392, 'https://image.aladin.co.kr/product/30726/6/cover200/k782830449_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=307260688', '인문학'],
+  '플라톤 국가': ['플라톤 지음 · 박문재 옮김', '현대지성', 552, 'https://image.aladin.co.kr/product/31479/77/cover200/k682832524_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=314797708', '인문학'],
+  '공리주의': ['존 스튜어트 밀 지음 · 이종인 옮김', '현대지성', 216, 'https://image.aladin.co.kr/product/24304/80/cover200/k452630592_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=243048009', '인문학'],
+  '호모 데우스': ['유발 하라리 지음 · 김명주 옮김', '김영사', 628, 'https://image.aladin.co.kr/product/10044/18/cover200/8934977841_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=100441862', '인문학'],
+  '위대한 개츠비': ['프랜시스 스콧 피츠제럴드 지음 · 이종인 옮김', '현대지성', 308, 'https://image.aladin.co.kr/product/34334/46/cover200/k212932794_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=343344601', '문학'],
+  '총 균 쇠': ['재레드 다이아몬드 지음 · 강주헌 옮김', '김영사', 784, 'https://image.aladin.co.kr/product/31629/43/cover200/8934942460_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=316294397', '인문학'],
+  '빅터 프랭클의 죽음의 수용소에서': ['빅터 프랭클 지음 · 이시형 옮김', '청아출판사', 264, 'https://image.aladin.co.kr/product/38224/38/cover200/8936812629_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=382243812', '인문학'],
+  '강림도령': ['이용포 글 · 배종숙 그림', '웅진주니어', 116, 'https://image.aladin.co.kr/product/3373/70/cover200/8901161249_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=33737036', '어린이'],
+  '허생전': ['최나미 글 · 이경국 그림', '웅진주니어', 120, 'https://image.aladin.co.kr/product/3373/94/cover200/8901161265_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=33739442', '어린이'],
+  '장화홍련전': ['방미진 지음 · 오윤화 그림', '웅진주니어', 104, 'https://image.aladin.co.kr/product/3538/13/cover200/8901162229_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=35381307', '어린이'],
+  '삼국유사 : 건국 신화': ['이현 지음 · 정승희 그림', '웅진주니어', 156, 'https://image.aladin.co.kr/product/3879/17/cover200/8901163136_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=38791714', '어린이'],
+  '박씨전': ['박효미 지음 · 이지은 그림', '웅진주니어', 112, 'https://image.aladin.co.kr/product/4971/56/cover200/8901166402_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=49715686', '어린이'],
+  '두껍전': ['김해등 지음 · 강우근 그림', '웅진주니어', 116, 'https://image.aladin.co.kr/product/5995/33/cover200/8901203820_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=59953361', '어린이'],
+  '최치원전': ['이용포 지음 · 이광익 그림', '웅진주니어', 128, 'https://image.aladin.co.kr/product/6188/20/cover200/8901203839_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=61882016', '어린이'],
+  '서사무가': ['임정자 지음 · 이윤민 그림', '웅진주니어', 124, 'https://image.aladin.co.kr/product/7344/21/cover200/8901205823_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=73442108', '어린이'],
+  '삼국유사 : 이야기 편': ['안성훈 지음 · 전미화 그림', '웅진주니어', 176, 'https://image.aladin.co.kr/product/10005/52/cover200/8901214415_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=100055244', '어린이'],
+  '전우치전': ['한윤섭 지음 · 김진화 그림', '웅진주니어', 156, 'https://image.aladin.co.kr/product/10006/9/cover200/8901214431_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=100060999', '어린이'],
+  '박문수전': ['박효미 지음 · 최미란 그림', '웅진주니어', 112, 'https://image.aladin.co.kr/product/10185/98/cover200/8901214407_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=101859804', '어린이'],
+  '어린이를 위한 역사의 쓸모 1': ['최태성 지음 · 신진호 그림', '다산어린이', 208, 'https://image.aladin.co.kr/product/29881/37/cover200/k932838831_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=298813712', '어린이'],
+  '고래 233마리': ['곽재식 지음 · 전명진 그림', '주니어김영사', 212, 'https://image.aladin.co.kr/product/29247/55/cover200/8934944536_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=292475550', '어린이'],
+  '한국사 편지 1': ['박은봉 지음 · 류동필 그림', '책과함께어린이', 216, 'https://image.aladin.co.kr/product/323/33/cover200/8991221440_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3233324', '어린이'],
+  '나는 비단길로 간다': ['이현 지음 · 백대승 그림', '푸른숲주니어', 204, 'https://image.aladin.co.kr/product/2143/17/cover200/8971846844_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=21431744', '어린이'],
+  '어린이를 위한 역사의 쓸모 2': ['최태성 지음 · 신진호 그림', '다산어린이', 212, 'https://image.aladin.co.kr/product/30175/79/cover200/k572839792_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=301757990', '어린이'],
+  '한국사 편지 2': ['박은봉 지음 · 류동필 그림', '책과함께어린이', 220, 'https://image.aladin.co.kr/product/344/13/cover200/8991221459_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3441341', '어린이'],
+  '마음으로 새기는 글자, 직지': ['조경희 지음', '개암나무', 176, 'https://image.aladin.co.kr/product/24743/13/cover200/8968306028_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=247431394', '어린이'],
+  '첩자가 된 아이': ['김남중 지음 · 김주경 그림', '푸른숲주니어', 200, 'https://image.aladin.co.kr/product/1488/56/cover200/8971846704_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=14885606', '어린이'],
+  '붉은 보자기': ['윤소희 지음 · 홍선주 그림', '파랑새', 168, 'https://image.aladin.co.kr/product/20935/29/cover200/8961558722_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=209352983', '어린이'],
+  '조광조와 나뭇잎 글씨': ['김영주 지음 · 이영림 그림', '푸른숲주니어', 120, 'https://image.aladin.co.kr/product/7442/34/cover200/k122434403_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=74423470', '어린이'],
+  '한국사 편지 3': ['박은봉 지음', '책과함께어린이', 236, 'https://image.aladin.co.kr/product/362/67/cover200/8991221467_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3626789', '어린이'],
+  '담을 넘은 아이': ['김정민 지음 · 이영환 그림', '비룡소', 164, 'https://image.aladin.co.kr/product/20131/70/cover200/8949121859_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=201317060', '어린이'],
+  '어린이를 위한 역사의 쓸모 3': ['최태성 지음 · 신진호 그림', '다산어린이', 208, 'https://image.aladin.co.kr/product/30494/85/cover200/k992830580_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=304948523', '어린이'],
+  '책과 노니는 집': ['이영서 지음 · 김동성 그림', '문학동네', 192, 'https://image.aladin.co.kr/product/305/6/cover200/8954607349_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3050621', '어린이'],
+  '한국사 편지 4': ['박은봉 지음', '책과함께어린이', 260, 'https://image.aladin.co.kr/product/374/45/cover200/8991221475_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3744533', '어린이'],
+  '서찰을 전하는 아이': ['한윤섭 지음 · 백대승 그림', '푸른숲주니어', 176, 'https://image.aladin.co.kr/product/1371/69/cover200/897184664x_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=13716985', '어린이'],
+  '마사코의 질문': ['손연자 지음 · 김재홍 그림', '푸른책들', 207, 'https://image.aladin.co.kr/product/438/71/cover200/8957981853_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4387138', '어린이'],
+  '한국사 편지 5': ['박은봉 지음 · 박지훈 그림', '책과함께어린이', 300, 'https://image.aladin.co.kr/product/409/57/cover200/8991221483_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4095770', '어린이'],
+  '오월의 달리기': ['김해원 지음 · 홍정선 그림', '푸른숲주니어', 176, 'https://image.aladin.co.kr/product/2652/92/cover200/s182731049_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=26529286', '어린이'],
+  '교양 있는 우리 아이를 위한 세계역사 이야기 1': ['수잔 와이즈 바우어 지음 · 이계정 옮김', '꼬마이실', 440, 'https://image.aladin.co.kr/product/46/53/cover200/8931380089_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=465394', '어린이'],
+  '교양 있는 우리 아이를 위한 세계역사 이야기 2': ['수잔 와이즈 바우어 지음 · 최수민 옮김', '꼬마이실', 580, 'https://image.aladin.co.kr/product/48/29/cover200/s432635629_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=482962', '어린이'],
+  '교양 있는 우리 아이를 위한 세계역사 이야기 3': ['수잔 와이즈 바우어 지음 · 최수민 옮김', '꼬마이실', 624, 'https://image.aladin.co.kr/product/50/36/cover200/8931380100_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=503689', '어린이'],
+  '교양 있는 우리 아이를 위한 세계역사 이야기 4': ['수잔 와이즈 바우어 지음 · 최수민 옮김', '꼬마이실', 416, 'https://image.aladin.co.kr/product/57/36/cover200/8931380119_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=573660', '어린이'],
+  '교양 있는 우리 아이를 위한 세계역사 이야기 5': ['수잔 와이즈 바우어 지음 · 보라 옮김', '꼬마이실', 462, 'https://image.aladin.co.kr/product/57/89/cover200/8931380259_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=578927', '어린이'],
+  '곰브리치 세계사': ['에른스트 H. 곰브리치 지음 · 박민수 옮김', '비룡소', 440, 'https://image.aladin.co.kr/product/19442/18/cover200/8949189534_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=194421842', '청소년'],
+};
+
 function goy9TitleKey(s) {
   return String(s || '').replace(/[\s《》〈〉「」『』()（）\[\]{},.:;·'"’“”`~\-–—_/]/g, '').toLowerCase();
+}
+/* 선정도서 정보(지은이·출판사·쪽수·표지·링크·분야)를 제목으로 찾습니다. */
+let goy9InfoIdx = null;
+function goy9BookInfo(title) {
+  if (!goy9InfoIdx) {
+    goy9InfoIdx = {};
+    Object.keys(GOY9_BOOK_INFO).forEach((t) => { goy9InfoIdx[goy9TitleKey(t)] = GOY9_BOOK_INFO[t]; });
+  }
+  const v = goy9InfoIdx[goy9TitleKey(title)];
+  if (!v) return null;
+  return { author: v[0] || '', publisher: v[1] || '', pages: v[2] || null,
+    cover_url: v[3] || '', link: v[4] || '', genre: v[5] || '' };
+}
+/* 고여세 선정도서를 담아 둘 내 개인 목록 — 반을 만들 때 정보까지 가진 책을 여기에 만들어 잇습니다. */
+const GOY9_BOOK_LIST = '고여세 선정도서';
+let goy9ListReady = false;
+async function goy9EnsureBookList() {
+  if (goy9ListReady) return;
+  try {
+    await rpc('list_create', targs({ p_list_name: GOY9_BOOK_LIST }));
+    goy9ListReady = true;
+    clearCatalogCache();
+  } catch (e) { console.warn('고여세 선정도서 목록 준비 실패', e); }
+}
+/* 이 책을 반 책에 이을 도서 id.
+   도서 목록에 표지·출판사까지 있는 책이 있으면 그것을 잇고,
+   없으면 선정도서 정보로 '고여세 선정도서' 목록에 책을 하나 만들어
+   표지·지은이·출판사·쪽수까지 함께 답니다.
+   (2026-12-17 지영님: 반을 만들면 책 정보도 함께 들어가야 함) */
+async function goy9EnsureBook(title, idx) {
+  const key = goy9TitleKey(title);
+  const hit = idx[key];
+  if (hit && hit.id && String(hit.cover_url || '').trim() && String(hit.publisher || '').trim()) return hit.id;
+  const info = goy9BookInfo(title);
+  if (!info) return hit ? hit.id : null;
+  await goy9EnsureBookList();
+  try {
+    const made = await rpc('book_create', targs({
+      p_stage: GOY9_BOOK_LIST, p_title: title,
+      p_author: info.author, p_publisher: info.publisher, p_pages: info.pages,
+      p_cover_url: info.cover_url, p_link: info.link, p_note: '', p_genre: info.genre,
+    }));
+    if (made && made.id) {
+      idx[key] = { id: made.id, title, cover_url: info.cover_url, publisher: info.publisher, pages: info.pages };
+      clearCatalogCache();
+      return made.id;
+    }
+  } catch (e) {
+    console.warn('고여세 책 정보 등록 실패', title, e);
+  }
+  return hit ? hit.id : null;
 }
 function goy9Rounds(stage) {
   const titles = GOY9_STAGE_BOOKS[stage] || [];
@@ -1791,10 +2000,10 @@ async function goy9SeedClass(classId, stage, say) {
   for (let i = 0; i < books.length; i++) {
     const b = books[i];
     if (say) say(`📚 도서 ${i + 1}/${books.length} 넣는 중… ${b.title}`);
-    const hit = idx[goy9TitleKey(b.title)];
     try {
+      const bookId = await goy9EnsureBook(b.title, idx);
       await rpc('teacher_book_add', targs({
-        p_class_id: classId, p_title: b.title, p_book_id: hit ? hit.id : null,
+        p_class_id: classId, p_title: b.title, p_book_id: bookId || null,
         p_read_on: b.read_on, p_writing_topic: '',
       }));
       res.bookOk++;
@@ -1812,7 +2021,7 @@ async function goy9SeedClass(classId, stage, say) {
       `🗓 모임: ${goy9DayLabel(r.date)}`,
     ];
     if (r.title) {
-      lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 궁금한 점을 하나 이상 정리해 주세요.');
+      lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 질문을 세 개 올려 주세요.');
     } else {
       lines.push('✍️ 이번 회차는 글쓰기입니다. 함께 읽은 책으로 글을 씁니다.');
     }
@@ -2138,6 +2347,11 @@ async function openClassEdit(cls) {
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
+    </div>
+    <div style="border-top:1px solid var(--line);margin:20px 0 0;padding-top:14px">
+      <button type="button" class="btn wide" id="ce-delete"
+        style="border-color:#E7C9C5;color:#B4574E;background:#FDF4F2">🗑 이 반 삭제하기</button>
+      <p class="tiny muted" style="margin:6px 0 0;text-align:center">반 안의 학생·공지·수업일지·글이 함께 지워지고, 되돌릴 수 없어요.</p>
     </div>`, {
     onMount(wrap, close) {
       fillGoyeoseSeasonSelect($('#ce-season', wrap), cls.goyeose_season || '');
@@ -2189,6 +2403,44 @@ async function openClassEdit(cls) {
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       };
       $('#ce-save', wrap).addEventListener('click', save);
+      /* 🗑 이 반 삭제하기 (2026-12-17 지영님 요청) —
+         한 번 더 확인을 받고 DB class_delete 로 반과 그 안의 학생·공지·수업일지·글을 함께 지웁니다. */
+      $('#ce-delete', wrap).addEventListener('click', () => {
+        const nStudents = Number(cls.student_count || 0);
+        const nWritings = Number(cls.writing_count || 0);
+        modal(`
+          <h2 style="margin-bottom:4px">🗑 이 반을 삭제할까요?</h2>
+          <p class="small" style="margin:8px 0 12px">정말 <b>${esc(cls.name)}</b> 반을 삭제할까요?<br>
+            반 안의 학생·공지·수업일지·글이 함께 지워집니다.</p>
+          <div class="card flat" style="background:#FDF4F2;border:1px solid #E7C9C5;margin:0 0 12px">
+            <div class="spread small"><span>🙋 학생</span><b>${nStudents}명</b></div>
+            <div class="spread small" style="margin-top:4px"><span>✍️ 질문·글</span><b>${nWritings}편</b></div>
+          </div>
+          <p class="tiny muted" style="margin:0">지운 반과 글은 되돌릴 수 없어요. 남길 글이 있다면 먼저 <b>선생님 설정 → 💾 전체 복원용 (JSON)</b>으로 백업해 두세요.</p>
+          <div class="row" style="justify-content:flex-end;margin-top:14px">
+            <button type="button" class="btn ghost" data-close>그만두기</button>
+            <button type="button" class="btn" id="cd-go"
+              style="background:var(--rose);border-color:var(--rose);color:#fff">🗑 정말 삭제하기</button>
+          </div>`, {
+          onMount(wrap2, close2) {
+            const go = $('#cd-go', wrap2);
+            go.addEventListener('click', async () => {
+              busy(go, true);
+              try {
+                await rpc('class_delete', targs({ p_class_id: cls.id }));
+                store.classes = null;            /* 내 반 목록 캐시를 비웁니다 */
+                close2(); close();
+                toast('반을 삭제했어요');
+                location.hash = '#/teacher';
+                render();
+              } catch (e) {
+                toast(e.message, 'err');
+                busy(go, false);
+              }
+            });
+          },
+        });
+      });
     }
   });
 }
