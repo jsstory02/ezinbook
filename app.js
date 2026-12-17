@@ -10539,7 +10539,7 @@ async function viewStudentWrite(query) {
           ${tUse ? '<button type="button" class="btn sm ghost" id="b-topic-use">이 주제로 쓰기</button>' : ''}
         </div>
         <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(tTopic)}</div>
-        <div class="tiny muted" style="margin-top:6px">이 주제로 그대로 쓰면 오늘의 글쓰기 <b>글쓰기 주제</b> 칸은 비워 두어도 돼요.</div>
+        <div class="tiny muted" style="margin-top:6px">이 주제로 그대로 쓰면 아래 <b>글쓰기 주제</b> 칸은 비워 두어도 돼요.</div>
       </div>` : ''}`;
     $('#b-change').addEventListener('click', () => {
       picked = null;
