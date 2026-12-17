@@ -1058,6 +1058,7 @@ async function viewTeacherHome() {
         <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? (c.goyeose_season ? `🌿 ${esc(c.goyeose_season)}` : '🌿 고여세') : esc(c.schedule || '일정 미정')}</span>
       </div>
       ${c.is_goyeose && (c.schedule || '').trim() ? `<p class="tiny muted" style="margin:-2px 0 4px">🕒 ${esc(c.schedule)}</p>` : ''}
+      ${c.is_goyeose ? `<p class="tiny muted" style="margin:-2px 0 4px">${classStage(c) ? `🎴 ${esc(classStage(c))} 회차 자료 연결됨` : '🎴 단계를 고르면 회차 자료가 자동으로 붙어요 (반 정보 수정)'}</p>` : ''}
       ${(c.description || '').trim() ? `<p class="small muted class-desc">${esc(c.description)}</p>` : ''}
       <div class="row wrap" style="gap:8px">
         <span class="codechip">${esc(c.join_code)}<button class="btn sm ghost" data-copy="${esc(c.join_code)}" title="반 코드 복사">복사</button></span>
@@ -1747,6 +1748,94 @@ const GOY9_STAGE_BOOKS = {
 };
 const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
+/* ============================================================
+   🎴 회차 기본 자료 (2026-12-17 지영님 요청)
+   ------------------------------------------------------------
+   네이버 카페 「고전으로 여는 세상」 전체공개 글에서 모아 둔
+   · 단계별 명심보감(새싹·나무)·논어(열매) 카드 — 1장이 1회차
+   · 회차별 도서안내 (시즌9 전체 회차별 도서안내, 글 1819)
+   · 단계별 모임일정·도서목록 PDF
+   를 '반 단계 + 회차'로 찾아 줍니다. 카탈로그는 materials.js(GOY_MATS),
+   실제 파일은 /cafe/ 아래에 있습니다.
+
+   고여세 반이면 회차 공지에 이 자료가 **기본값으로 들어가고**,
+   선생님은 공지 쓰기·수정의 `🎴 회차 기본 자료` 칸에서 체크를 풀어
+   빼거나, 반 화면의 `🎴 회차 자료`에서 1~12회차를 따로 볼 수 있어요.
+   ============================================================ */
+const GOY_MAT_PREFIX = '/cafe/';
+function goyMatURL(rel) {
+  if (!rel) return '';
+  const origin = String(location.origin || '').replace(/\/+$/, '');
+  const path = String(rel).split('/').map((s) => encodeURIComponent(s)).join('/');
+  return `${origin}${GOY_MAT_PREFIX}${path}`;
+}
+/* '새싹-가' · '새싹 가단계' · '고여세 새싹 가' → '새싹 가' */
+function goyMatStageKey(name) {
+  const s = String(name || '');
+  if (!s || typeof GOY_MATS === 'undefined' || !GOY_MATS.stages) return '';
+  const norm = (x) => String(x || '').replace(/고여세|단계|시즌\s*\d+|\s|-|_/g, '');
+  const key = norm(s);
+  if (!key) return '';
+  return Object.keys(GOY_MATS.stages).find((k) => norm(k) === key) || '';
+}
+/* 이 반의 단계 — 서버(classes.goyeose_stage) → 반 이름 순서로 찾습니다. */
+function classStage(cls) {
+  if (!cls) return '';
+  return goyMatStageKey(cls.goyeose_stage) || goyMatStageKey(cls.name);
+}
+function goyMatStage(stage) {
+  if (typeof GOY_MATS === 'undefined' || !GOY_MATS.stages) return null;
+  return GOY_MATS.stages[goyMatStageKey(stage) || stage] || null;
+}
+/* 그 단계의 카드 이름 — 명심보감 / 논어 */
+function goyMatCardName(stage) {
+  const st = goyMatStage(stage);
+  if (!st || !st.cards) return '';
+  return String(st.cards.label || '').replace(/\s*카드$/, '');
+}
+/* 회차 카드 한 장 */
+function goyMatCard(stage, round) {
+  const st = goyMatStage(stage);
+  const n = Number(round);
+  if (!st || !st.cards || !(n > 0)) return null;
+  const f = st.cards.files[n - 1];
+  if (!f) return null;
+  return { url: goyMatURL(`${st.cards.dir}/${f}`), label: `${st.cards.label} ${n}회차`, round: n };
+}
+/* 회차 도서안내 한 장 (시즌9 전체 회차별 도서안내) */
+function goyMatRoundBook(round) {
+  const n = Number(round);
+  if (!(n > 0) || typeof GOY_MATS === 'undefined' || !GOY_MATS.rounds) return null;
+  const rel = GOY_MATS.rounds[String(n)];
+  if (!rel) return null;
+  return { url: goyMatURL(rel), label: `${n}회차 도서안내`, round: n };
+}
+/* 단계 모임일정·도서목록 PDF */
+function goyMatPdf(stage) {
+  const st = goyMatStage(stage);
+  if (!st || !st.pdf) return null;
+  return { url: goyMatURL(st.pdf.url), label: st.pdf.label || '모임일정·도서목록' };
+}
+function goyMatBookcards(stage) {
+  const st = goyMatStage(stage);
+  if (!st || !Array.isArray(st.bookcards)) return [];
+  return st.bookcards.map((rel, i) => ({ url: goyMatURL(rel), label: `단계 도서안내 ${i + 1}` }));
+}
+/* 회차 하나에 딸린 기본 자료 묶음 */
+function goyRoundMats(stage, round) {
+  if (!stage || !(Number(round) > 0)) return null;
+  const card = goyMatCard(stage, round);
+  const book = goyMatRoundBook(round);
+  const pdf = goyMatPdf(stage);
+  if (!card && !book && !pdf) return null;
+  return { stage, round: Number(round), card, book, pdf };
+}
+/* 고정 URL이 회차 기본 자료(카페 카드·회차 도서안내)인지 — 첨부 사진과 갈라 담을 때 */
+function isGoyMatImage(url) {
+  const s = String(url || '');
+  return s.indexOf(`${GOY_MAT_PREFIX}img/myeongsim/`) >= 0 || s.indexOf(`${GOY_MAT_PREFIX}img/round9/`) >= 0;
+}
+
 /* 고여세 선정도서 153권(17개 반)의 서지 정보 — 고여세 홈페이지(books.json)와 알라딘 상품정보
    반을 만들 때 제목만 넣으면 표지·지은이·출판사가 비어 보여서, 이 정보로 책을 함께 만들어 답니다.
    [지은이, 출판사, 쪽수, 표지, 링크, 분야] */
@@ -1993,11 +2082,98 @@ async function goy9CatalogIndex() {
   return idx;
 }
 /* 반 하나에 도서와 1~12회차 공지를 차례로 넣습니다 (기존 교사 RPC만 사용) */
+/* 회차 공지 하나의 본문 — 회차 안내 + 그 회차 기본 자료(카드·도서안내·PDF) */
+function goyRoundNoticeBody(stage, r) {
+  const lines = [
+    `🌿 고여세 시즌 9 · ${r.n}회차 안내`,
+    '',
+    `🗓 모임: ${goy9DayLabel(r.date)}`,
+  ];
+  if (r.title) {
+    lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 질문을 세 개 올려 주세요.');
+  } else {
+    lines.push('✍️ 이번 회차는 글쓰기입니다. 함께 읽은 책으로 글을 씁니다.');
+  }
+  const mats = goyRoundMats(stage, r.n);
+  const imgs = [];
+  if (mats && mats.card) {
+    imgs.push(mats.card.url);
+    lines.push('', `🎴 오늘 함께 볼 ${goyMatCardName(stage) || '명심보감·논어'} 카드`);
+  }
+  if (mats && mats.book) {
+    imgs.push(mats.book.url);
+    lines.push('', `📚 ${r.n}회차 도서안내`);
+  }
+  const mat = (mats && mats.pdf) ? { pdf: { url: mats.pdf.url, label: mats.pdf.label } } : null;
+  return composeNoticeBody(lines.join('\n'), imgs, mat);
+}
+/* 단계별 모임일정·도서목록 PDF — 상단 고정 공지 하나 */
+function goyPinnedMaterialsBody(stage) {
+  const pdf = goyMatPdf(stage);
+  if (!pdf) return '';
+  const cards = goyMatBookcards(stage).map((c) => c.url);
+  const lines = [
+    `📅 ${stage} 모임일정·도서목록`,
+    '',
+    '이번 시즌 모임 날짜와 함께 읽는 책 목록입니다. 아래 PDF를 내려받아 두면 모임 때 바로 볼 수 있어요.',
+    '',
+    '· 회차 공지에도 그 회차의 명심보감·논어 카드와 도서안내가 함께 들어 있습니다.',
+  ];
+  return composeNoticeBody(lines.join('\n'), cards, { pdf: { url: pdf.url, label: pdf.label } });
+}
+/* 고여세 반에 1~12회차 공지 + 회차 기본 자료를 채웁니다.
+   · skipExisting: 같은 회차·같은 모임 날짜 공지가 이미 있으면 건드리지 않습니다.
+   · 기존 교사 RPC(teacher_notice_list / teacher_notice_save)만 씁니다. */
+async function goySeedRoundNotices(classId, stage, opts) {
+  const o = opts || {};
+  const rounds = goy9Rounds(stage);
+  const res = { noticeTotal: rounds.length, noticeOk: 0, noticeSkip: 0, noticeFail: 0,
+    pinned: 0, firstErr: '' };
+  let existing = [];
+  try { existing = await rpc('teacher_notice_list', targs({ p_class_id: classId })) || []; }
+  catch (e) { existing = []; }
+  const takenRound = new Set(existing.map((n) => Number(n.round_no) || 0).filter(Boolean));
+  const takenDate = new Set(existing.map((n) => String(n.event_date || '').slice(0, 10)).filter(Boolean));
+
+  for (let i = 0; i < rounds.length; i++) {
+    const r = rounds[i];
+    if (o.skipExisting && (takenRound.has(r.n) || takenDate.has(r.date))) { res.noticeSkip++; continue; }
+    if (o.say) o.say(`📢 ${r.n}회차 공지 ${i + 1}/${rounds.length} 올리는 중…`);
+    try {
+      await rpc('teacher_notice_save', targs({
+        p_class_id: classId, p_notice_id: null,
+        p_title: `${r.n}회차 모임 안내`, p_body: goyRoundNoticeBody(stage, r), p_pinned: false,
+        p_event_date: r.date, p_round_no: r.n,
+      }));
+      res.noticeOk++;
+      takenRound.add(r.n);
+    } catch (e) {
+      res.noticeFail++;
+      res.firstErr = res.firstErr || (e && e.message) || String(e);
+    }
+  }
+  /* 모임일정·도서목록 PDF — 상단 고정 공지 (없을 때만) */
+  const pinBody = goyPinnedMaterialsBody(stage);
+  const hasPin = existing.some((n) => n.pinned && /모임일정|도서목록/.test(String(n.title || '') + String(n.body || '')));
+  if (pinBody && !hasPin) {
+    if (o.say) o.say('📌 모임일정·도서목록 공지를 고정으로 올리는 중…');
+    try {
+      await rpc('teacher_notice_save', targs({
+        p_class_id: classId, p_notice_id: null,
+        p_title: `📅 ${stage} 모임일정·도서목록`, p_body: pinBody, p_pinned: true,
+        p_event_date: null, p_round_no: null,
+      }));
+      res.pinned = 1;
+    } catch (e) {
+      res.firstErr = res.firstErr || (e && e.message) || String(e);
+    }
+  }
+  return res;
+}
 async function goy9SeedClass(classId, stage, say) {
   const books = goy9Books(stage);
-  const rounds = goy9Rounds(stage);
   const res = { bookTotal: books.length, bookOk: 0, bookFail: 0,
-    noticeTotal: rounds.length, noticeOk: 0, noticeFail: 0, firstErr: '' };
+    noticeTotal: 0, noticeOk: 0, noticeFail: 0, firstErr: '' };
   const idx = await goy9CatalogIndex();
   for (let i = 0; i < books.length; i++) {
     const b = books[i];
@@ -2014,31 +2190,12 @@ async function goy9SeedClass(classId, stage, say) {
       res.firstErr = res.firstErr || (e && e.message) || String(e);
     }
   }
-  for (let i = 0; i < rounds.length; i++) {
-    const r = rounds[i];
-    if (say) say(`📢 ${r.n}회차 공지 ${i + 1}/${rounds.length} 올리는 중…`);
-    const lines = [
-      `🌿 고여세 시즌 9 · ${r.n}회차 안내`,
-      '',
-      `🗓 모임: ${goy9DayLabel(r.date)}`,
-    ];
-    if (r.title) {
-      lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 질문을 세 개 올려 주세요.');
-    } else {
-      lines.push('✍️ 이번 회차는 글쓰기입니다. 함께 읽은 책으로 글을 씁니다.');
-    }
-    try {
-      await rpc('teacher_notice_save', targs({
-        p_class_id: classId, p_notice_id: null,
-        p_title: `${r.n}회차 모임 안내`, p_body: lines.join('\n'), p_pinned: false,
-        p_event_date: r.date, p_round_no: r.n,
-      }));
-      res.noticeOk++;
-    } catch (e) {
-      res.noticeFail++;
-      res.firstErr = res.firstErr || (e && e.message) || String(e);
-    }
-  }
+  const nr = await goySeedRoundNotices(classId, stage, { say });
+  res.noticeTotal = nr.noticeTotal;
+  res.noticeOk = nr.noticeOk;
+  res.noticeFail = nr.noticeFail;
+  res.pinned = nr.pinned;
+  res.firstErr = res.firstErr || nr.firstErr;
   return res;
 }
 
@@ -2046,7 +2203,7 @@ function openNewClass(goyeose) {
   const asGoyeose = !!goyeose;
   const stageOptions = GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
     g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
-  const HINT0 = '반 단계를 고르면 그 반의 도서와 시즌 9 모임 일정(1~12회차)이 함께 등록됩니다.';
+  const HINT0 = '반 단계를 고르면 그 반의 도서와 시즌 9 모임 일정(1~12회차), 회차별 기본 자료(명심보감·논어 카드·도서안내·PDF)가 함께 등록됩니다.';
   modal(`
     <h2 style="margin-bottom:4px">새 반 만들기</h2>
     <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
@@ -2102,7 +2259,7 @@ function openNewClass(goyeose) {
         const st = stageSel.value;
         if (!st) { hint.textContent = HINT0; return; }
         const nBooks = goy9Books(st).length;
-        hint.innerHTML = `선택한 반의 도서 <b>${nBooks}권</b>과 시즌 9 모임 일정(<b>1~12회차</b>)이 자동으로 등록됩니다.`;
+        hint.innerHTML = `선택한 반의 도서 <b>${nBooks}권</b>과 시즌 9 모임 일정(<b>1~12회차</b>)이 자동으로 등록되고, 회차 공지마다 <b>명심보감·논어 카드·도서안내·모임일정 PDF</b>가 함께 들어갑니다.`;
         const want = `고여세 시즌 9 · ${st}`;
         if (!nameInp.value.trim() || nameInp.value.trim() === autoName) {
           nameInp.value = want;
@@ -2127,6 +2284,7 @@ function openNewClass(goyeose) {
             p_schedule: schedInp.value.trim(),
             p_description: descInp.value.trim(),
             p_is_goyeose: !!chk.checked,
+            p_goyeose_stage: stage || null,
           }));
           /* 새 반으로 넘어갈 때 예전 반 목록(store.classes)이 남아 있으면
              '반을 찾을 수 없어요'가 뜨므로 한 번 비워 다시 받게 합니다. */
@@ -2345,6 +2503,16 @@ async function openClassEdit(cls) {
         <select id="ce-season" class="goy-season-select"></select>
         <span class="tiny muted">이 반의 질문이 어느 시즌으로 묶일지 정합니다.</span>
       </label>
+      <label class="field" style="margin:8px 0 0"><span>🎴 고여세 반 단계</span>
+        <select id="ce-gstage"><option value="">단계 선택 안 함</option>${
+          GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
+            g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select>
+        <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·회차 도서안내·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🎴 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
+      </label>
+      <div class="row wrap" style="margin:8px 0 0;gap:6px">
+        <button type="button" class="btn sm gold" id="ce-seed-mats">🎴 12회차 공지·자료 다시 채우기</button>
+        <span class="tiny muted" id="ce-seed-note">이미 있는 회차 공지는 건드리지 않고, 비어 있는 회차만 채웁니다.</span>
+      </div>
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
@@ -2357,6 +2525,25 @@ async function openClassEdit(cls) {
     </div>`, {
     onMount(wrap, close) {
       fillGoyeoseSeasonSelect($('#ce-season', wrap), cls.goyeose_season || '');
+      const stageSel = $('#ce-gstage', wrap);
+      if (stageSel) stageSel.value = classStage(cls) || '';
+      const seedBtn = $('#ce-seed-mats', wrap);
+      if (seedBtn) seedBtn.addEventListener('click', async () => {
+        const st = stageSel ? stageSel.value : '';
+        if (!st) { toast('먼저 🎴 고여세 반 단계를 골라 주세요.', 'err'); return; }
+        if (!confirm(`${st} 반의 1~12회차 공지를 다시 채울까요?\n\n이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.`)) return;
+        const note = $('#ce-seed-note', wrap);
+        busy(seedBtn, true);
+        try {
+          /* 단계를 먼저 저장해 두고 공지를 채웁니다 */
+          try { await rpc('class_update', targs({ p_class_id: cls.id, p_goyeose_stage: st })); } catch (e0) { /* 저장 실패해도 공지는 채웁니다 */ }
+          const r = await goySeedRoundNotices(cls.id, st, { skipExisting: true, say: (s) => { if (note) note.textContent = s; } });
+          if (note) note.textContent = `회차 공지 ${r.noticeOk}건 올림 · 이미 있음 ${r.noticeSkip}건${r.noticeFail ? ` · 실패 ${r.noticeFail}건` : ''}${r.pinned ? ' · 모임일정 PDF 고정 공지 추가' : ''}`;
+          toast(r.noticeFail ? `공지를 채웠어요 (실패 ${r.noticeFail}건)` : '회차 공지·자료를 채웠어요', r.noticeFail ? 'err' : undefined);
+          close(); render();
+        } catch (e) { toast(e.message, 'err'); }
+        busy(seedBtn, false);
+      });
       const chips = $$('#ce-stages .chip', wrap);
       const sync = () => {
         const all = $('[data-all]', wrap);
@@ -2385,6 +2572,7 @@ async function openClassEdit(cls) {
             p_description: $('#ce-desc', wrap).value.trim(),
             p_visible_stages: chosen,
             p_is_goyeose: !!$('#ce-goyeose', wrap).checked,
+            p_goyeose_stage: (stageSel && stageSel.value) || null,
           }));
           const season = $('#ce-season', wrap).value;
           if (r.is_goyeose && season !== (cls.goyeose_season || '')) {
@@ -2399,6 +2587,7 @@ async function openClassEdit(cls) {
               c.visible_stages = r.visible_stages || [];
               c.is_goyeose = !!r.is_goyeose;
               c.goyeose_season = r.is_goyeose ? season : '';
+              c.goyeose_stage = (r && r.goyeose_stage) || '';
             }
           }
           close(); toast('반 정보를 저장했어요'); render();
@@ -2858,25 +3047,53 @@ function bookGroupHTML(b, bi, isCol, opts) {
    사진 줄이 없는 예전 공지는 본문이 그대로 보입니다.
    ============================================================ */
 const NOTICE_IMG_LINE = /^!\[notice-img\]\((https?:\/\/[^\s)]+)\)$/;
+/* 🎴 회차 기본 자료(PDF 등) — 본문 끝에 한 줄로 담고 화면에서는 숨깁니다 */
+const NOTICE_MAT_LINE = /^\[\[자료\]\](.+)$/;
 
 function parseNoticeBody(body) {
   const text = [];
   const images = [];
+  let mat = null;
   String(body || '').split('\n').forEach((line) => {
-    const m = line.trim().match(NOTICE_IMG_LINE);
+    const t = line.trim();
+    const mm = t.match(NOTICE_MAT_LINE);
+    if (mm) {
+      try { mat = JSON.parse(mm[1]); } catch (e) { mat = null; }
+      return;
+    }
+    const m = t.match(NOTICE_IMG_LINE);
     if (m) images.push(m[1]);
     else text.push(line);
   });
   return {
     text: text.join('\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(),
     images,
+    mat,
   };
 }
-function composeNoticeBody(text, images) {
+function composeNoticeBody(text, images, mat) {
+  const hasMat = mat && ((mat.pdf && mat.pdf.url) || (Array.isArray(mat.links) && mat.links.length));
   return [String(text || '').trim()]
     .concat((images || []).map((u) => `![notice-img](${u})`))
+    .concat(hasMat ? [`[[자료]]${JSON.stringify(mat)}`] : [])
     .filter((s) => !!s)
     .join('\n');
+}
+/* 🎴 회차 기본 자료 — PDF 내려받기 단추 (사진은 공지 사진 갤러리에 함께 보입니다) */
+function noticeMaterialsHTML(mat) {
+  if (!mat) return '';
+  const links = [];
+  if (mat.pdf && mat.pdf.url) {
+    links.push(`<a class="btn sm gold notice-mat-btn" href="${esc(mat.pdf.url)}" target="_blank" rel="noopener" download>📄 ${esc(mat.pdf.label || '모임일정·도서목록 PDF')} 내려받기</a>`);
+  }
+  (mat.links || []).forEach((l) => {
+    if (l && l.url) links.push(`<a class="btn sm ghost notice-mat-btn" href="${esc(l.url)}" target="_blank" rel="noopener"${l.download ? ' download' : ''}>${esc(l.label || '자료 열기')}</a>`);
+  });
+  if (!links.length) return '';
+  return `<div class="notice-mats">
+    <b class="small">🎴 회차 기본 자료</b>
+    <div class="row wrap" style="gap:6px;margin-top:6px">${links.join('')}</div>
+  </div>`;
 }
 function noticeImagesHTML(images) {
   if (!images || !images.length) return '';
@@ -2886,8 +3103,8 @@ function noticeImagesHTML(images) {
     </button>`).join('')}</div>`;
 }
 function noticeBodyHTML(body) {
-  const { text, images } = parseNoticeBody(body);
-  return `${text ? `<div class="notice-body">${esc(text)}</div>` : ''}${noticeImagesHTML(images)}`;
+  const { text, images, mat } = parseNoticeBody(body);
+  return `${text ? `<div class="notice-body">${esc(text)}</div>` : ''}${noticeImagesHTML(images)}${noticeMaterialsHTML(mat)}`;
 }
 function bindNoticeImages(root) {
   $$('[data-nimg]', root).forEach((b) => b.addEventListener('click', (e) => {
@@ -3088,6 +3305,7 @@ async function viewPublicNotice(id) {
             <button type="button" class="btn sm ghost" data-view-img="${esc(u)}">크게 보기</button>
           </div>
         </div>`).join('')}</div>` : ''}
+      ${noticeMaterialsHTML(parsed.mat)}
       <div class="pub-foot">
         ${esc(nick)} 반${(n.teacher_name || '').trim() ? ` · ${esc(n.teacher_name)} 선생님` : ''}${n.posted_at ? ` · ${esc(fmtNoticeWhen(n.posted_at))} 올림` : ''}<br>
         인문고전 북클럽
@@ -3104,6 +3322,90 @@ async function viewPublicNotice(id) {
 /* ============================================================
    반별 공지 (교사)
    ============================================================ */
+/* ============================================================
+   🎴 회차 자료 — 반 화면에서 1~12회차 카드·도서안내·PDF를 한 번에
+   ------------------------------------------------------------
+   회차 공지에 들어가는 것과 같은 자료입니다. 공지를 열지 않아도
+   선생님이 바로 보고 저장할 수 있게 반 화면 위쪽에 둡니다.
+   ============================================================ */
+function goyMatCardHTML(stage) {
+  const st = goyMatStage(stage);
+  if (!st) return '';
+  const pdf = goyMatPdf(stage);
+  const cardN = (st.cards && st.cards.files) ? st.cards.files.length : 0;
+  return `<div class="card goy-mat-card" style="margin:0 0 12px">
+    <div class="spread wrap" style="gap:8px;align-items:center">
+      <div style="min-width:0">
+        <h3 style="margin:0">🎴 ${esc(stage)} 회차 자료</h3>
+        <p class="tiny muted" style="margin:4px 0 0">${cardN ? `${esc(goyMatCardName(stage))} 카드 ${cardN}장` : ''}${cardN && st.pdf ? ' · ' : ''}${st.pdf ? '모임일정·도서목록 PDF' : ''} — 회차 공지에 그대로 들어가는 자료예요.</p>
+      </div>
+      <div class="row wrap" style="gap:6px">
+        ${pdf ? `<a class="btn sm gold" href="${esc(pdf.url)}" target="_blank" rel="noopener" download>📄 PDF 내려받기</a>` : ''}
+        <button type="button" class="btn sm" id="gmc-open">🎴 회차별로 보기</button>
+      </div>
+    </div>
+  </div>`;
+}
+function bindGoyMatCard(root, stage) {
+  const b = $('#gmc-open', root);
+  if (b) b.addEventListener('click', () => openGoyMaterials(stage));
+}
+async function openGoyMaterials(stage, startRound) {
+  const st = goyMatStage(stage);
+  if (!st) { toast('이 반에 연결된 단계 자료가 없어요. 반 정보 수정에서 단계를 골라 주세요.', 'err'); return; }
+  let round = Number(startRound) > 0 ? Number(startRound) : 1;
+  const m = modal(`
+    <div class="spread wrap" style="gap:8px">
+      <h2 style="margin:0">🎴 ${esc(stage)} 회차 자료</h2>
+      <button class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <p class="small muted" style="margin:4px 0 10px">명심보감·논어 카드와 회차 도서안내, 모임일정·도서목록 PDF입니다. 사진을 누르면 크게 보고, <b>저장</b>을 누르면 폰에 내려받아요.</p>
+    <div class="row wrap" style="gap:6px;margin-bottom:8px">
+      ${goyMatPdf(stage) ? `<a class="btn sm gold" href="${esc(goyMatPdf(stage).url)}" target="_blank" rel="noopener" download>📄 ${esc(goyMatPdf(stage).label)} 내려받기</a>` : ''}
+      ${goyMatBookcards(stage).length ? '<button type="button" class="btn sm ghost" id="gm-cards">📚 단계 도서안내 보기</button>' : ''}
+    </div>
+    <div class="chips" id="gm-rounds" style="margin-bottom:8px"></div>
+    <div id="gm-body"></div>`, { sheetClass: 'sheet-notice' });
+  const wrap = m.wrap;
+  const box = $('#gm-rounds', wrap);
+  const body = $('#gm-body', wrap);
+
+  const draw = () => {
+    box.innerHTML = Array.from({ length: 12 }, (_, i) => i + 1)
+      .map((n) => `<button type="button" class="chip ${round === n ? 'on' : ''}" data-gr="${n}">${n}회차</button>`).join('');
+    $$('[data-gr]', box).forEach((b) => b.addEventListener('click', () => { round = Number(b.dataset.gr); draw(); }));
+    const card = goyMatCard(stage, round);
+    const book = goyMatRoundBook(round);
+    body.innerHTML = `
+      ${card ? `<div class="gm-tile">
+        <div class="gm-tile-h"><b>🎴 ${esc(card.label)}</b>
+          <button type="button" class="btn sm ghost" data-gm-save="${esc(card.url)}" data-gm-name="${esc(stage)}-${round}회차-카드">저장</button></div>
+        <button type="button" class="gm-img" data-nimg="${esc(card.url)}"><img src="${esc(card.url)}" alt="${esc(card.label)}" loading="lazy"></button>
+      </div>` : ''}
+      ${book ? `<div class="gm-tile">
+        <div class="gm-tile-h"><b>📚 ${esc(book.label)}</b>
+          <button type="button" class="btn sm ghost" data-gm-save="${esc(book.url)}" data-gm-name="${esc(stage)}-${round}회차-도서안내">저장</button></div>
+        <button type="button" class="gm-img" data-nimg="${esc(book.url)}"><img src="${esc(book.url)}" alt="${esc(book.label)}" loading="lazy"></button>
+      </div>` : ''}
+      ${(!card && !book) ? '<div class="card empty">이 회차에 연결된 자료가 아직 없어요.</div>' : ''}`;
+    bindNoticeImages(body);
+    $$('[data-gm-save]', body).forEach((b) => b.addEventListener('click', () => saveNoticeImage(b.dataset.gmSave, b.dataset.gmName)));
+  };
+  const cardsBtn = $('#gm-cards', wrap);
+  if (cardsBtn) cardsBtn.addEventListener('click', () => {
+    const list = goyMatBookcards(stage);
+    body.innerHTML = `<div class="stack" style="gap:10px">${list.map((c, i) => `
+      <div class="gm-tile">
+        <div class="gm-tile-h"><b>📚 ${esc(c.label)}</b>
+          <button type="button" class="btn sm ghost" data-gm-save="${esc(c.url)}" data-gm-name="${esc(stage)}-도서안내-${i + 1}">저장</button></div>
+        <button type="button" class="gm-img" data-nimg="${esc(c.url)}"><img src="${esc(c.url)}" alt="${esc(c.label)}" loading="lazy"></button>
+      </div>`).join('')}</div>`;
+    bindNoticeImages(body);
+    $$('[data-gm-save]', body).forEach((b) => b.addEventListener('click', () => saveNoticeImage(b.dataset.gmSave, b.dataset.gmName)));
+  });
+  draw();
+}
+
 async function classNotices(body, cls) {
   body.innerHTML = '<div class="empty">불러오는 중…</div>';
   let notices = [];
@@ -3117,12 +3419,17 @@ async function classNotices(body, cls) {
   let savedImgs = [];     // 이미 올린 공지에 붙어 있던 사진 주소
   let newFiles = [];      // 아직 스토리지에 올리지 않은 새 사진 파일
   let blobUrls = [];      // 미리보기용 임시 주소(지울 때 정리)
+  /* 🎴 회차 기본 자료 — 이 반 단계의 회차별 카드·도서안내·PDF.
+     기본값은 ' 넣음'이고, 선생님이 체크를 풀면 그 자료만 빠집니다. */
+  const matStage = classStage(cls);
+  let matPick = { card: false, book: false, pdf: false, touched: false };
 
   /* 불러오는 사이 다른 탭으로 옮겨 갔으면 그리지 않습니다.
      (탭을 빨리 바꿀 때 화면에 없는 요소를 잡아 오류가 났습니다) */
   if (!body.isConnected) return;
 
   body.innerHTML = `
+    ${goyMatCardHTML(matStage)}
     <div class="card notice-form">
       <div class="spread" style="margin-bottom:2px">
         <h3 id="nt-form-title">새 공지 쓰기</h3>
@@ -3150,6 +3457,11 @@ async function classNotices(body, cls) {
         </div>
         <div class="notice-thumbs hide" id="nt-thumbs"></div>
       </div>
+      <div class="field hide" id="nt-mats-field">
+        <span>🎴 회차 기본 자료 <span class="tiny muted">— 그 회차 자료가 공지에 함께 들어갑니다</span></span>
+        <div class="stack" id="nt-mats" style="gap:6px;margin-top:4px"></div>
+        <p class="tiny muted" id="nt-mats-note" style="margin:6px 0 0"></p>
+      </div>
       <div class="spread wrap" style="margin-top:2px">
         <label class="checkline"><input type="checkbox" id="nt-pinned"><span>📌 상단 고정</span></label>
         <div class="row">
@@ -3167,8 +3479,7 @@ async function classNotices(body, cls) {
     <div class="stack" id="nt-list"></div>`;
 
   const fTitle = $('#nt-title');
-  const fBody = $('#nt-body');
-  const fPin = $('#nt-pinned');
+  const fBody = $('#nt-body');  const fPin = $('#nt-pinned');
   const fDate = $('#nt-date');
   const fRound = $('#nt-round');
   const fileInput = $('#nt-files');
@@ -3212,7 +3523,88 @@ async function classNotices(body, cls) {
   fDate.addEventListener('change', () => {
     if (!fDate.value) fRound.value = '';
     drawDateHelp();
+    drawMats();
   });
+  fRound.addEventListener('input', () => drawMats());
+
+  /* ============================================================
+     🎴 회차 기본 자료 — 체크한 것만 공지에 들어갑니다
+     ------------------------------------------------------------
+     고여세 반에 단계(새싹 가 등)가 정해져 있고 회차가 있으면
+     그 회차의 명심보감·논어 카드 / 회차 도서안내 / 모임일정·도서목록 PDF 를
+     기본으로 **체크해서 보여 줍니다**. 체크를 풀면 그 자료만 빠집니다.
+     ============================================================ */
+  const matRoundNow = () => {
+    const n = Number(String(fRound.value || '').trim());
+    return n > 0 ? n : 0;
+  };
+  const matFields = () => {
+    const norm = (u) => String(u || '').split('?')[0];
+    const cardUrls = savedImgs.filter((u) => String(u).indexOf(`${GOY_MAT_PREFIX}img/myeongsim/`) >= 0).map(norm);
+    const bookUrls = savedImgs.filter((u) => String(u).indexOf(`${GOY_MAT_PREFIX}img/round9/`) >= 0).map(norm);
+    return { cardUrls, bookUrls };
+  };
+  const drawMats = () => {
+    const field = $('#nt-mats-field');
+    const box = $('#nt-mats');
+    const note = $('#nt-mats-note');
+    if (!field || !box || !note) return;
+    if (!matStage) { field.classList.add('hide'); return; }
+    field.classList.remove('hide');
+    const round = matRoundNow();
+    const mats = goyRoundMats(matStage, round);
+    if (!round) {
+      box.innerHTML = '<p class="tiny muted" style="margin:0">회차(또는 모임 날짜)를 넣으면 그 회차의 기본 자료가 여기 나오고, 체크하면 공지에 함께 들어갑니다.</p>';
+      note.textContent = '';
+      return;
+    }
+    if (!mats) {
+      box.innerHTML = `<p class="tiny muted" style="margin:0">${esc(matStage)} ${round}회차에 연결된 기본 자료가 아직 없어요.</p>`;
+      note.textContent = '';
+      return;
+    }
+    /* 수정 중인 공지에 이미 들어 있던 자료는 그대로 체크된 상태로 */
+    const { cardUrls, bookUrls } = matFields();
+    if (!matPick.touched) {
+      const hasAny = cardUrls.length || bookUrls.length;
+      matPick.card = hasAny ? !!cardUrls.length : !!mats.card;
+      matPick.book = hasAny ? !!bookUrls.length : !!mats.book;
+      matPick.pdf = hasAny ? !!(parseNoticeBody(editing ? editing.body : '').mat || {}).pdf : !!mats.pdf;
+    }
+    const row = (key, m, badge) => m ? `<label class="mats-row">
+        <input type="checkbox" data-mat="${key}" ${matPick[key] ? 'checked' : ''}>
+        <img src="${esc(m.url)}" alt="" loading="lazy">
+        <span class="mats-t">${badge ? `<b>${esc(badge)}</b> ` : ''}${esc(m.label)}</span>
+      </label>` : '';
+    box.innerHTML = [
+      row('card', mats.card, '🎴'),
+      row('book', mats.book, '📚'),
+      mats.pdf ? `<label class="mats-row mats-pdf">
+        <input type="checkbox" data-mat="pdf" ${matPick.pdf ? 'checked' : ''}>
+        <span class="mats-ico">📄</span>
+        <span class="mats-t">${esc(mats.pdf.label)} PDF</span>
+      </label>` : '',
+    ].filter(Boolean).join('');
+    note.textContent = matPick.card || matPick.book || matPick.pdf
+      ? '체크한 자료가 이 공지에 함께 보여요. 빼고 싶으면 체크를 풀어 주세요.'
+      : '자료를 모두 뺐어요. 글과 사진만 보입니다.';
+    $$('[data-mat]', box).forEach((b) => b.addEventListener('change', () => {
+      matPick.touched = true;
+      matPick[b.dataset.mat] = !!b.checked;
+      drawMats();
+    }));
+  };
+  /* 저장할 때 — 체크한 자료를 본문(사진 줄 + [[자료]] 줄)에 합칩니다. */
+  const matSaveParts = () => {
+    const round = matRoundNow();
+    const mats = goyRoundMats(matStage, round);
+    const rest = savedImgs.filter((u) => !isGoyMatImage(u));
+    const picked = rest.slice();
+    if (mats && matPick.card && mats.card) picked.push(mats.card.url);
+    if (mats && matPick.book && mats.book) picked.push(mats.book.url);
+    const mat = (mats && matPick.pdf && mats.pdf) ? { pdf: { url: mats.pdf.url, label: mats.pdf.label } } : null;
+    return { images: picked, mat };
+  };
 
   /* 사진 고르기 — 삼성 인터넷에서는 여러 장(multiple)을 뺍니다. 한 장씩 골라도 차례로 쌓입니다. */
   const multiOK = multiFilePickAllowed();
@@ -3231,7 +3623,9 @@ async function classNotices(body, cls) {
     const box = $('#nt-thumbs');
     clearBlobs();
     const items = [];
-    savedImgs.forEach((u, i) => items.push({ key: `s${i}`, url: u, saved: true }));
+    /* 회차 기본 자료(명심보감 카드·회차 도서안내)는 위 🎴 칸에서 체크로 다룹니다 —
+       여기 첨부 사진 목록에는 넣지 않아 두 번 보이지 않게 합니다. */
+    savedImgs.filter((u) => !isGoyMatImage(u)).forEach((u, i) => items.push({ key: `s${savedImgs.indexOf(u)}`, url: u, saved: true, _i: i }));
     newFiles.forEach((f, i) => {
       const u = URL.createObjectURL(f);
       blobUrls.push(u);
@@ -3265,6 +3659,7 @@ async function classNotices(body, cls) {
     fPin.checked = false;
     fDate.value = '';
     fRound.value = '';
+    matPick = { card: false, book: false, pdf: false, touched: false };
     fileInput.value = '';
     $('#nt-form-title').textContent = '새 공지 쓰기';
     $('#nt-editing').textContent = '';
@@ -3272,6 +3667,7 @@ async function classNotices(body, cls) {
     btnCancel.classList.add('hide');
     drawThumbs();
     drawDateHelp();
+    drawMats();
   };
 
   let olderOpen = false;  // ‘이전 공지 더 보기’ 펼침 상태 — 기본은 접힘(마지막 공지 1건만)
@@ -3350,6 +3746,7 @@ async function classNotices(body, cls) {
       editing = n;
       savedImgs = parsed.images.slice();
       newFiles = [];
+      matPick = { card: false, book: false, pdf: false, touched: false };
       fileInput.value = '';
       fTitle.value = n.title || '';
       fBody.value = parsed.text;
@@ -3357,6 +3754,7 @@ async function classNotices(body, cls) {
       fDate.value = noticeEventDate(n);
       fRound.value = Number(n.round_no) > 0 ? String(n.round_no) : '';
       drawDateHelp();
+      drawMats();
       $('#nt-form-title').textContent = '공지 수정';
       $('#nt-editing').textContent = `${fmtNoticeWhen(n.created_at)}에 올린 공지`;
       btnSave.textContent = '수정 저장';
@@ -3408,7 +3806,8 @@ async function classNotices(body, cls) {
   btnSave.addEventListener('click', async () => {
     const title = fTitle.value.trim();
     const text = fBody.value.trim();
-    if (!text && !savedImgs.length && !newFiles.length) {
+    const matParts = matSaveParts();
+    if (!text && !matParts.images.length && !newFiles.length && !matParts.mat) {
       toast('공지 내용이나 사진을 넣어 주세요.', 'err');
       fBody.focus();
       return;
@@ -3416,7 +3815,7 @@ async function classNotices(body, cls) {
     const wasEditing = !!editing;
     busy(btnSave, true);
     try {
-      const urls = savedImgs.slice();
+      const urls = matParts.images.slice();
       for (let i = 0; i < newFiles.length; i++) {
         const f = newFiles[i];
         if (newFiles.length > 1) btnSave.textContent = `사진 올리는 중 ${i + 1}/${newFiles.length}`;
@@ -3433,7 +3832,7 @@ async function classNotices(body, cls) {
         p_class_id: cls.id,
         p_notice_id: editing ? editing.id : null,
         p_title: title,
-        p_body: composeNoticeBody(text, urls),
+        p_body: composeNoticeBody(text, urls, matParts.mat),
         p_pinned: !!fPin.checked,
         p_event_date: String(fDate.value || '').slice(0, 10) || null,
         p_round_no: String(fRound.value || '').trim() ? Number(fRound.value) : null,
@@ -3452,6 +3851,8 @@ async function classNotices(body, cls) {
   drawList();
   drawThumbs();
   drawDateHelp();
+  drawMats();
+  bindGoyMatCard(body, matStage);
 }
 
 /* ============================================================
@@ -4200,10 +4601,11 @@ function goyQItemHtml(q) {
   return `
     <div class="gq-q">
       <div class="gq-meta">
+        ${goyQKindTag(q)}
         ${q.book_title ? `<span>📖 ${esc(q.book_title)}</span>` : ''}
         ${q.session_date ? `<span>${fmtDate(q.session_date)}</span>` : ''}
         ${q.page ? `<span>${esc(q.page)}</span>` : ''}
-        ${q.is_research ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
+        ${q.is_research && goyQKindOf(q) !== '리딩존' ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
         ${q.source === 'cafe' ? '<span class="tag">카페</span>' : (q.source === 'manual' ? '<span class="tag">직접 넣음</span>' : '')}
       </div>
       <div class="gq-text">${nl2br(q.content || '')}</div>
@@ -4666,6 +5068,12 @@ function openGoyeoseQuestionAdd(onSaved, season) {
       <label class="field" style="flex:1 1 150px"><span>작성자 이름</span><input id="qa-author" placeholder="예: 박서진"></label>
     </div>
     <label class="field"><span>책 제목</span><input id="qa-book" placeholder="예: 명심보감"></label>
+    <label class="field"><span>질문 종류</span>
+      <select id="qa-kind">
+        <option value="학생">🙋 학생질문 — 아이가 낸 질문</option>
+        <option value="교사">✍️ 교사질문 — 모임일지 본문·선생님이 낸 질문</option>
+        <option value="리딩존">🌿 리딩존 질문 — 리딩존·연구자료 게시판</option>
+      </select></label>
     <label class="field"><span>질문 내용</span><textarea id="qa-content" style="min-height:110px" placeholder="질문을 그대로 붙여 넣어 주세요"></textarea></label>
     <div class="row wrap" style="gap:10px;align-items:center">
       <label class="field" style="flex:0 0 160px"><span>날짜</span><input id="qa-date" type="date"></label>
@@ -4691,6 +5099,7 @@ function openGoyeoseQuestionAdd(onSaved, season) {
             p_content: content,
             p_research: $('#qa-research', wrap).checked ? true : null,
             p_session_date: $('#qa-date', wrap).value || null,
+            p_question_kind: $('#qa-kind', wrap) ? $('#qa-kind', wrap).value : null,
           }), 20000);
           close(); toast('질문을 넣었어요');
           if (onSaved) onSaved();
@@ -4800,32 +5209,68 @@ async function openGoyeoseStudentHistory(opts) {
 }
 
 /* ============================================================
-   📚 고여세 전체 질문 — 시즌별 · 작성자 · <연구질문>
-   · 앱의 고여세 반에 남긴 질문(writings)과
-     카페에서 옮긴 질문 아카이브(goyeose_questions)를 함께 보여 줍니다.
-   · opts.classId  : 지금 보고 있는 고여세 반 (있으면 '이 반에 담기' 가능)
-   · opts.className: 그 반 이름
-   · opts.season   : 처음 열 때의 시즌 (예: '시즌8')
+   📚 고여세 전체 질문 — 시즌 · 종류(리딩존/교사/학생) · 책 · 아이
+   ------------------------------------------------------------
+   앱의 고여세 반에 남긴 질문(writings)과 카페에서 옮긴 질문 아카이브
+   (goyeose_questions)를 한자리에 모아 봅니다.
+   · 질문 종류  🌿 리딩존 질문 / ✍️ 교사질문 / 🙋 학생질문
+   · 책 제목을 누르면 그 책의 시즌별 질문만 모아 봅니다.
+   · 이름을 누르면 그 아이의 시즌별 질문·읽은 책(학생 이력)으로 갑니다.
+   · opts.classId / className : 지금 보고 있는 고여세 반 ('이 반에 담기' 가능)
+   · opts.season / opts.book / opts.kind / opts.author : 처음 열 때의 거르개
    ============================================================ */
+const GOY_QKINDS = [
+  { key: '리딩존', icon: '🌿', label: '리딩존 질문', hint: '리딩존·연구자료 게시판에서 온 연구질문' },
+  { key: '교사', icon: '✍️', label: '교사질문', hint: '모임일지 본문·선생님이 낸 질문' },
+  { key: '학생', icon: '🙋', label: '학생질문', hint: '아이들이 댓글로 낸 질문' },
+];
+/* 질문 하나의 종류 — 서버(question_kind) → 예전 질문은 표시로 짐작 */
+function goyQKindOf(x) {
+  const k = String((x && x.question_kind) || '').trim();
+  if (k === '리딩존' || k === '교사' || k === '학생') return k;
+  if (x && x.is_research) return '교사';
+  if (x && x.source === 'app' && isNonStudentName(x.author_name)) return '교사';
+  return '학생';
+}
+function goyQKindTag(x) {
+  const k = goyQKindOf(x);
+  const m = GOY_QKINDS.find((z) => z.key === k);
+  if (!m) return '';
+  return `<span class="tag qkind ${k === '리딩존' ? 'research' : (k === '교사' ? 'navy' : 'green')}">${m.icon} ${esc(m.label)}</span>`;
+}
+/* 이름이 사람 이름인지 — '리딩존'·'교사 질문' 같은 표시는 눌러도 이력이 없습니다 */
+function goyQNameClickable(name) {
+  const n = String(name || '').trim();
+  if (!n || isNonStudentName(n) || n === '리딩존' || n === '선생님') return false;
+  return canSeeGoyeoseHistory();
+}
+
 async function openGoyeoseQuestions(opts) {
   const o = opts || {};
   let season = o.season || '전체';
-  let researchOnly = false;
+  let kind = o.kind || '';
+  let book = String(o.book || '').trim();
   let q = '';
   let items = [];
   let seasons = [];
+  let kinds = [];
   let lastSync = '';
+  let bookOnly = !!book;
 
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
-      <h2 style="margin:0">📚 고여세 전체 질문</h2>
+      <h2 style="margin:0">📚 고여세 질문 모아 보기</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
-    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별</b>로 모았어요. 리딩존 연구질문은 <b>&lt;연구질문&gt;</b> 표시로 구분됩니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
+    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별</b>로 모았어요. <b>리딩존 질문 · 교사질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 갑니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
     <div class="searchbox" style="margin-bottom:8px"><input id="gq-q" placeholder="책 제목·작성자·질문 내용으로 찾기"></div>
+    <div class="row wrap" style="gap:6px;margin-bottom:8px">
+      <div class="chips" id="gq-kinds" style="margin:0"></div>
+    </div>
     <div class="chips" id="gq-seasons" style="margin-bottom:8px"></div>
-    <div class="row wrap" style="margin-bottom:10px">
-      <button type="button" class="chip" id="gq-research">&lt;연구질문&gt;만 보기</button>
+    <div class="row wrap" style="margin-bottom:10px;gap:6px;align-items:center">
+      <div class="searchbox" style="flex:1 1 170px;min-width:140px"><input id="gq-stu" placeholder="🙋 아이 이름으로 찾기"></div>
+      <button type="button" class="btn sm ghost" id="gq-stu-go">아이 이력</button>
       ${isListAdmin() ? '<button type="button" class="btn sm ghost" id="gq-add">＋ 질문 넣기</button>' : ''}
       <span class="tiny muted" id="gq-sync" style="margin-left:auto"></span>
     </div>
@@ -4834,7 +5279,21 @@ async function openGoyeoseQuestions(opts) {
     onMount(wrap, close) {
       const body = $('#gq-body', wrap);
       const chipBox = $('#gq-seasons', wrap);
-      const rBtn = $('#gq-research', wrap);
+      const kindBox = $('#gq-kinds', wrap);
+
+      const seasonLabel = (s) => (s ? goySeasonLabel(seasons, s) : '시즌 미지정');
+      const matchTerm = (v, nq) => String(v || '').replace(/\s+/g, '').toLowerCase().includes(nq);
+
+      const drawKindChips = () => {
+        const n = (k) => items.filter((x) => goyQKindOf(x) === k).length;
+        const list = [{ key: '', label: '전체', n: items.length }]
+          .concat(GOY_QKINDS.map((z) => ({ key: z.key, label: `${z.icon} ${z.label}`, n: n(z.key) })));
+        kindBox.innerHTML = list.map((z) => `<button type="button" class="chip ${kind === z.key ? 'on' : ''}" data-qk="${z.key}">${z.label} <b>${z.n}</b></button>`).join('');
+        $$('[data-qk]', kindBox).forEach((b) => b.addEventListener('click', () => {
+          kind = b.dataset.qk;
+          drawKindChips(); draw();
+        }));
+      };
 
       const drawChips = () => {
         const list = [{ season: '전체' }].concat(seasons.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)));
@@ -4843,21 +5302,20 @@ async function openGoyeoseQuestions(opts) {
           season = b.dataset.se;
           drawChips(); draw();
         }));
-        rBtn.classList.toggle('on', researchOnly);
       };
 
       const draw = () => {
         const nq = String(q || '').replace(/\s+/g, '').toLowerCase();
         const list = items.filter((x) => {
           if (season !== '전체' && (x.season || '') !== season) return false;
-          if (researchOnly && !x.is_research) return false;
+          if (kind && goyQKindOf(x) !== kind) return false;
+          if (bookOnly && goyNormTitle(x.book_title) !== goyNormTitle(book)) return false;
           if (!nq) return true;
-          return [x.content, x.book_title, x.author_name]
-            .some((v) => String(v || '').replace(/\s+/g, '').toLowerCase().includes(nq));
+          return [x.content, x.book_title, x.author_name].some((v) => matchTerm(v, nq));
         });
         if (!list.length) {
           body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${items.length
-            ? '찾는 질문이 없어요. 다른 시즌이나 말로 찾아보세요.'
+            ? '찾는 질문이 없어요. 다른 시즌·종류나 다른 말로 찾아보세요.'
             : '아직 고여세 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 질문을 남기거나, 카페 질문을 옮기면 여기에 시즌별로 모입니다.</span>'}</div>`;
           return;
         }
@@ -4868,19 +5326,36 @@ async function openGoyeoseQuestions(opts) {
           const sb = (seasons.find((s) => s.season === b) || {}).seq || 0;
           return sb - sa || String(a).localeCompare(String(b), 'ko');
         });
-        const researchN = list.filter((x) => x.is_research).length;
+        const kindCount = (arr, k) => arr.filter((x) => goyQKindOf(x) === k).length;
+        const bookInfo = bookOnly
+          ? `<div class="card flat gq-bookbar">
+              <div class="spread wrap" style="gap:8px;align-items:center">
+                <div style="min-width:0"><span class="tiny muted">책으로 보고 있어요</span>
+                  <div class="gq-bookbar-t">📖 ${esc(book || '책 제목 없음')}</div>
+                  <div class="tiny muted">질문 ${list.length}개 · 시즌 ${keys.length}개 · 🌿 ${kindCount(list, '리딩존')} · ✍️ ${kindCount(list, '교사')} · 🙋 ${kindCount(list, '학생')}</div>
+                </div>
+                <button type="button" class="btn sm ghost" id="gq-book-off">책 거르기 해제</button>
+              </div>
+            </div>` : '';
         body.innerHTML = `
-          <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개${researchN ? ` · &lt;연구질문&gt; ${researchN}개` : ''} · 시즌 ${keys.length}개</p>
+          ${bookInfo}
+          <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개 · 시즌 ${keys.length}개 · 🌿 리딩존 ${kindCount(list, '리딩존')} · ✍️ 교사 ${kindCount(list, '교사')} · 🙋 학생 ${kindCount(list, '학생')}</p>
           ${keys.map((k) => `
             <div class="gq-season">
-              <h3 class="gq-season-h">${k ? esc(goySeasonLabel(seasons, k)) : '시즌 미지정'} <span class="tiny muted">${bySeason[k].length}개</span></h3>
+              <h3 class="gq-season-h">${k ? esc(seasonLabel(k)) : '시즌 미지정'} <span class="tiny muted">${bySeason[k].length}개</span>
+                ${bySeason[k].filter((x) => x.book_title).length ? `<span class="tiny muted">· 책 ${new Set(bySeason[k].map((x) => goyNormTitle(x.book_title)).filter(Boolean)).size}권</span>` : ''}
+              </h3>
               <div class="stack gq-list">${bySeason[k].map((x) => `
                 <div class="gq-q">
                   <div class="gq-meta">
-                    ${x.is_research ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
-                    <b>${esc(x.author_name || '이름 없음')}</b>
-                    ${x.kind && x.kind !== '질문' && !x.is_research ? `<span class="tag">${esc(x.kind)}</span>` : ''}
-                    ${x.book_title ? `<span>📖 ${esc(x.book_title)}</span>` : '<span class="muted">책 미지정</span>'}
+                    ${goyQKindTag(x)}
+                    ${x.is_research && goyQKindOf(x) !== '리딩존' ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
+                    ${goyQNameClickable(x.author_name)
+                      ? `<button type="button" class="gq-who" data-gq-stu="${esc(x.author_name)}" title="${esc(x.author_name)} 이력 보기"><b>${esc(x.author_name)}</b></button>`
+                      : `<b>${esc(x.author_name || '이름 없음')}</b>`}
+                    ${x.book_title
+                      ? `<button type="button" class="gq-book" data-gq-book="${esc(x.book_title)}" title="이 책 질문만 보기">📖 ${esc(x.book_title)}</button>`
+                      : '<span class="muted">책 미지정</span>'}
                     ${x.session_date ? `<span>${fmtDate(x.session_date)}</span>` : ''}
                     ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.source === 'manual' ? '<span class="tag">직접 넣음</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : ''))}
                   </div>
@@ -4890,6 +5365,20 @@ async function openGoyeoseQuestions(opts) {
                     : ''}
                 </div>`).join('')}</div>
             </div>`).join('')}`;
+
+        const off = $('#gq-book-off', body);
+        if (off) off.addEventListener('click', () => { bookOnly = false; book = ''; draw(); });
+
+        $$('[data-gq-book]', body).forEach((btn) => btn.addEventListener('click', () => {
+          book = btn.dataset.gqBook || '';
+          bookOnly = true;
+          draw();
+          const bar = $('.gq-bookbar', body);
+          if (bar) bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }));
+        $$('[data-gq-stu]', body).forEach((btn) => btn.addEventListener('click', () => {
+          openGoyeoseStudentByName(btn.dataset.gqStu);
+        }));
 
         $$('[data-gq-copy]', body).forEach((btn) => btn.addEventListener('click', async () => {
           busy(btn, true);
@@ -4914,11 +5403,12 @@ async function openGoyeoseQuestions(opts) {
         body.innerHTML = '<div class="empty">불러오는 중…</div>';
         try {
           const [res, ss] = await Promise.all([
-            rpc('goyeose_question_board', targs(), 30000),
+            rpc('goyeose_question_board', targs(), 40000),
             goySeasons(),
           ]);
           items = (res && res.items) || [];
           seasons = (res && res.seasons) || ss || [];
+          kinds = (res && res.kinds) || [];
           lastSync = (res && res.status && res.status.last_sync) || '';
         } catch (e) {
           body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
@@ -4927,17 +5417,30 @@ async function openGoyeoseQuestions(opts) {
         const sy = $('#gq-sync', wrap);
         if (sy) sy.textContent = lastSync ? `시트 동기화 ${lastSync}` : '';
         drawChips();
+        drawKindChips();
         draw();
       };
 
       $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
-      rBtn.addEventListener('click', () => { researchOnly = !researchOnly; drawChips(); draw(); });
+      const stuGo = () => {
+        const nm = String($('#gq-stu', wrap).value || '').trim();
+        if (!nm) { toast('아이 이름을 넣어 주세요.'); return; }
+        openGoyeoseStudentByName(nm);
+      };
+      $('#gq-stu-go', wrap).addEventListener('click', stuGo);
+      $('#gq-stu', wrap).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stuGo(); } });
       const addBtn = $('#gq-add', wrap);
       if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load, season));
       load();
     },
   });
   return m;
+}
+
+/* 책 하나의 시즌별 질문 — 도서 목록·반 읽은 책의 책에서 바로 */
+function openGoyBookQuestions(title, opts) {
+  const t = String(title || '').trim();
+  return openGoyeoseQuestions(Object.assign({ book: t }, opts || {}));
 }
 
 async function classWritings(body, cls, query) {
@@ -5452,7 +5955,7 @@ async function classWritings(body, cls, query) {
   $('#f-kind', body).addEventListener('change', (e) => { filterState.kind = e.target.value; draw(); });
   $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
   const goyBtn = $('#f-goyeose', body);
-  if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, bookId: filterState.bookId || '', onCopied: () => render() }));
+  if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, book: filterState.book || '', onCopied: () => render() }));
   draw();
 }
 
@@ -7031,6 +7534,7 @@ async function viewBook(bookId, query) {
           </div>` : ''}
           <div class="row wrap" style="margin-top:12px">
             ${b.link ? `<a class="btn sm" href="${esc(b.link)}" target="_blank" rel="noopener">서점 정보 보기</a>` : ''}
+            ${canSeeGoyeoseHistory() ? `<button type="button" class="btn sm gold" id="book-goy-q">📚 이 책의 고여세 시즌별 질문</button>` : ''}
             <span class="small muted">이 책으로 남긴 글 ${bookWritings.length}편</span>
             <button class="btn sm ghost" id="edit-book">도서 정보 수정</button>
             ${detail.shared_by_other ? '<span class="small muted">고쳐도 원본은 그대로, 내 화면에만 저장돼요.</span>' : ''}
@@ -7135,6 +7639,13 @@ async function viewBook(bookId, query) {
 
   bindQuizRows($('#book-quiz'), { onDeleted: () => render() });
   mountBookWritings(b.id, bookWritings, { classId: fromClass ? fromClass.id : '' });
+
+  /* 📚 이 책의 고여세 시즌별 질문 — 책을 누르면 그 책으로 아이들이 낸 질문이 시즌별로 */
+  const goyQBtn = $('#book-goy-q');
+  if (goyQBtn) goyQBtn.addEventListener('click', () => openGoyBookQuestions(b.title, {
+    classId: fromClass && fromClass.is_goyeose ? fromClass.id : undefined,
+    className: fromClass && fromClass.is_goyeose ? fromClass.name : '',
+  }));
 
   const editBookBtn = $('#edit-book');
   if (editBookBtn) editBookBtn.addEventListener('click', () => {
@@ -7338,7 +7849,7 @@ async function viewBook(bookId, query) {
   if (bwGoyeose) bwGoyeose.addEventListener('click', () => openGoyeoseQuestions({
     classId: fromClass ? fromClass.id : '',
     className: fromClass ? fromClass.name : '',
-    bookId: b.id,
+    book: b.title,
     onCopied: () => render(),
   }));
   $$('[data-editmat]').forEach((x) => x.addEventListener('click', () => {
