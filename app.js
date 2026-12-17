@@ -1107,7 +1107,8 @@ async function viewTeacherHome() {
     if (tab === 'goyeose') {
       const tools = canSeeGoyeoseHistory() ? `<div class="row wrap" style="gap:8px;margin:0 0 12px">
           <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
-          <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 전체 질문</button>
+          <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 질문 모아 보기</button>
+          <button type="button" class="btn sm ghost" id="goy-student-q">🙋 시즌별 아이들 질문</button>
           <a class="btn sm ghost" href="/cafe/" target="_blank" rel="noopener">🗂 고여세 자료실</a>
         </div>` : '';
       box.innerHTML = tools + (goy.length
@@ -1119,6 +1120,8 @@ async function viewTeacherHome() {
       if (hBtn) hBtn.addEventListener('click', () => openGoyeoseStudentHistory());
       const qBtn = $('#goy-questions', box);
       if (qBtn) qBtn.addEventListener('click', () => openGoyeoseQuestions({}));
+      const sqBtn = $('#goy-student-q', box);
+      if (sqBtn) sqBtn.addEventListener('click', () => openGoyeoseQuestions({ kind: '학생' }));
     } else {
       box.innerHTML = mine.length
         ? `<div class="grid c2">${mine.map(classCard).join('')}</div>`
@@ -3365,7 +3368,8 @@ async function openGoyMaterials(stage, startRound) {
       ${goyMatBookcards(stage).length ? '<button type="button" class="btn sm ghost" id="gm-cards">📚 단계 도서안내 보기</button>' : ''}
     </div>
     <div class="chips" id="gm-rounds" style="margin-bottom:8px"></div>
-    <div id="gm-body"></div>`, { sheetClass: 'sheet-notice' });
+    <div id="gm-body"></div>
+    <p class="tiny muted" style="margin:12px 0 0;text-align:right">자료 전체는 <a href="/cafe/#cards" target="_blank" rel="noopener">🗂 고여세 자료실</a>에서도 볼 수 있어요.</p>`, { sheetClass: 'sheet-notice' });
   const wrap = m.wrap;
   const box = $('#gm-rounds', wrap);
   const body = $('#gm-body', wrap);
@@ -5274,7 +5278,8 @@ async function openGoyeoseQuestions(opts) {
       ${isListAdmin() ? '<button type="button" class="btn sm ghost" id="gq-add">＋ 질문 넣기</button>' : ''}
       <span class="tiny muted" id="gq-sync" style="margin-left:auto"></span>
     </div>
-    <div id="gq-body"><div class="empty">불러오는 중…</div></div>`, {
+    <div id="gq-body"><div class="empty">불러오는 중…</div></div>
+    <p class="tiny muted" style="margin:12px 0 0;text-align:right">긴 질문·자료는 <a href="/cafe/#cards" target="_blank" rel="noopener">🗂 고여세 자료실</a>에서도 볼 수 있어요.</p>`, {
     sheetClass: 'sheet-goyeose',
     onMount(wrap, close) {
       const body = $('#gq-body', wrap);
