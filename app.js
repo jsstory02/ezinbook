@@ -1917,6 +1917,9 @@ function openNewClass(goyeose) {
             p_description: descInp.value.trim(),
             p_is_goyeose: !!chk.checked,
           }));
+          /* 새 반으로 넘어갈 때 예전 반 목록(store.classes)이 남아 있으면
+             '반을 찾을 수 없어요'가 뜨므로 한 번 비워 다시 받게 합니다. */
+          store.classes = null;
           let season = seasonSel ? seasonSel.value : '';
           if (chk.checked && !season && stage) season = '시즌9';
           if (chk.checked && season) {
