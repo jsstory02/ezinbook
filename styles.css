@@ -568,6 +568,11 @@ body.fsw-lock{overflow:hidden}
 }
 .rb-date{white-space:nowrap; flex:none}
 .rb-actions{display:flex; gap:4px; flex:none}
+/* 작게 보기는 표지·제목·날짜가 한 줄 — 주제 뱃지만 아주 작게 붙입니다 (2026-12-17) */
+.mini-book .rb-topic.mini{
+  margin-top:1px; padding:0 6px 1px; font-size:10.5px; line-height:1.55;
+  background:rgba(197,155,72,.11); border-color:rgba(197,155,72,.36)
+}
 /* 좁은 화면에서도 표지·제목·지은이·읽은 날짜가 한 줄에 나란히 (2026-12-11) */
 @media(max-width:640px){
   .rb-row{flex-wrap:nowrap; align-items:center; gap:8px; padding:9px 10px}

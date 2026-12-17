@@ -9789,7 +9789,8 @@ async function viewStudentHome() {
       <button type="button" class="bookcard" data-book="${b.book_id || b.id}">
         <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
         <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
-          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span></div>
+          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          ${(b.writing_topic || '').trim() ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}</div>
       </button>`).join('')
       : `<div class="card empty" style="grid-column:1/-1"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
     mini.innerHTML = shown.length ? `<div class="books-mini">${shown.map((b) => `
@@ -9798,6 +9799,7 @@ async function viewStudentHome() {
         <span class="info">
           <span class="t">${esc(b.title)}</span>
           <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+          ${(b.writing_topic || '').trim() ? `<span class="rb-topic mini" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
         </span>
         ${b.read_on ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
       </button>`).join('')}</div>`
@@ -9906,16 +9908,25 @@ async function openStudentBook(id) {
   let b = null;
   let mine = [];
   let mineErr = null;
+  let classBooks = [];
   try {
     /* 책 정보와 내 질문·글을 같이 받아 옵니다. 내 글을 못 받아도 책 정보는 보여 줍니다. */
     const pack = await Promise.all([
       rpc('student_book', { p_code: st.code, p_book_id: id }),
       rpc('my_writings', sargs()).catch((e) => { mineErr = e; return []; }),
+      /* 반 선생님이 적어 둔 글쓰기 주제 — 내가 속한 반 코드로만 받아 옵니다. */
+      rpc('student_class_books', { p_code: st.code, p_student_name: st.name }).catch(() => []),
     ]);
     b = pack[0];
     mine = pack[1] || [];
+    classBooks = pack[2] || [];
   } catch (e) { toast(e.message, 'err'); return; }
   if (!b) { toast('책을 찾을 수 없어요.', 'err'); return; }
+
+  /* 이 책에 대한 우리 반 글쓰기 주제 (없으면 아무것도 안 보여 줌) */
+  const classBookHit = classBooks.find((x) => String(x.book_id || '') === String(b.id)
+    || (!x.book_id && String(x.title || '') === String(b.title || '')));
+  const classTopic = classBookHit ? String(classBookHit.writing_topic || '').trim() : '';
 
   /* 이 책에 내가 남긴 질문·글 — 책 id가 같거나, 책 id 없이 제목만 같은 옛 글도 함께 봅니다. */
   const rows = mine
@@ -9958,6 +9969,10 @@ async function openStudentBook(id) {
         <div class="small muted">${esc(b.author || '지은이 미상')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</div>
       </div>
     </div>
+    ${classTopic ? `<div class="card flat" style="margin-top:14px;background:#FFFAEF;border:1px solid var(--gold-2)">
+      <div class="tiny muted">✍️ 선생님 글쓰기 주제</div>
+      <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(classTopic)}</div>
+    </div>` : ''}
     <hr>
     <div class="row wrap" style="gap:22px">
       <div><div class="tiny muted">분야</div><b>${esc(b.genre || '-')}</b></div>
@@ -10382,7 +10397,19 @@ async function viewStudentAnthology(query) {
 async function viewStudentWrite(query) {
   renderTopbar('home');
   const st = store.student;
-  const [books] = await Promise.all([rpc('student_books', sargs()), refreshClassNames()]);
+  const [books, cbRows] = await Promise.all([
+    rpc('student_books', sargs()),
+    /* 내 반 선생님이 적어 둔 글쓰기 주제 — 내 반 코드로만 받아 옵니다. */
+    rpc('student_class_books', { p_code: st.code, p_student_name: st.name }).catch(() => []),
+    refreshClassNames(),
+  ]);
+  /* 책 id → 우리 반 글쓰기 주제 */
+  const classTopicOf = {};
+  (cbRows || []).forEach((cb) => {
+    const k = String(cb.book_id || '');
+    const t = String(cb.writing_topic || '').trim();
+    if (k && t) classTopicOf[k] = t;
+  });
   const withWritings = books.filter((b) => b.class_count > 0).slice(0, 12);
   let picked = null;
   let mode = '질문';
@@ -10498,6 +10525,9 @@ async function viewStudentWrite(query) {
     if (!pb) { chosen.classList.add('hide'); chosen.innerHTML = ''; chooser.classList.remove('hide'); return; }
     chooser.classList.add('hide');
     chosen.classList.remove('hide');
+    const tTopic = classTopicOf[String(picked)] || '';
+    /* 주제가 한 줄로 짧을 때만 '이 주제로 쓰기' — 긴 주제는 읽으며 쓰도록 두고 입력란은 비워 둡니다. */
+    const tUse = !!tTopic && tTopic.length <= 120 && tTopic.split('\n').filter((x) => x.trim()).length <= 1;
     chosen.innerHTML = `
       <div class="row" style="gap:14px;align-items:center;border:1px solid var(--line,#E6DFD0);border-radius:12px;padding:12px">
         <span class="bt-thumb" style="width:64px;height:88px;flex:none">${pb.cover_url
@@ -10508,11 +10538,34 @@ async function viewStudentWrite(query) {
           <div class="small muted">${esc(pb.author || '지은이 미상')}${pb.publisher ? ' · ' + esc(pb.publisher) : ''}${pb.pages ? ' · ' + pb.pages + '쪽' : ''}</div>
         </div>
         <button type="button" class="btn sm ghost" id="b-change">다른 책 고르기</button>
-      </div>`;
+      </div>
+      ${tTopic ? `<div class="card flat" style="margin-top:10px;background:#FFFAEF;border:1px solid var(--gold-2)">
+        <div class="spread wrap" style="gap:8px;align-items:center">
+          <div class="tiny muted">✍️ 선생님 글쓰기 주제</div>
+          ${tUse ? '<button type="button" class="btn sm ghost" id="b-topic-use">이 주제로 쓰기</button>' : ''}
+        </div>
+        <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(tTopic)}</div>
+      </div>` : ''}`;
     $('#b-change').addEventListener('click', () => {
       picked = null;
       renderPicked();
       const s = $('#b-search'); if (s) s.focus();
+    });
+    const useTopic = $('#b-topic-use');
+    if (useTopic) useTopic.addEventListener('click', () => {
+      mode = '글쓰기';
+      syncMode();
+      const box = boxFor('글쓰기');
+      if (!$$('[data-entry]', box).length) addEntry('글쓰기', false);
+      let filled = 0;
+      $$('[data-entry]', box).forEach((row) => {
+        const inp = $('[data-f="topic"]', row);
+        if (inp && !inp.value.trim()) { inp.value = tTopic; filled += 1; }
+      });
+      const first = $$('[data-entry]', box)[0];
+      const ta = first ? $('[data-f="content"]', first) : null;
+      if (ta) { ta.focus(); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      toast(filled ? '선생님 글쓰기 주제를 넣었어요. 아래에 내 생각을 써 보세요.' : '이미 주제가 적혀 있어요.');
     });
   };
 
