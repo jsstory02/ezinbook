@@ -442,7 +442,8 @@ function noticeEventDate(n) {
    · state: current(맨 위에 뜨는 회차) / upcoming(아직 안 온 회차)
             / past(지난 회차) / general(날짜 없는 일반 공지)
    · forStudent 면 아직 오지 않은 회차는 빼고 돌려줍니다(서버도 같은 기준).
-   · 정렬: 📌 고정 → 이번 회차 → 지난 회차(최근 순) → 일반(최신 순) → 다가오는(가까운 순) */
+   · 정렬: 📌 고정 → 이번 회차 → 다가오는(가까운 순) → 일반(최신 순) → 지난 회차(최근 순)
+     (교사 화면에서도 지금 맨 위에 뜨는 회차가 맨 위, 지나간 회차는 맨 아래로 갑니다 — 2026-12-17 지영님 요청) */
 function arrangeNotices(list, opts) {
   const forStudent = !!(opts && opts.forStudent);
   const today = todayKST();
@@ -467,7 +468,7 @@ function arrangeNotices(list, opts) {
     else r._state = 'upcoming';
   });
   const shown = forStudent ? rows.filter((r) => r._state !== 'upcoming') : rows;
-  const rank = (s) => (s === 'current' ? 0 : s === 'past' ? 1 : s === 'general' ? 2 : 3);
+  const rank = (s) => (s === 'current' ? 0 : s === 'upcoming' ? 1 : s === 'general' ? 2 : 3);
   shown.sort((a, b) => {
     const pa = a.pinned ? 0 : 1, pb = b.pinned ? 0 : 1;
     if (pa !== pb) return pa - pb;
@@ -3995,7 +3996,7 @@ async function classBooks(body, cls) {
         </div>
         <span class="small muted" style="margin-left:auto">날짜</span>
         <div class="chips" id="rb-sort" style="margin:0">
-          <button type="button" class="chip on" data-rbsort="desc">↓ 최근 책부터</button>
+          <button type="button" class="chip on" data-rbsort="desc">↓ 나중에 읽은 책부터</button>
           <button type="button" class="chip" data-rbsort="asc">↑ 먼저 읽은 책부터</button>
         </div>
       </div>
