@@ -2109,7 +2109,7 @@ const GOY9_STAGE_BOOKS = {
   '나무 라': ['버드나무에 부는 바람', '사자왕 형제의 모험', '청년 노동자 전태일', '보물섬', '정글북', '정글북', '빨간 머리 앤', '빨간 머리 앤', '언젠가 우리가 같은 별을 바라본다면', '초정리 편지', '정민 선생님이 들려주는 고전 독서법', null],
   '열매 가': ['어린 왕자', '로빈슨 크루소', '로빈슨 크루소', '열하일기', '나의 라임 오렌지나무', '천로역정', '동물농장', '지킬 박사와 하이드 씨', '사람은 무엇으로 사는가', '무엇이 꿈이고 무엇이 꿈이 아니더냐', '프랑켄슈타인', null],
   '열매 나': ['우리들의 일그러진 영웅', '위대한 영혼, 간디', '춘향전 : 사랑 사랑 내 사랑이야', '허클베리 핀의 모험', '오페라의 유령', '아이작 아시모프의 과학 에세이', '한국단편소설 40', '한국단편소설 40', '한국단편소설 40', '쉽게 읽는 백범일지', '쉽게 읽는 백범일지', null],
-  '열매 다': ['파브르 곤충기 1', '파브르 곤충기 1', '제인 에어', '제인 에어', '해저 2만리', '해저 2만리', '셰익스피어 4대 비극', '셰익스피어 4대 비극', '대지', '1984', '1984', null],
+  '열매 다': ['파브르 곤충기 1', '파브르 곤충기 1', '제인 에어', '제인 에어', '해저 2만리', '해저 2만리', '셰익스피어 4대 비극', '셰익스피어 4대 비극', '금오신화', '대지', '1984', null],
   '열매 라': ['변신', '변신', '노인과 바다', '오만과 편견', '걸리버 여행기', '걸리버 여행기', '셰익스피어 5대 희극', '셰익스피어 5대 희극', '소크라테스의 변명', '소크라테스의 변명', '멋진 신세계', null],
   '열매 마': ['대학·중용', '명상록', '역사란 무엇인가', '자유론', '사피엔스', '사피엔스', '코스모스', '코스모스', '페스트', '벤저민 프랭클린 자서전', '박태웅의 AI 강의 2026', null],
   '열매 바': ['채근담', '플라톤 국가', '플라톤 국가', '공리주의', '호모 데우스', '호모 데우스', '위대한 개츠비', '총 균 쇠', '총 균 쇠', '빅터 프랭클의 죽음의 수용소에서', '빅터 프랭클의 죽음의 수용소에서', null],
@@ -2286,8 +2286,8 @@ const GOY9_BOOK_INFO = {
   '열하일기': ['이명애 지음 · 박지원 원작 · 안창숙 그림', '파란자전거', 248, 'https://image.aladin.co.kr/product/50/1/cover200/8989192374_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=500143', '청소년'],
   '나의 라임 오렌지나무': ['J.M. 바스콘셀로스 지음 · 박동원 옮김', '동녘', 301, 'https://image.aladin.co.kr/product/694/68/cover200/8972976199_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=6946832', '문학'],
   '천로역정': ['존 번연 지음 · 게리 D. 슈미트 엮음 · 배리 모저 그림 · 배응준 옮김', '규장(규장문화사)', 383, 'https://image.aladin.co.kr/product/93/8/cover200/8960970204_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=930874', '종교/역학'],
-  '동물농장': ['조지 오웰 지음 · 이종인 옮김', '더스토리', 184, 'https://image.aladin.co.kr/product/24943/31/cover200/k362632692_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=249433196', '문학'],
-  '지킬 박사와 하이드 씨': ['로버트 루이스 스티븐슨 지음 · 마도경 옮김', '더스토리', 160, 'https://image.aladin.co.kr/product/34135/93/cover200/k642931398_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=341359355', '어린이'],
+  '동물농장': ['조지 오웰 지음 · 이종인 옮김', '더스토리', 192, 'https://image.aladin.co.kr/product/24943/31/cover200/k362632692_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=249433196', '문학'],
+  '지킬 박사와 하이드 씨': ['로버트 루이스 스티븐슨 지음 · 마도경 옮김', '더스토리', 152, 'https://image.aladin.co.kr/product/34135/93/cover200/k642931398_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=341359355', '어린이'],
   '사람은 무엇으로 사는가': ['레프 니콜라예비치 톨스토이 지음 · 홍대화 옮김', '현대지성', 384, 'https://image.aladin.co.kr/product/26266/28/cover200/k712738584_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=262662801', '문학'],
   '무엇이 꿈이고 무엇이 꿈이 아니더냐': ['이상일 글 · 정은희 그림', '나라말', 332, 'https://image.aladin.co.kr/product/96/81/cover200/8987402886_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=968166', '청소년'],
   '프랑켄슈타인': ['메리 W. 셸리 지음 · 오수원 옮김', '현대지성', 324, 'https://image.aladin.co.kr/product/27148/78/cover200/k612731541_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=271487829', '문학'],
@@ -2295,20 +2295,21 @@ const GOY9_BOOK_INFO = {
   '위대한 영혼, 간디': ['이옥순 글 · 김천일 그림', '창비', 182, 'https://image.aladin.co.kr/product/25/99/cover200/8936441906_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=259934', '어린이'],
   '춘향전 : 사랑 사랑 내 사랑이야': ['임정아 지음 · 이지은 그림', '나라말', 248, 'https://image.aladin.co.kr/product/3563/83/cover200/8997981145_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=35638307', '청소년'],
   '허클베리 핀의 모험': ['마크 트웨인 지음 · 도널드 매케이 그림 · 김경미 옮김', '시공주니어', 672, 'https://image.aladin.co.kr/product/18558/97/cover200/8952788052_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=185589747', '문학'],
-  '오페라의 유령': ['가스통 르루 지음 · 베스트트랜스 옮김', '더스토리', 560, 'https://image.aladin.co.kr/product/37093/11/cover200/k642030156_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=370931197', '문학'],
+  '오페라의 유령': ['가스통 르루 지음 · 베스트트랜스 옮김', '더스토리', 504, 'https://image.aladin.co.kr/product/37093/11/cover200/k642030156_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=370931197', '문학'],
   '아이작 아시모프의 과학 에세이': ['아이작 아시모프 지음 · 권루시안 옮김', '아름다운날', 312, 'https://image.aladin.co.kr/product/99/52/cover200/8989354803_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=995262', '청소년'],
   '한국단편소설 40': ['계용묵,김동인,김유정,나도향,염상섭,이태준,주요섭,채만식,최서해,현진건,전영택 지음 · 박찬영,김형주,성낙수 엮음', '리베르', 656, 'https://image.aladin.co.kr/product/15644/52/cover200/8965820472_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=156445263', '청소년'],
   '쉽게 읽는 백범일지': ['김구 지음 · 도진순 엮음', '돌베개', null, 'https://image.aladin.co.kr/product/60/31/cover200/8971992298_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=603132', ''],
   '파브르 곤충기 1': ['장 앙리 파브르 지음 · 김진일 옮김', '현암사', 384, 'https://image.aladin.co.kr/product/68/10/cover200/8932313881_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=681099', '과학'],
-  '제인 에어': ['샬럿 브론테 지음 · 에드먼드 뒬라크 그림 · 나선숙 옮김', '더스토리', null, 'https://image.aladin.co.kr/product/38698/16/cover200/k652136829_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=386981663', ''],
+  '제인 에어': ['샬럿 브론테 지음 · 에드먼드 뒬라크 그림 · 나선숙 옮김', '더스토리', 812, 'https://image.aladin.co.kr/product/38698/16/cover200/k652136829_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=386981663', ''],
   '해저 2만리': ['쥘 베른 지음 · 쥘베르 모렐 그림 · 김석희 옮김', '작가정신', 767, 'https://image.aladin.co.kr/product/445/23/cover200/8972883549_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=4452381', '어린이'],
   '셰익스피어 4대 비극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', 175, 'https://image.aladin.co.kr/product/38457/60/cover200/k782135714_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=384576032', '어린이'],
-  '대지': ['펄 S. 벅 지음 · 안정효 옮김', '문예출판사', 496, 'https://image.aladin.co.kr/product/36254/72/cover200/8931024894_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=362547290', '문학'],
-  '1984': ['조지 오웰 지음 · 정영수 옮김', '더스토리', 452, 'https://image.aladin.co.kr/product/36069/72/cover200/k672037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360697217', '문학'],
-  '변신': ['프란츠 카프카 지음 · 한영란 옮김', '더스토리', 110, 'https://image.aladin.co.kr/product/35803/7/cover200/k582036559_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358030747', '문학'],
-  '노인과 바다': ['어니스트 헤밍웨이 지음 · 이수정 옮김', '더스토리', 129, 'https://image.aladin.co.kr/product/35803/19/cover200/k952036550_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358031941', '문학'],
-  '오만과 편견': ['제인 오스틴 지음 · 김유미 옮김', '더스토리', 576, 'https://image.aladin.co.kr/product/36069/68/cover200/k562037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360696856', '문학'],
-  '셰익스피어 5대 희극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', null, 'https://image.aladin.co.kr/product/36653/18/cover200/k752030986_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=366531870', ''],
+  '금오신화': ['김시습 지음 · 김종규 옮김', '현대지성', 232, 'https://image.aladin.co.kr/product/33573/54/cover200/k962939295_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=3357354', '문학'],
+  '대지': ['펄 S. 벅 지음 · 안정효 옮김', '문예출판사', 488, 'https://image.aladin.co.kr/product/41/31/cover200/893100415x_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=413101', '문학'],
+  '1984': ['조지 오웰 지음 · 정영수 옮김', '더스토리', 504, 'https://image.aladin.co.kr/product/36069/72/cover200/k672037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360697217', '문학'],
+  '변신': ['프란츠 카프카 지음 · 한영란 옮김', '더스토리', 164, 'https://image.aladin.co.kr/product/35803/7/cover200/k582036559_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358030747', '문학'],
+  '노인과 바다': ['어니스트 헤밍웨이 지음 · 이수정 옮김', '더스토리', 164, 'https://image.aladin.co.kr/product/35803/19/cover200/k952036550_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=358031941', '문학'],
+  '오만과 편견': ['제인 오스틴 지음 · 김유미 옮김', '더스토리', 672, 'https://image.aladin.co.kr/product/36069/68/cover200/k562037144_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360696856', '문학'],
+  '셰익스피어 5대 희극': ['윌리엄 셰익스피어 지음 · 셰익스피어 연구회 옮김', '아름다운날', 558, 'https://image.aladin.co.kr/product/36653/18/cover200/k752030986_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=366531870', ''],
   '소크라테스의 변명': ['플라톤 지음 · 황문수 옮김', '문예출판사', 326, 'https://image.aladin.co.kr/product/22/40/cover200/8931003714_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=224035', '인문학'],
   '멋진 신세계': ['올더스 헉슬리 지음 · 안정효 옮김', '소담출판사', 400, 'https://image.aladin.co.kr/product/6083/61/cover200/8973814729_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=60836103', '문학'],
   '대학·중용': ['주희 지음 · 김미영 옮김', '홍익', 284, 'https://image.aladin.co.kr/product/30726/0/cover200/k312830449_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=307260022', '인문학'],
@@ -2317,7 +2318,7 @@ const GOY9_BOOK_INFO = {
   '자유론': ['존 스튜어트 밀 지음 · 박문재 옮김', '현대지성', 256, 'https://image.aladin.co.kr/product/14712/56/cover200/s732635364_3.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=147125674', '인문학'],
   '사피엔스': ['유발 하라리 지음 · 조현욱 옮김', '김영사', 648, 'https://image.aladin.co.kr/product/31424/4/cover200/k482832219_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=314240466', '인문학'],
   '코스모스': ['칼 세이건 지음 · 홍승수 옮김', '사이언스북스', 719, 'https://image.aladin.co.kr/product/87/9/cover200/s412032094_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=870950', '과학'],
-  '페스트': ['알베르 카뮈 지음 · 변광배 옮김', '더스토리', 508, 'https://image.aladin.co.kr/product/36080/37/cover200/k252037349_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360803715', '문학'],
+  '페스트': ['알베르 카뮈 지음 · 변광배 옮김', '더스토리', 404, 'https://image.aladin.co.kr/product/36080/37/cover200/k252037349_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=360803715', '문학'],
   '벤저민 프랭클린 자서전': ['벤자민 프랭클린 지음 · 강주헌 옮김', '현대지성', 312, 'https://image.aladin.co.kr/product/29872/60/cover200/k872838625_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=298726053', '자기계발'],
   '박태웅의 AI 강의 2026': ['박태웅 지음', '한빛비즈', 476, 'https://image.aladin.co.kr/product/38808/31/cover200/k552137982_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=388083105', '경제경영'],
   '채근담': ['홍자성 지음 · 김성중 옮김', '홍익', 392, 'https://image.aladin.co.kr/product/30726/6/cover200/k782830449_1.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=307260688', '인문학'],
@@ -2365,17 +2366,42 @@ const GOY9_BOOK_INFO = {
   '곰브리치 세계사': ['에른스트 H. 곰브리치 지음 · 박민수 옮김', '비룡소', 440, 'https://image.aladin.co.kr/product/19442/18/cover200/8949189534_2.jpg', 'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=194421842', '청소년'],
 };
 
+/* 같은 제목인데 단계마다 다른 책인 경우(예: 《걸리버 여행기》 — 새싹 라는 아동축약본(미래엔아이세움),
+   열매 라는 현대지성 완역본) — 단계별 서지 정보를 따로 둡니다. 키는 '단계|제목'.
+   (2026-12-17 지영님: 열매 라 걸리버 카드에 아동판 표지가 붙던 문제)
+   [지은이, 출판사, 쪽수, 표지, 링크, 분야] */
+const GOY9_STAGE_INFO = {
+  '열매 라|걸리버 여행기': ['조너선 스위프트 지음 · 이종인 옮김', '현대지성', 416,
+    'https://image.aladin.co.kr/product/20493/36/cover200/k422635457_1.jpg',
+    'https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=204933643', '문학'],
+};
+
 function goy9TitleKey(s) {
   return String(s || '').replace(/[\s《》〈〉「」『』()（）\[\]{},.:;·'"’“”`~\-–—_/]/g, '').toLowerCase();
 }
-/* 선정도서 정보(지은이·출판사·쪽수·표지·링크·분야)를 제목으로 찾습니다. */
+/* 선정도서 정보(지은이·출판사·쪽수·표지·링크·분야)를 제목으로 찾습니다.
+   단계를 주면 그 단계 전용 정보(GOY9_STAGE_INFO)를 먼저 봅니다. */
 let goy9InfoIdx = null;
-function goy9BookInfo(title) {
+let goy9StageInfoIdx = null;
+function goy9BookInfo(title, stage) {
+  const k = goy9TitleKey(title);
+  if (stage) {
+    if (!goy9StageInfoIdx) {
+      goy9StageInfoIdx = {};
+      Object.keys(GOY9_STAGE_INFO).forEach((key) => {
+        const i = key.indexOf('|');
+        goy9StageInfoIdx[goy9TitleKey(key.slice(0, i)) + '|' + goy9TitleKey(key.slice(i + 1))] = GOY9_STAGE_INFO[key];
+      });
+    }
+    const ov = goy9StageInfoIdx[goy9TitleKey(stage) + '|' + k];
+    if (ov) return { author: ov[0] || '', publisher: ov[1] || '', pages: ov[2] || null,
+      cover_url: ov[3] || '', link: ov[4] || '', genre: ov[5] || '' };
+  }
   if (!goy9InfoIdx) {
     goy9InfoIdx = {};
     Object.keys(GOY9_BOOK_INFO).forEach((t) => { goy9InfoIdx[goy9TitleKey(t)] = GOY9_BOOK_INFO[t]; });
   }
-  const v = goy9InfoIdx[goy9TitleKey(title)];
+  const v = goy9InfoIdx[k];
   if (!v) return null;
   return { author: v[0] || '', publisher: v[1] || '', pages: v[2] || null,
     cover_url: v[3] || '', link: v[4] || '', genre: v[5] || '' };
@@ -2396,11 +2422,14 @@ async function goy9EnsureBookList() {
    없으면 선정도서 정보로 '고여세 선정도서' 목록에 책을 하나 만들어
    표지·지은이·출판사·쪽수까지 함께 답니다.
    (2026-12-17 지영님: 반을 만들면 책 정보도 함께 들어가야 함) */
-async function goy9EnsureBook(title, idx) {
+async function goy9EnsureBook(title, idx, stage) {
   const key = goy9TitleKey(title);
-  const hit = idx[key];
-  if (hit && hit.id && String(hit.cover_url || '').trim() && String(hit.publisher || '').trim()) return hit.id;
-  const info = goy9BookInfo(title);
+  const info = goy9BookInfo(title, stage);
+  const hit = goy9PickCatalog(idx, title, info);
+  const hitReady = !!(hit && hit.id && String(hit.cover_url || '').trim() && String(hit.publisher || '').trim());
+  // 출판사가 선정도서와 다르면(단계별 다른 판본) 그 책을 쓰지 않고 선정도서 정보로 새로 만듭니다.
+  const samePublisher = !info || !info.publisher || (hit && String(hit.publisher || '').trim() === String(info.publisher).trim());
+  if (hitReady && samePublisher) return hit.id;
   if (!info) return hit ? hit.id : null;
   await goy9EnsureBookList();
   try {
@@ -2410,7 +2439,7 @@ async function goy9EnsureBook(title, idx) {
       p_cover_url: info.cover_url, p_link: info.link, p_note: '', p_genre: info.genre,
     }));
     if (made && made.id) {
-      idx[key] = { id: made.id, title, cover_url: info.cover_url, publisher: info.publisher, pages: info.pages };
+      (idx[key] = idx[key] || []).unshift({ id: made.id, title, cover_url: info.cover_url, publisher: info.publisher, pages: info.pages });
       clearCatalogCache();
       return made.id;
     }
@@ -2441,16 +2470,26 @@ function goy9DayLabel(iso) {
   const w = GOY9_WEEKDAYS[new Date(y, m - 1, d).getDay()] || '';
   return `${y}년 ${m}월 ${d}일${w ? ` (${w})` : ''}`;
 }
-/* 도서 목록(카탈로그)에서 제목으로 같은 책을 찾아 표지까지 붙입니다. 없으면 제목만. */
+/* 도서 목록(카탈로그)에서 제목으로 같은 책을 찾아 표지까지 붙입니다.
+   제목이 같은 책이 여럿(단계별 다른 판본)이면 모두 모아 두고, 고를 때 출판사를 봅니다. */
 async function goy9CatalogIndex() {
   let cat = [];
   try { cat = await rpc('catalog', targs(), 40000) || []; } catch (e) { cat = []; }
   const idx = {};
   cat.forEach((b) => {
     const k = goy9TitleKey(b && b.title);
-    if (k && !idx[k]) idx[k] = b;
+    if (!k) return;
+    (idx[k] = idx[k] || []).push(b);
   });
   return idx;
+}
+/* 카탈로그 후보 중 이 책에 맞는 것 — 표지·출판사가 있고, 출판사가 선정도서와 같은 것을 먼저. */
+function goy9PickCatalog(idx, title, info) {
+  const list = idx[goy9TitleKey(title)] || [];
+  const ready = (b) => b && b.id && String(b.cover_url || '').trim() && String(b.publisher || '').trim();
+  const want = String((info && info.publisher) || '').trim();
+  return list.find((b) => ready(b) && want && String(b.publisher || '').trim() === want)
+    || list.find(ready) || list[0] || null;
 }
 /* 반 하나에 도서와 1~12회차 공지를 차례로 넣습니다 (기존 교사 RPC만 사용) */
 /* 회차 공지 하나의 본문 — 회차 안내 + 그 회차 기본 자료(카드·도서안내·PDF) */
@@ -2550,7 +2589,7 @@ async function goy9SeedClass(classId, stage, say) {
     const b = books[i];
     if (say) say(`📚 도서 ${i + 1}/${books.length} 넣는 중… ${b.title}`);
     try {
-      const bookId = await goy9EnsureBook(b.title, idx);
+      const bookId = await goy9EnsureBook(b.title, idx, stage);
       await rpc('teacher_book_add', targs({
         p_class_id: classId, p_title: b.title, p_book_id: bookId || null,
         p_read_on: b.read_on, p_writing_topic: '',
@@ -5732,6 +5771,7 @@ async function openGoyeoseQuestions(opts) {
                 <div class="gq-q">
                   <div class="gq-meta">
                     ${goyQKindTag(x)}
+                    ${x.page ? `<span class="tag">📄 ${esc(x.page)}쪽</span>` : ''}
                     ${x.is_research && goyQKindOf(x) !== '리딩존' ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
                     ${goyQNameClickable(x.author_name)
                       ? `<button type="button" class="gq-who" data-gq-stu="${esc(x.author_name)}" title="${esc(x.author_name)} 이력 보기"><b>${esc(x.author_name)}</b></button>`

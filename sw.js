@@ -10,7 +10,7 @@
    서비스 워커의 showNotification 만 허용합니다. 알림을 누르면 앱 창을 열어
    그 학생의 글로 이동할 수 있게 notificationclick 을 받습니다. */
 
-const CACHE = 'munhwa-bookclub-v76';
+const CACHE = 'munhwa-bookclub-v77';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
