@@ -5638,9 +5638,9 @@ async function classWritings(body, cls, query) {
           <label class="field" style="flex:1;min-width:110px"><span>회차</span><input name="round" value="${esc(w.round || '')}" placeholder="예: 3/12"></label>
           <label class="field" style="flex:1;min-width:110px" data-page><span>쪽수</span><input name="page" value="${esc(w.page || '')}" placeholder="질문일 때"></label>
         </div>
-        <label class="field" data-topic><span>글쓰기 주제</span><input name="topic" value="${esc(w.topic || '')}" placeholder="예: 내가 살고 싶은 삶은?"></label>
+        <label class="field" data-topic><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input name="topic" value="${esc(w.topic || '')}" placeholder="선생님 주제와 다른 주제로 쓸 때만 적어 주세요"></label>
         <label class="field"><span>본문</span><textarea name="content" style="min-height:180px" required>${esc(w.content || '')}</textarea></label>
-        <p class="tiny muted">종류를 바꾸면 책·주제·쪽수도 함께 정리돼요. 글쓰기로 바꾸면 주제를 꼭 넣어 주세요.</p>
+        <p class="tiny muted">종류를 바꾸면 책·주제·쪽수도 함께 정리돼요. 글쓰기 주제는 선택이라 선생님 주제와 다를 때만 적으면 돼요.</p>
         <div class="row" style="justify-content:space-between;margin-top:10px">
           <button type="button" class="btn sm ghost" id="we-del" style="color:var(--rose)">삭제</button>
           <div class="row">
@@ -5660,11 +5660,6 @@ async function classWritings(body, cls, query) {
         syncKind();
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
-          if (f.kind.value === '글쓰기' && !f.topic.value.trim()) {
-            toast('글쓰기 주제를 넣어 주세요.', 'err');
-            f.topic.focus();
-            return;
-          }
           const btn = $('button[type=submit]', f);
           busy(btn, true);
           try {
@@ -9951,7 +9946,7 @@ async function openStudentBook(id) {
           ${w.kind === '질문' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}
           <span class="wacts"><button type="button" class="btn sm ghost" data-editw="${w.id}">${w.kind === '질문' ? '✏️ 고치기' : `✏️ 고쳐서 ${v + 1}차 쓰기`}</button></span>
         </div>
-        ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
+        ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : (w.kind === '글쓰기' && classTopic ? `<div class="wtopic tiny muted">✍️ 선생님 주제</div>` : '')}
         <div class="wbody" data-body="${w.id}"${long ? ' style="max-height:9.5em;overflow:hidden"' : ''}>${nl2br(w.content)}</div>
         ${long ? `<div style="text-align:right"><button type="button" class="linkbtn small" data-more="${w.id}">더 보기</button></div>` : ''}
         ${commentBlockHTML(w, {})}
@@ -10042,7 +10037,7 @@ async function openEditWriting(w) {
       <label class="field"><span>날짜</span><input type="date" id="e-date" value="${esc(when)}"></label>
       <label class="field" id="e-page-wrap"><span>쪽수 <b style="color:var(--rose)">*</b></span><input id="e-page" value="${esc(w.page || '')}" inputmode="numeric" placeholder="예: 48"></label>
     </div>
-    <label class="field" id="e-topic-wrap"><span>글쓰기 주제 <b style="color:var(--rose)">*</b></span><input id="e-topic" value="${esc(w.topic || '')}" placeholder="예: 내가 살고 싶은 삶은?"></label>
+    <label class="field" id="e-topic-wrap"><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input id="e-topic" value="${esc(w.topic || '')}" placeholder="선생님 주제와 다를 때만 적어 주세요"><span class="tiny muted" style="margin:2px 0 0">비워 두면 주제 없이 저장돼요.</span></label>
     <p class="tiny muted" id="e-ver" style="margin:-4px 0 10px"></p>
     <div class="field"><div class="field-head"><span>내용</span>
       <button type="button" class="fs-open" id="e-fs">⛶ 전체화면</button></div>
@@ -10085,7 +10080,7 @@ async function openEditWriting(w) {
         const page = $('#e-page', wrap).value.trim();
         openFullscreenWriter(contentTa, {
           title: bkTitle ? `《${bkTitle}》` : '내 글 고치기',
-          sub: [kind, kind === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기 주제 없음'),
+          sub: [kind, kind === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기'),
             $('#e-date', wrap).value ? fmtLong($('#e-date', wrap).value) : ''].filter(Boolean).join(' · '),
         });
       });
@@ -10096,7 +10091,6 @@ async function openEditWriting(w) {
         const page = $('#e-page', wrap).value.trim();
         const topic = $('#e-topic', wrap).value.trim();
         if (kind === '질문' && !page) { toast('쪽수를 넣어 주세요.', 'err'); $('#e-page', wrap).focus(); return; }
-        if (kind === '글쓰기' && !topic) { toast('글쓰기 주제를 넣어 주세요.', 'err'); $('#e-topic', wrap).focus(); return; }
         if (!content) { toast('내용을 적어 주세요.', 'err'); return; }
         const btn = $('#e-save', wrap);
         busy(btn, true);
@@ -10444,12 +10438,12 @@ async function viewStudentWrite(query) {
 
   const entryHTML = (m) => `
     <div class="entry-block" data-entry>
-      <div class="eh"><b class="en">1번째</b><span class="tiny muted">${m === '질문' ? '날짜와 쪽수를 넣어 주세요' : '날짜와 글쓰기 주제를 넣어 주세요'}</span></div>
+      <div class="eh"><b class="en">1번째</b><span class="tiny muted">${m === '질문' ? '날짜와 쪽수를 넣어 주세요' : '날짜를 넣고, 주제는 다를 때만 적어 주세요'}</span></div>
       <div class="formline">
         <label class="field"><span>날짜</span><input type="date" data-f="date" value="${todayISO()}"></label>
         ${m === '질문'
           ? `<label class="field"><span>쪽수 <b style="color:var(--rose)">*</b></span><input data-f="page" inputmode="numeric" placeholder="예: 48"></label>`
-          : `<label class="field" style="flex:2"><span>글쓰기 주제 <b style="color:var(--rose)">*</b></span><input data-f="topic" placeholder="예: 내가 살고 싶은 삶은?"></label>`}
+          : `<label class="field" style="flex:2"><span>글쓰기 주제 <span class="tiny muted">(선택)</span></span><input data-f="topic" placeholder="선생님 주제와 다를 때만 적어 주세요"><span class="tiny muted" style="margin:2px 0 0">비워 두면 선생님 주제로 쓴 글이 돼요.</span></label>`}
       </div>
       <div class="field" style="margin-bottom:6px"><div class="field-head"><span>내용</span>
         <button type="button" class="fs-open" data-fs>⛶ 전체화면</button></div>
@@ -10482,7 +10476,7 @@ async function viewStudentWrite(query) {
         openFullscreenWriter(ta, {
           title: pb ? `《${pb.title}》` : kindLabel,
           sub: [pb ? kindLabel : '책을 아직 고르지 않았어요',
-            m === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || '글쓰기 주제 없음'),
+            m === '질문' ? (page ? `${page}쪽` : '쪽수 없음') : (topic || (classTopicOf[String(picked)] ? '선생님 주제' : '글쓰기')),
             date ? fmtLong(date) : ''].filter(Boolean).join(' · '),
         });
       });
@@ -10506,7 +10500,7 @@ async function viewStudentWrite(query) {
     $$('textarea[data-f="content"]', boxFor(mode)).forEach((t) => { if (t._grow) t._grow(); });
     $('#mode-hint').textContent = mode === '질문'
       ? '궁금한 것을 ‘왜 ~일까요?’처럼 질문으로 적어요. 달력에서 날짜를 고르고 쪽수를 꼭 넣어 주세요.'
-      : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고, 글쓰기 주제를 꼭 넣어 주세요.';
+      : '오늘 읽은 부분에서 든 생각을 자유롭게 적어요. 달력에서 날짜를 고르고, 주제는 선생님 주제와 다를 때만 적어 주세요.';
     $('#w-submit').textContent = mode === '질문' ? '오늘의 질문 남기기' : '오늘의 글쓰기 남기기';
     $('#add-entry').textContent = mode === '질문' ? '+ 질문 하나 더 쓰기' : '+ 글쓰기 하나 더 쓰기';
   };
@@ -10545,6 +10539,7 @@ async function viewStudentWrite(query) {
           ${tUse ? '<button type="button" class="btn sm ghost" id="b-topic-use">이 주제로 쓰기</button>' : ''}
         </div>
         <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(tTopic)}</div>
+        <div class="tiny muted" style="margin-top:6px">이 주제로 그대로 쓰면 오늘의 글쓰기 <b>글쓰기 주제</b> 칸은 비워 두어도 돼요.</div>
       </div>` : ''}`;
     $('#b-change').addEventListener('click', () => {
       picked = null;
@@ -10609,13 +10604,6 @@ async function viewStudentWrite(query) {
       if (missingPage) {
         toast('쪽수를 넣어 주세요. (한 개씩 모두 필요해요)', 'err');
         const inp = $('[data-f="page"]', missingPage.el); inp.focus(); inp.style.borderColor = 'var(--rose)';
-        return;
-      }
-    } else {
-      const missingTopic = rows.find((r) => !r.topic);
-      if (missingTopic) {
-        toast('글쓰기 주제를 넣어 주세요.', 'err');
-        const inp = $('[data-f="topic"]', missingTopic.el); inp.focus(); inp.style.borderColor = 'var(--rose)';
         return;
       }
     }
