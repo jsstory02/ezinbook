@@ -41,17 +41,24 @@
     });
   }
 
+  function showTab(name, scroll) {
+    var btn = $$('#tabs button').filter(function (x) { return x.dataset.tab === name; })[0];
+    if (!btn) return;
+    $$('#tabs button').forEach(function (x) { x.classList.remove('on'); });
+    btn.classList.add('on');
+    $$('.sec').forEach(function (s) { s.classList.remove('on'); });
+    var sec = $('#sec-' + name);
+    if (sec) sec.classList.add('on');
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (history.replaceState) history.replaceState(null, '', '#' + name);
+  }
+
   function tabs() {
     $$('#tabs button').forEach(function (b) {
-      b.addEventListener('click', function () {
-        $$('#tabs button').forEach(function (x) { x.classList.remove('on'); });
-        b.classList.add('on');
-        $$('.sec').forEach(function (s) { s.classList.remove('on'); });
-        var sec = $('#sec-' + b.dataset.tab);
-        if (sec) sec.classList.add('on');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      });
+      b.addEventListener('click', function () { showTab(b.dataset.tab, true); });
     });
+    var want = (location.hash || '').replace('#', '');
+    if (want) showTab(want, false);
   }
 
   /* ---------------- 시즌별 도서 ---------------- */
