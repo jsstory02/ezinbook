@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v79)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v80)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -14,9 +14,11 @@
    showNotification 으로 띄웁니다. 누르면 notificationclick 이 그 글 화면을 엽니다.
    (구독은 앱의 🔔 알림 켜기에서 만들고 supabase teacher_push_subscriptions 에 저장)
 
-   v79 — 📚 열매 마 9번 《박태웅의 AI 강의 2026》 → 《북유럽 신화》 교체 (app.js v113) */
+   v79 — 📚 열매 마 9번 《박태웅의 AI 강의 2026》 → 《북유럽 신화》 교체 (app.js v113)
 
-const CACHE = 'munhwa-bookclub-v79';
+   v80 — 📅 반별 수업예정도서: 수업·글쓰기 횟수·수업 날짜·예정/진행중 배지, 수정·이동·삭제 (app.js v114 · styles.css v75) */
+
+const CACHE = 'munhwa-bookclub-v80';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

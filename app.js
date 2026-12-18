@@ -484,6 +484,145 @@ function arrangeNotices(list, opts) {
   });
   return shown;
 }
+/* ============================================================
+   📅 반별 수업 일정 · 수업예정도서 (2026-12-18 지영님 요청)
+   ------------------------------------------------------------
+   class_books 의 session_dates 는 [{date:'2026-12-21', kind:'수업'}, …] 모양입니다.
+   date 는 'YYYY-MM-DD'(정확한 날) 또는 'YYYY-MM'(그 달에 수업) 둘 다 받습니다.
+   오늘(한국 시간) 기준으로
+     시작일 > 오늘           → 📅 예정
+     시작일 ≤ 오늘 ≤ 종료일 → 📖 진행중
+     종료일 < 오늘           → (배지 없음 · 지난 책)
+   달만 적은 날짜는 그 달 1일~마지막 날로 셉니다.
+   ============================================================ */
+function cbSchedDates(cb) {
+  const arr = (cb && Array.isArray(cb.session_dates)) ? cb.session_dates : [];
+  const out = [];
+  arr.forEach((e) => {
+    const d = String((e && e.date) || '').trim();
+    if (!/^\d{4}-\d{2}(-\d{2})?$/.test(d)) return;
+    out.push({ date: d, kind: e && e.kind === '글쓰기' ? '글쓰기' : '수업' });
+  });
+  out.sort((a, b) => a.date.localeCompare(b.date)
+    || (a.kind === '글쓰기' ? 1 : 0) - (b.kind === '글쓰기' ? 1 : 0));
+  return out;
+}
+function cbRangeOfDate(iso) {
+  const s = String(iso || '');
+  if (/^\d{4}-\d{2}$/.test(s)) {
+    const y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7));
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return [s + '-01', `${s}-${String(last).padStart(2, '0')}`];
+  }
+  return [s, s];
+}
+/* 이 책의 수업 기간 — session_dates 가 있으면 그 첫날~마지막 날,
+   없으면 예전처럼 읽은 날짜(read_on)·마지막 수업일(end_on) 하나로 셉니다. */
+function cbPeriod(cb) {
+  const dates = cbSchedDates(cb);
+  let start = '', end = '';
+  dates.forEach((e) => {
+    const [st, en] = cbRangeOfDate(e.date);
+    if (!start || st < start) start = st;
+    if (!end || en > end) end = en;
+  });
+  const ro = String((cb && cb.read_on) || '').slice(0, 10);
+  const eo = String((cb && cb.end_on) || '').slice(0, 10);
+  if (!start) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ro)) { start = ro; end = (/^\d{4}-\d{2}-\d{2}$/.test(eo) && eo > ro) ? eo : ro; }
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(eo)) { start = eo; end = eo; }
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(eo) && eo > end) {
+    end = eo;
+  }
+  return { start, end, dates };
+}
+function cbStateOf(cb) {
+  const p = cbPeriod(cb);
+  if (!p.start) return '';
+  const today = todayKST();
+  if (today < p.start) return '예정';
+  if (today <= p.end) return '진행중';
+  return '완료';
+}
+function cbStateBadgeHTML(cb) {
+  const st = cbStateOf(cb);
+  if (st === '예정') return '<span class="tag sched up">📅 예정</span>';
+  if (st === '진행중') return '<span class="tag sched now">📖 진행중</span>';
+  return '';
+}
+function cbCountText(cb) {
+  const lc = (cb && cb.lesson_count != null && cb.lesson_count !== '') ? Number(cb.lesson_count) : null;
+  const wc = (cb && cb.writing_count != null && cb.writing_count !== '') ? Number(cb.writing_count) : null;
+  if (lc == null && wc == null) return '';
+  const l = lc || 0, w = wc || 0;
+  if (!l && !w) return '';
+  const parts = [];
+  if (l) parts.push(`${l}회 수업`);
+  if (w) parts.push(`${w}회 글쓰기`);
+  return parts.join(' · ');
+}
+function cbDateLabel(iso, kind) {
+  const d = String(iso || '');
+  let label = d;
+  if (/^\d{4}-\d{2}$/.test(d)) label = `${d.slice(0, 4)}.${d.slice(5, 7)}`;
+  else if (/^\d{4}-\d{2}-\d{2}$/.test(d)) label = `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  return kind === '글쓰기' ? `${label} 글쓰기` : label;
+}
+/* 수업 날짜들 — 카드에서는 날짜가 너무 많으면 앞·뒤만 보여 줍니다(상세에서는 전부) */
+function cbDatesText(cb, full) {
+  const seen = new Set();
+  const parts = [];
+  cbSchedDates(cb).forEach((e) => {
+    const key = e.date + '|' + e.kind;
+    if (seen.has(key)) return;
+    seen.add(key);
+    parts.push(cbDateLabel(e.date, e.kind));
+  });
+  if (!parts.length) return '';
+  if (!full && parts.length > 6) return `${parts[0]} · ${parts[1]} … ${parts[parts.length - 1]} (${parts.length}개 날짜)`;
+  return parts.join(' · ');
+}
+/* 카드·상세에 붙는 한 덩어리 — 배지(예정/진행중) + 횟수 + 날짜 */
+function cbSchedHTML(cb, opts) {
+  const o = opts || {};
+  const badge = cbStateBadgeHTML(cb);
+  const cnt = cbCountText(cb);
+  const dtxt = cbDatesText(cb, !!o.full);
+  const cls = `cb-sched${o.full ? ' full' : ''}${o.cls ? ' ' + o.cls : ''}`;
+  if (!badge && !cnt && !dtxt) {
+    const hasDate = !!cbPeriod(cb).start;
+    if (!hasDate && !String((cb && cb.read_on) || '').trim()) return `<span class="${cls}"><span class="tag sched tbd">🗓️ 날짜 미정</span></span>`;
+    return '';
+  }
+  return `<span class="${cls}">
+    ${(badge || cnt) ? `<span class="cb-sched-top">${badge}${cnt ? `<span class="cb-cnt">${esc(cnt)}</span>` : ''}</span>` : ''}
+    ${dtxt ? `<span class="cb-dates">${esc(dtxt)}</span>` : ''}
+  </span>`;
+}
+/* 반 책 목록 기본 차례 — 진행중 → 예정(다가오는 날 가까운 순) → 지난 책(최근에 마친 순) → 날짜 미정(내 순서대로) */
+function cbClassOrderCmp(a, b) {
+  const rank = (x) => {
+    const st = cbStateOf(x);
+    if (st === '진행중') return 0;
+    if (st === '예정') return 1;
+    if (st === '완료') return 2;
+    return 3;
+  };
+  const ra = rank(a), rb = rank(b);
+  if (ra !== rb) return ra - rb;
+  const pa = cbPeriod(a), pb = cbPeriod(b);
+  if (ra === 0 || ra === 1) {
+    return String(pa.start).localeCompare(String(pb.start))
+      || String(a.title || '').localeCompare(String(b.title || ''), 'ko');
+  }
+  if (ra === 2) {
+    return String(pb.end).localeCompare(String(pa.end))
+      || String(a.title || '').localeCompare(String(b.title || ''), 'ko');
+  }
+  const sa = Number(a.seq) || 0, sb = Number(b.seq) || 0;
+  if (sa !== sb) return sa - sb;
+  return String(a.title || '').localeCompare(String(b.title || ''), 'ko');
+}
 function el(html) {
   const d = document.createElement('div');
   d.innerHTML = html.trim();
@@ -4674,7 +4813,7 @@ async function classJournals(body, cls) {
 
 async function classBooks(body, cls) {
   body.innerHTML = '<div class="empty">불러오는 중…</div>';
-  const list = await rpc('class_books_list', targs({ p_class_id: cls.id }));
+  let list = await rpc('class_books_list', targs({ p_class_id: cls.id }));
   let catalog = [];
   try { catalog = await rpc('catalog', targs()); } catch (e) { catalog = []; }
 
@@ -4686,7 +4825,7 @@ async function classBooks(body, cls) {
       <h2 style="margin-bottom:2px">${isNew ? '읽은 책 추가' : '읽은 책 수정'}</h2>
       <p class="small muted" style="margin-bottom:10px">${isNew
         ? '이 반이 읽은 책을 목록에 넣어요. 제목을 치면 도서 목록에서 찾아 드리고, 없는 책은 인터넷 서점에서 표지까지 가져올 수 있어요.'
-        : '제목·읽은 날짜·글쓰기 주제를 고치고, 표지가 없으면 서점에서 찾아 붙일 수 있어요.'}</p>
+        : '제목·읽은 날짜·수업 일정·글쓰기 주제를 고치고, 표지가 없으면 서점에서 찾아 붙일 수 있어요.'}</p>
       <form id="bk-form" autocomplete="off">
         <label class="field"><span>책 제목</span>
           <input name="title" required autocomplete="off" value="${isNew ? '' : esc(b.title || '')}" placeholder="책 제목을 한 글자라도 치면 목록에서 찾아 드려요">
@@ -4716,9 +4855,26 @@ async function classBooks(body, cls) {
           </div>
         </div>
         <div class="row wrap" style="gap:10px">
-          <label class="field" style="flex:1;min-width:140px"><span>읽은 날짜</span>
+          <label class="field" style="flex:1;min-width:140px"><span>읽은 날짜 <span class="tiny muted">(첫 수업일)</span></span>
             <input type="date" name="read_on" value="${b && b.read_on ? String(b.read_on).slice(0, 10) : ''}">
           </label>
+        </div>
+        <div class="card flat cb-sched-box" style="margin:2px 0 12px;background:var(--ivory-2);border:1px solid var(--line)">
+          <div class="spread wrap" style="gap:6px">
+            <b class="small">📅 수업 일정</b>
+            <span class="tiny muted">날짜를 넣으면 수업·글쓰기 횟수가 자동으로 맞춰져요</span>
+          </div>
+          <div class="row wrap" style="gap:10px;margin-top:8px">
+            <label class="field" style="flex:1;min-width:96px;margin:0"><span>수업 횟수</span>
+              <input type="number" name="lesson_count" min="0" inputmode="numeric" value="${!isNew && b.lesson_count != null ? b.lesson_count : ''}" placeholder="0"></label>
+            <label class="field" style="flex:1;min-width:96px;margin:0"><span>글쓰기 횟수</span>
+              <input type="number" name="writing_count" min="0" inputmode="numeric" value="${!isNew && b.writing_count != null ? b.writing_count : ''}" placeholder="0"></label>
+          </div>
+          <div id="cb-sched-list" class="cb-slist"></div>
+          <div class="row wrap" style="gap:6px;margin-top:6px">
+            <button type="button" class="btn sm ghost" id="cb-sched-add">＋ 수업 날짜 추가</button>
+            <span class="tiny muted" style="align-self:center">달만 알면 <b>월만</b>으로 넣어도 돼요</span>
+          </div>
         </div>
         <label class="field"><span>글쓰기 주제 (선택)</span>
           <textarea name="topic" style="min-height:80px" placeholder="이 책으로 낸 글쓰기 주제">${isNew ? '' : esc(b.writing_topic || '')}</textarea>
@@ -4877,6 +5033,71 @@ async function classBooks(body, cls) {
           $('#bk-cover', wrap).innerHTML = url ? `<img src="${esc(url)}" alt="">` : '<span class="ph">📕</span>';
         });
 
+        /* 📅 수업 일정 — 날짜별 수업/글쓰기, '월만'이면 YYYY-MM */
+        const schedBox = $('#cb-sched-list', wrap);
+        const isMonthVal = (v) => /^\d{4}-\d{2}$/.test(String(v || ''));
+        let sched = cbSchedDates(!isNew ? b : null).map((e) => ({ date: e.date, kind: e.kind, m: isMonthVal(e.date) }));
+        const drawSched = () => {
+          if (!schedBox) return;
+          schedBox.innerHTML = sched.length ? sched.map((e, i) => `
+            <div class="cb-srow" data-si="${i}">
+              <input type="${e.m ? 'month' : 'date'}" class="cb-sdate" value="${esc(e.date || '')}" aria-label="${e.m ? '수업 월' : '수업 날짜'}">
+              <select class="cb-skind" aria-label="수업 종류">
+                <option ${e.kind === '글쓰기' ? '' : 'selected'}>수업</option>
+                <option ${e.kind === '글쓰기' ? 'selected' : ''}>글쓰기</option>
+              </select>
+              <button type="button" class="btn sm ghost cb-smonth-btn${e.m ? ' on' : ''}" title="달만 알 때 (월로 입력)">월만</button>
+              <button type="button" class="btn sm ghost cb-srow-del" title="이 날짜 빼기" aria-label="이 날짜 빼기">✕</button>
+            </div>`).join('')
+            : '<p class="tiny muted" style="margin:6px 0 0">아직 넣은 수업 날짜가 없어요. 날짜를 넣으면 이 책의 수업 기간이 표시돼요.</p>';
+        };
+        const syncSchedCounts = () => {
+          const valid = sched.filter((e) => /^\d{4}-\d{2}(-\d{2})?$/.test(String(e.date || '')));
+          f.lesson_count.value = valid.length ? String(valid.filter((e) => e.kind !== '글쓰기').length) : '';
+          f.writing_count.value = valid.length ? String(valid.filter((e) => e.kind === '글쓰기').length) : '';
+          if (valid.length) {
+            const first = valid.slice().sort((a, b2) => String(a.date).localeCompare(String(b2.date)))[0].date;
+            f.read_on.value = first.length === 7 ? first + '-01' : first;
+          }
+        };
+        drawSched();
+        if (schedBox) {
+          schedBox.addEventListener('change', (ev) => {
+            const row = ev.target.closest('[data-si]');
+            if (!row) return;
+            const i = Number(row.dataset.si);
+            if (ev.target.classList.contains('cb-sdate')) {
+              sched[i].date = ev.target.value || '';
+              syncSchedCounts();
+            } else if (ev.target.classList.contains('cb-skind')) {
+              sched[i].kind = ev.target.value === '글쓰기' ? '글쓰기' : '수업';
+              syncSchedCounts();
+            }
+          });
+          schedBox.addEventListener('click', (ev) => {
+            const row = ev.target.closest('[data-si]');
+            if (!row) return;
+            const i = Number(row.dataset.si);
+            if (ev.target.closest('.cb-srow-del')) {
+              sched.splice(i, 1); drawSched(); syncSchedCounts(); return;
+            }
+            if (ev.target.closest('.cb-smonth-btn')) {
+              const cur = String(sched[i].date || '');
+              if (sched[i].m) { sched[i].m = false; if (isMonthVal(cur)) sched[i].date = cur + '-01'; }
+              else { sched[i].m = true; if (/^\d{4}-\d{2}-\d{2}$/.test(cur)) sched[i].date = cur.slice(0, 7); }
+              drawSched(); syncSchedCounts();
+            }
+          });
+        }
+        const addSchedBtn = $('#cb-sched-add', wrap);
+        if (addSchedBtn) addSchedBtn.addEventListener('click', () => {
+          sched.push({ date: '', kind: '수업', m: false });
+          drawSched();
+          const rows = $$('.cb-srow', schedBox);
+          const last = rows[rows.length - 1];
+          if (last) { const inp = $('.cb-sdate', last); if (inp) inp.focus(); }
+        });
+
         markLink();
 
         f.addEventListener('submit', async (e) => {
@@ -4936,12 +5157,20 @@ async function classBooks(body, cls) {
               if (made) { bookId = made; clearCatalogCache(); }
             }
 
+            /* 📅 수업 일정 — 날짜는 YYYY-MM-DD / YYYY-MM, 횟수는 화면에 있는 값 그대로 */
+            const sdates = sched.map((e) => ({
+              date: String(e.date || '').trim(),
+              kind: e.kind === '글쓰기' ? '글쓰기' : '수업',
+            })).filter((e) => /^\d{4}-\d{2}(-\d{2})?$/.test(e.date));
+            const lcVal = f.lesson_count.value === '' ? null : Math.max(0, Number(f.lesson_count.value) || 0);
+            const wcVal = f.writing_count.value === '' ? null : Math.max(0, Number(f.writing_count.value) || 0);
             if (isNew) {
               await rpc('teacher_book_add', targs({
                 p_class_id: cls.id, p_title: title,
                 p_book_id: bookId || null,
                 p_read_on: f.read_on.value || null,
                 p_writing_topic: f.topic.value.trim(),
+                p_lesson_count: lcVal, p_writing_count: wcVal, p_session_dates: sdates,
               }));
               toast(bookId ? '책을 넣었어요 · 표지도 함께 붙였어요' : '책을 넣었어요');
             } else {
@@ -4950,6 +5179,7 @@ async function classBooks(body, cls) {
                 p_read_on: f.read_on.value || null,
                 p_writing_topic: f.topic.value.trim(),
                 p_archived: false,
+                p_lesson_count: lcVal, p_writing_count: wcVal, p_session_dates: sdates,
               };
               // 표지를 새로 찾았거나 다른 책으로 바꿨을 때만 연결 칸을 보냅니다
               if (bookId && String(bookId) !== String(b.book_id || '')) upd.p_book_id = bookId;
@@ -4970,8 +5200,8 @@ async function classBooks(body, cls) {
     <div class="card tight" style="margin-bottom:14px">
       <div class="spread wrap" style="gap:8px">
         <div>
-          <b>이 반이 읽은 책 <span id="rb-count">${list.length}</span>권</b>
-          <span class="small muted" style="display:block">책을 누르면 도서 정보로 가고, 그 안에서 <b>읽은 날짜 수정·빼기·글쓰기 주제</b>를 할 수 있어요.</span>
+          <b>이 반의 책 <span id="rb-count">${list.length}</span>권</b>
+          <span class="small muted" style="display:block">다가오는 책은 <b>📅 예정</b>, 수업 중인 책은 <b>📖 진행중</b>으로 오늘 날짜에 맞춰 저절로 바뀌어요. 책마다 <b>✏️수정 · ▲▼ 순서 · 🗑 삭제</b>를 할 수 있어요.</span>
         </div>
         <button class="btn sm gold" id="bk-add">＋ 책 추가</button>
       </div>
@@ -4983,7 +5213,9 @@ async function classBooks(body, cls) {
         </div>
         <span class="small muted" style="margin-left:auto">날짜</span>
         <div class="chips" id="rb-sort" style="margin:0">
-          <button type="button" class="chip on" data-rbsort="desc">↓ 나중에 읽은 책부터</button>
+          <button type="button" class="chip on" data-rbsort="sched">📅 수업 순</button>
+          <button type="button" class="chip" data-rbsort="seq">↕ 목록 순서</button>
+          <button type="button" class="chip" data-rbsort="desc">↓ 나중에 읽은 책부터</button>
           <button type="button" class="chip" data-rbsort="asc">↑ 먼저 읽은 책부터</button>
         </div>
       </div>
@@ -4991,12 +5223,16 @@ async function classBooks(body, cls) {
     <div class="grid books" id="rb-grid"></div>
     <div id="rb-list" class="hide"></div>`;
 
-  const years = Array.from(new Set(list.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
+  let years = [];
+  const computeYears = () => Array.from(new Set(list.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
+  years = computeYears();
   let year = 'all';
-  /* 크게 보기(표지 카드) / 작게 보기(한 줄 목록), 날짜 오름·내림차순.
-     '전체'의 기본은 가장 최근에 읽은 책부터(내림차순)입니다. */
+  /* 크게 보기(표지 카드) / 작게 보기(한 줄 목록)
+     기본은 '📅 수업 순' — 진행중 → 예정(다가오는 날 가까운 순) → 지난 책(최근에 마친 순) → 날짜 미정.
+     '↕ 목록 순서'는 내가 정한 순서(seq)라서 ▲▼로 옮기는 변화가 그대로 보입니다. */
   let view = 'card';
+  let sortMode = 'sched';   // 'sched' | 'seq' | 'date'
   let sortDir = 'desc';
 
   /* 책 행을 누를 때 갈 곳 — 도서 목록의 책으로 연결돼 있으면 도서 정보로,
@@ -5024,6 +5260,8 @@ async function classBooks(body, cls) {
     if (!db) return -1;
     return sortDir === 'asc' ? da.localeCompare(db) : db.localeCompare(da);
   });
+  const seqSorted = (arr) => arr.slice().sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0)
+    || String(a.title || '').localeCompare(String(b.title || ''), 'ko'));
 
   const bindYears = (root) => {
     $$('[data-year]', root).forEach((btn) => btn.addEventListener('click', () => {
@@ -5039,12 +5277,29 @@ async function classBooks(body, cls) {
     bindYears(box);
   };
 
+  /* 책마다 수정·순서·삭제 단추 — 크게 보기 카드 아래 / 작게 보기 줄 오른쪽 */
+  const cbActsHTML = (b) => `
+    <div class="rb-actions cb-acts">
+      <button type="button" class="btn sm ghost" data-cb-edit="${esc(b.id)}" title="수정" aria-label="수정">✏️수정</button>
+      <button type="button" class="btn sm ghost" data-cb-move="${esc(b.id)}" data-dir="-1" title="위로 옮기기" aria-label="위로 옮기기">▲</button>
+      <button type="button" class="btn sm ghost" data-cb-move="${esc(b.id)}" data-dir="1" title="아래로 옮기기" aria-label="아래로 옮기기">▼</button>
+      <button type="button" class="btn sm ghost" data-cb-del="${esc(b.id)}" title="삭제" aria-label="삭제" style="color:var(--rose)">🗑</button>
+    </div>`;
+
   const drawList = () => {
-    const shown = sortedBooks(year === 'all' ? list : list.filter((b) => String(b.read_on || '').slice(0, 4) === year));
+    const base = year === 'all' ? list : list.filter((b) => String(b.read_on || '').slice(0, 4) === year);
+    const shown = sortMode === 'sched' ? base.slice().sort(cbClassOrderCmp)
+      : (sortMode === 'seq' ? seqSorted(base) : sortedBooks(base));
     const cnt = $('#rb-count', body);
     if (cnt) cnt.textContent = shown.length;
     $$('#rb-view [data-rbview]', body).forEach((x) => x.classList.toggle('on', x.dataset.rbview === view));
-    $$('#rb-sort [data-rbsort]', body).forEach((x) => x.classList.toggle('on', x.dataset.rbsort === sortDir));
+    $$('#rb-sort [data-rbsort]', body).forEach((x) => {
+      const k = x.dataset.rbsort;
+      const on = k === 'sched' ? sortMode === 'sched'
+        : k === 'seq' ? sortMode === 'seq'
+        : (sortMode === 'date' && sortDir === k);
+      x.classList.toggle('on', on);
+    });
     const grid = $('#rb-grid', body);
     const root = $('#rb-list', body);
     if (!grid || !root) return;
@@ -5064,38 +5319,88 @@ async function classBooks(body, cls) {
       return;
     }
 
-    /* 크게 보기 — 표지 카드 */
+    /* 크게 보기 — 표지 카드 + 수정·이동·삭제 단추 */
     grid.innerHTML = shown.map((b) => {
       const toBook = bookLinkOf(b).toBook;
+      const dates = cbSchedDates(b);
       return `
-        <a class="bookcard" href="${toBook}" title="${esc(b.title)} 도서 정보">
-          <div class="cover">${b.cover_url
-            ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지" loading="lazy">`
-            : `<span class="ph">${esc(b.title)}</span>`}</div>
-          <div class="meta">
-            <span class="t">${esc(b.title)}</span>
-            <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
-            ${b.read_on ? `<span class="row" style="gap:4px;align-self:flex-start"><span class="tag gold">${fmtDate(b.read_on)}</span></span>` : ''}
-            ${b.writing_topic ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
-          </div>
-        </a>`;
+        <div class="cb-wrap">
+          <a class="bookcard" href="${toBook}" title="${esc(b.title)} 도서 정보">
+            <div class="cover">${b.cover_url
+              ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 표지" loading="lazy">`
+              : `<span class="ph">${esc(b.title)}</span>`}</div>
+            <div class="meta">
+              <span class="t">${esc(b.title)}</span>
+              <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+              ${cbSchedHTML(b)}
+              ${(!dates.length && b.read_on) ? `<span class="row" style="gap:4px;align-self:flex-start"><span class="tag gold">${fmtDate(b.read_on)}</span></span>` : ''}
+              ${b.writing_topic ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
+            </div>
+          </a>
+          ${cbActsHTML(b)}
+        </div>`;
     }).join('');
 
-    /* 작게 보기 — 한 줄 목록 (수정·빼기 단추는 책 안에서) */
+    /* 작게 보기 — 한 줄 목록 + 수정·이동·삭제 단추 */
     root.innerHTML = `<div class="stack">${shown.map((b, i) => {
       const toBook = bookLinkOf(b).toBook;
+      const dates = cbSchedDates(b);
       return `
-        <div class="rb-row">
+        <div class="rb-row has-acts">
           <span class="wnum">${i + 1}</span>
           <a class="bg-cover rb-cover" href="${toBook}" title="${esc(b.title)} 도서 정보">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph" style="font-size:15px">📕</span>`}</a>
           <a class="rb-main" href="${toBook}">
             <b class="rb-title">${esc(b.title)}</b>
             <span class="rb-sub">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}${b.pages ? ' · ' + b.pages + '쪽' : ''}</span>
+            ${cbSchedHTML(b)}
             ${b.writing_topic ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
           </a>
-          <span class="rb-date small muted">${b.read_on ? fmtDate(b.read_on) : ''}</span>
+          <span class="rb-date small muted">${(!dates.length && b.read_on) ? fmtDate(b.read_on) : ''}</span>
+          ${cbActsHTML(b)}
         </div>`;
     }).join('')}</div>`;
+    bindActs(grid); bindActs(root);
+  };
+
+  const bindActs = (root) => {
+    $$('[data-cb-edit]', root).forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const b = list.find((x) => String(x.id) === btn.dataset.cbEdit);
+      if (b) bookModal(b);
+    }));
+    $$('[data-cb-move]', root).forEach((btn) => btn.addEventListener('click', async (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const b = list.find((x) => String(x.id) === btn.dataset.cbMove);
+      if (!b) return;
+      busy(btn, true);
+      try {
+        const res = await rpc('teacher_book_move', targs({ p_class_book_id: b.id, p_dir: Number(btn.dataset.dir) || 1 }));
+        if (res && res.moved === false) { toast('더 옮길 수 없어요', 'err'); busy(btn, false); return; }
+        /* ▲▼는 '목록 순서(seq)'를 바꿉니다 — 바뀐 차례가 바로 보이게 목록 순서로 보여 줍니다 */
+        if (sortMode !== 'seq') sortMode = 'seq';
+        await reload();
+        toast('순서를 옮겼어요');
+      } catch (e) { toast(String(e.message || e), 'err'); busy(btn, false); }
+    }));
+    $$('[data-cb-del]', root).forEach((btn) => btn.addEventListener('click', async (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const b = list.find((x) => String(x.id) === btn.dataset.cbDel);
+      if (!b) return;
+      if (!confirm(`'${b.title}'을(를) ${cls.name} 반 책에서 삭제할까요?\n\n아이들이 남긴 질문·글은 그대로 남습니다.`)) return;
+      busy(btn, true);
+      try {
+        await rpc('teacher_book_delete', targs({ p_class_book_id: b.id }));
+        toast('반 책에서 삭제했어요');
+        await reload();
+      } catch (e) { toast(String(e.message || e), 'err'); busy(btn, false); }
+    }));
+  };
+
+  const reload = async () => {
+    try { list = await rpc('class_books_list', targs({ p_class_id: cls.id })); } catch (e) { /* keep */ }
+    years = computeYears();
+    if (year !== 'all' && !years.includes(year)) year = 'all';
+    drawYears(); drawList();
   };
 
   $$('#rb-view [data-rbview]', body).forEach((btn) => btn.addEventListener('click', () => {
@@ -5103,7 +5408,9 @@ async function classBooks(body, cls) {
     drawList();
   }));
   $$('#rb-sort [data-rbsort]', body).forEach((btn) => btn.addEventListener('click', () => {
-    sortDir = btn.dataset.rbsort === 'asc' ? 'asc' : 'desc';
+    const k = btn.dataset.rbsort;
+    if (k === 'sched' || k === 'seq') sortMode = k;
+    else { sortMode = 'date'; sortDir = k === 'asc' ? 'asc' : 'desc'; }
     drawList();
   }));
 
@@ -8207,6 +8514,8 @@ async function viewBook(bookId, query) {
         ${classBook ? '<span class="tag gold">이 반 책</span>' : '<span class="tag">이 반 책 아님</span>'}
       </div>
       ${classBook ? `
+      ${cbSchedHTML(classBook, { full: true }) ? `<div class="cb-detail-sched">${cbSchedHTML(classBook, { full: true })}
+        <div class="tiny muted" style="margin-top:4px">수업 날짜·횟수는 <a href="#/teacher/class/${fromClass.id}?tab=books">${esc(fromClass.name)} 책 목록</a>의 <b>✏️수정</b>에서 바꿀 수 있어요.</div></div>` : ''}
       <div class="row wrap" style="gap:10px;align-items:flex-end;margin-top:10px">
         <label class="field" style="max-width:200px;margin:0"><span>읽은 날짜</span>
           <input type="date" id="cb-date" value="${classBook.read_on ? String(classBook.read_on).slice(0, 10) : ''}"></label>
@@ -10316,15 +10625,9 @@ async function viewStudentHome() {
     rpc('my_writings', sargs()),
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
-  /* 우리 반 책은 최근에 함께 읽은 책부터 — read_on 최신순, 날짜가 없는 책은 맨 뒤.
+  /* 우리 반 책은 다가오는 수업 순 — 진행중 → 예정(가까운 날 순) → 지난 책(최근에 마친 순) → 날짜 미정.
      (연도 칩 '전체/2026년/2025년'과 크게·작게 보기 모두 이 순서를 그대로 씁니다) */
-  read.sort((a, b) => {
-    const da = String(a.read_on || ''), db = String(b.read_on || '');
-    if (!da && !db) return 0;
-    if (!da) return 1;
-    if (!db) return -1;
-    return db.localeCompare(da);
-  });
+  read.sort(cbClassOrderCmp);
   saveStudent(Object.assign({}, st, { info }));
   // 처음 그린 상단바·'내 반' 칩은 저장해 둔 옛 이름일 수 있으니,
   // 서버에서 받은 새 반 이름으로 바로 다시 그립니다.
@@ -10434,7 +10737,8 @@ async function viewStudentHome() {
       <button type="button" class="bookcard" data-book="${b.book_id || b.id}">
         <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
         <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
-          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on && !cbSchedDates(b).length ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          ${cbSchedHTML(b)}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}</div>
       </button>`).join('')
       : `<div class="card empty" style="grid-column:1/-1"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
@@ -10444,9 +10748,10 @@ async function viewStudentHome() {
         <span class="info">
           <span class="t">${esc(b.title)}</span>
           <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+          ${cbSchedHTML(b, { cls: 'mini' })}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic mini" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
         </span>
-        ${b.read_on ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
+        ${b.read_on && !cbSchedDates(b).length ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
       </button>`).join('')}</div>`
       : `<div class="card empty"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
     bindBooks(grid);
@@ -10572,6 +10877,7 @@ async function openStudentBook(id) {
   const classBookHit = classBooks.find((x) => String(x.book_id || '') === String(b.id)
     || (!x.book_id && String(x.title || '') === String(b.title || '')));
   const classTopic = classBookHit ? String(classBookHit.writing_topic || '').trim() : '';
+  const classSched = classBookHit ? cbSchedHTML(classBookHit, { full: true }) : '';
 
   /* 이 책에 내가 남긴 질문·글 — 책 id가 같거나, 책 id 없이 제목만 같은 옛 글도 함께 봅니다. */
   const rows = mine
@@ -10619,6 +10925,10 @@ async function openStudentBook(id) {
     ${classTopic ? `<div class="card flat" style="margin-top:14px;background:#FFFAEF;border:1px solid var(--gold-2)">
       <div class="tiny muted">✍️ 선생님 글쓰기 주제</div>
       <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(classTopic)}</div>
+    </div>` : ''}
+    ${classSched ? `<div class="card flat cb-detail-sched">
+      <div class="tiny muted">📅 우리 반 수업 일정</div>
+      ${classSched}
     </div>` : ''}
     <hr>
     <div class="row wrap" style="gap:22px">
