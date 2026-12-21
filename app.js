@@ -46,6 +46,12 @@ const NON_STUDENT_NAMES = ['공통', TEACHER_WRITER];
 function isNonStudentName(n) {
   return NON_STUDENT_NAMES.indexOf(String(n || '').trim()) >= 0;
 }
+/* 선생님이 올린 연구질문(반 질문·글)인지 — 작성자가 '교사 질문'이고 종류가 질문인 글.
+   고여세 반에 올린 것은 고여세 아카이브의 '교사 연구질문'으로 함께 모입니다. */
+function isResearchQuestionWriting(w) {
+  return String((w && w.student_name) || '').trim() === TEACHER_WRITER
+    && String((w && w.kind) || '') === '질문';
+}
 
 /* 목록(단계) 순서 — 선생님이 '⇅ 목록 순서'에서 바꾼 순서(teachers.list_order).
    비어 있으면 예전처럼 새싹·나무·열매·우리고전·한국사·세계사·목록외도서 순서입니다. */
@@ -1713,6 +1719,7 @@ async function viewTeacherHome() {
     if (!box) return;
     if (tab === 'goyeose') {
       const tools = canSeeGoyeoseHistory() ? `<div class="row wrap" style="gap:8px;margin:0 0 12px">
+          <button type="button" class="btn sm primary" id="goy-new-rq">✍️ 연구질문 올리기</button>
           <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
           <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 질문 모아 보기</button>
           <button type="button" class="btn sm ghost" id="goy-student-q">🙋 시즌별 아이들 질문</button>
@@ -1729,6 +1736,20 @@ async function viewTeacherHome() {
       if (qBtn) qBtn.addEventListener('click', () => openGoyeoseQuestions({}));
       const sqBtn = $('#goy-student-q', box);
       if (sqBtn) sqBtn.addEventListener('click', () => openGoyeoseQuestions({ kind: '학생' }));
+      const nrqBtn = $('#goy-new-rq', box);
+      if (nrqBtn) nrqBtn.addEventListener('click', () => {
+        if (!goy.length) {
+          toast('고여세 반을 먼저 만들거나 고여세 그룹 반으로 지정하면 연구질문을 올릴 수 있어요.', 'err');
+          return;
+        }
+        openResearchQuestionForm({
+          classes: goy,
+          onSaved: (info) => {
+            if (info && info.cls && info.cls.is_goyeose) openGoyeoseQuestions({ kind: '교사' });
+            else render();
+          },
+        });
+      });
     } else {
       box.innerHTML = mine.length
         ? `<div class="grid c2">${mine.map(classCard).join('')}</div>`
@@ -3501,6 +3522,7 @@ function writingItemHTML(w, i, o) {
         <span class="wnum">${i + 1}</span>
         ${opts.showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
         ${kindBadgeHTML(w)}
+        ${isResearchQuestionWriting(w) ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
         ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
         ${w.round ? `<span>${esc(w.round)}</span>` : ''}
         ${opts.showDate ? (dateKeyOf(w) ? `<span>${fmtDate(dateKeyOf(w))}</span>` : '<span class="tiny muted">날짜 미상</span>') : ''}
@@ -3706,6 +3728,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   <span class="wnum">${i + 1}</span>
                   ${showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
                   ${kindBadgeHTML(w)}
+                  ${isResearchQuestionWriting(w) ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
                   ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
                   ${o.showClass && w.class_label ? `<span class="tag cls">${esc(w.class_label)}</span>` : ''}
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
@@ -6113,9 +6136,11 @@ async function openGoyeoseStudentHistory(opts) {
    ============================================================ */
 const GOY_QKINDS = [
   { key: '리딩존', icon: '🌿', label: '리딩존 질문', hint: '리딩존·연구자료 게시판에서 온 연구질문' },
-  { key: '교사', icon: '✍️', label: '교사질문', hint: '모임일지 본문·선생님이 낸 질문' },
+  { key: '교사', icon: '✍️', label: '교사 연구질문', hint: '선생님이 낸 연구질문 — 카페 모임일지·연구자료와 앱에서 올린 연구질문' },
   { key: '학생', icon: '🙋', label: '학생질문', hint: '아이들이 댓글로 낸 질문' },
 ];
+/* 카페 질문(goyeose_questions)의 분류를 바꿀 때 고를 수 있는 종류 — 앱에서 올린 질문은 작성자로 정해집니다 */
+const GOY_SETTABLE_KINDS = ['학생', '교사', '리딩존'];
 /* 질문 하나의 종류 — 서버(question_kind) → 예전 질문은 표시로 짐작 */
 function goyQKindOf(x) {
   const k = String((x && x.question_kind) || '').trim();
@@ -6130,11 +6155,264 @@ function goyQKindTag(x) {
   if (!m) return '';
   return `<span class="tag qkind ${k === '리딩존' ? 'research' : (k === '교사' ? 'navy' : 'green')}">${m.icon} ${esc(m.label)}</span>`;
 }
+/* 연구질문인지 — 카페 연구질문(is_research) + 고여세 반에 선생님이 올린 질문(app) */
+function goyIsResearch(x) {
+  if (!x) return false;
+  if (x.is_research) return true;
+  return x.source === 'app' && goyQKindOf(x) === '교사';
+}
+/* 쪽수 이름표 — '48' / '48쪽' / '48-50쪽' 모두 '쪽'을 한 번만 붙입니다 */
+function goyPageLabel(p) {
+  const t = String(p || '').trim();
+  if (!t) return '';
+  return /쪽$/.test(t) ? t : `${t}쪽`;
+}
+/* 질문을 남긴 사람 — 앱에서 선생님이 올린 질문은 '교사 질문' 대신 선생님 이름으로 보여 줍니다 */
+function goyAuthorHTML(x) {
+  const author = String((x && x.author_name) || '').trim();
+  if (!author) return '<b>이름 없음</b>';
+  if (x.source === 'app' && author === TEACHER_WRITER) {
+    const tn = String(x.teacher_name || '').trim();
+    return `<b class="gq-teacher">${esc(tn ? tn + ' 선생님' : '선생님')}</b>`;
+  }
+  if (goyQNameClickable(author)) {
+    return `<button type="button" class="gq-who" data-gq-stu="${esc(author)}" title="${esc(author)} 이력 보기"><b>${esc(author)}</b></button>`;
+  }
+  return `<b>${esc(author)}</b>`;
+}
 /* 이름이 사람 이름인지 — '리딩존'·'교사 질문' 같은 표시는 눌러도 이력이 없습니다 */
 function goyQNameClickable(name) {
   const n = String(name || '').trim();
   if (!n || isNonStudentName(n) || n === '리딩존' || n === '선생님') return false;
   return canSeeGoyeoseHistory();
+}
+
+/* ============================================================
+   ✍️ 교사 연구질문 올리기 · 고치기 (2026-12-21)
+   ------------------------------------------------------------
+   · 반 질문·글(writings)에 작성자 '교사 질문'으로 저장합니다.
+   · 고여세 반에 올리면 그 반의 질문이 되어 고여세 아카이브
+     (고여세 질문 모아 보기 — goyeose_question_board)에 '교사 연구질문'으로
+     함께 모여 다른 고여세 선생님들도 볼 수 있습니다.
+   · 고치기·지우기는 그 반 주인 선생님(올린 선생님)만 할 수 있어요.
+     · 새 글: student_submit (반 코드 + '교사 질문') — 명단에 이름을 더하지 않음
+     · 고치기: writing_update (반 코드 + '교사 질문') — 명단·학생 칸을 건드리지 않음
+     · 지우기: writing_delete (선생님 확인) — 반 주인만
+   opts: { mode:'edit', cls, writing, classes, fixed, onSaved }
+   ============================================================ */
+function openResearchQuestionForm(opts) {
+  const o = opts || {};
+  const isEdit = o.mode === 'edit';
+  const w = o.writing || null;
+  let classes = (o.classes || []).slice();
+  if (o.cls && !classes.some((c) => String(c.id) === String(o.cls.id))) classes = [o.cls].concat(classes);
+  let curCls = o.cls || (classes.length === 1 ? classes[0] : null);
+  let classBooks = [];
+
+  modal(`
+    <div class="spread wrap" style="gap:8px">
+      <h2 style="margin:0">✍️ 교사 연구질문 ${isEdit ? '수정' : '올리기'}</h2>
+      <button type="button" class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <p class="small muted" style="margin:4px 0 12px">${isEdit
+      ? '고친 연구질문은 이 반의 질문·글과 고여세 아카이브에 바로 반영돼요.'
+      : '읽은 책에서 함께 나눌 연구질문을 남겨요. <b>고여세 반</b>에 올리면 <b>고여세 아카이브</b>의 <b>교사 연구질문</b>에도 함께 저장되어 다른 고여세 선생님들도 볼 수 있어요.'}</p>
+    <form id="rq-form">
+      <label class="field" id="rq-class-field"><span>올리는 반</span>
+        ${(!o.fixed && !isEdit && classes.length > 1)
+          ? `<select id="rq-class"><option value="">반을 골라 주세요</option>${classes.map((c) => `<option value="${esc(c.id)}" ${curCls && String(c.id) === String(curCls.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
+          : `<div class="rq-classbox" id="rq-class">${curCls ? `<b>${esc(curCls.name)}</b>${curCls.is_goyeose ? ' <span class="tag green">🌿 고여세 아카이브에 저장</span>' : ''}` : '<span class="muted">고여세 반이 없어요</span>'}</div>`}
+      </label>
+      <div class="formline">
+        <label class="field"><span>책</span>
+          <select id="rq-book"><option value="">책을 골라 주세요</option></select>
+        </label>
+        <label class="field"><span>쪽수 <span class="tiny muted">(선택)</span></span>
+          <input id="rq-page" inputmode="numeric" placeholder="예: 48" value="${esc(w ? (w.page || '') : '')}">
+        </label>
+      </div>
+      <label class="field hide" id="rq-book-custom-field"><span>책 제목</span>
+        <input id="rq-book-custom" placeholder="책 제목을 직접 적어 주세요">
+      </label>
+      <div id="rq-bookinfo" class="tiny muted" style="margin:-8px 0 10px"></div>
+      <div class="field"><div class="field-head"><span>연구질문</span>
+        <button type="button" class="fs-open" id="rq-fs">⛶ 전체화면</button></div>
+        <textarea id="rq-content" style="min-height:150px" placeholder="예: p.48에서 주인공이 그렇게 말한 까닭은 무엇일까요?&#10;질문이 여러 개면 줄을 나누어 적어 주세요.">${esc(w ? (w.content || '') : '')}</textarea>
+        <div class="charcount" id="rq-cc"></div>
+      </div>
+      <label class="field"><span>날짜</span>
+        <input id="rq-date" type="date" value="${esc(w && w.session_date ? String(w.session_date).slice(0, 10) : todayISO())}">
+      </label>
+      <p class="tiny muted" id="rq-hint" style="margin:-6px 0 4px"></p>
+      <div class="row wrap" style="justify-content:space-between;margin-top:10px;gap:8px">
+        ${isEdit ? '<button type="button" class="btn sm ghost" id="rq-del" style="color:var(--rose)">삭제</button>' : '<span></span>'}
+        <div class="row">
+          <button type="button" class="btn ghost" data-close>취소</button>
+          <button type="submit" class="btn primary" id="rq-save">${isEdit ? '저장' : '올리기'}</button>
+        </div>
+      </div>
+    </form>`, {
+    sheetClass: 'sheet-goyeose',
+    onMount(wrap, close) {
+      const classSel = $('#rq-class', wrap);
+      const isClassSelect = !!(classSel && classSel.tagName === 'SELECT');
+      const bookSel = $('#rq-book', wrap);
+      const bookCustomField = $('#rq-book-custom-field', wrap);
+      const bookCustom = $('#rq-book-custom', wrap);
+      const bookInfo = $('#rq-bookinfo', wrap);
+      const hint = $('#rq-hint', wrap);
+      const ta = $('#rq-content', wrap);
+      const allowCustom = isEdit ? !(w && w.book_id) : true;
+
+      growTextarea(ta, 340);
+      bindCharCount(ta, $('#rq-cc', wrap));
+
+      const paintBookInfo = () => {
+        const v = bookSel.value;
+        if (v && v !== '__custom') {
+          const cb = classBooks.find((b) => String(b.book_id) === String(v));
+          if (cb) {
+            bookInfo.textContent = [cb.author, cb.publisher, cb.pages ? `${cb.pages}쪽` : ''].filter(Boolean).join(' · ');
+            return;
+          }
+        }
+        bookInfo.textContent = '';
+      };
+      const syncBook = () => {
+        const custom = bookSel.value === '__custom';
+        bookCustomField.classList.toggle('hide', !custom);
+        paintBookInfo();
+      };
+      const updateHint = () => {
+        if (!hint) return;
+        if (curCls && curCls.is_goyeose) {
+          hint.innerHTML = `🌿 <b>${esc(curCls.name)}</b> 반에 올라가고, <b>고여세 아카이브</b>의 <b>교사 연구질문</b>에도 함께 저장돼요${curCls.goyeose_season ? ` (${esc(curCls.goyeose_season)})` : ''}.`;
+        } else if (curCls) {
+          hint.innerHTML = `이 연구질문은 <b>${esc(curCls.name)}</b> 반에만 보여요. 다른 선생님에게는 보이지 않아요.`;
+        } else {
+          hint.textContent = '';
+        }
+      };
+      const fillBooks = async (forCls, prefill) => {
+        classBooks = [];
+        bookSel.innerHTML = '<option value="">책을 골라 주세요</option>';
+        if (forCls) {
+          try { classBooks = await rpc('class_books_list', targs({ p_class_id: forCls.id })) || []; }
+          catch (e) { classBooks = []; }
+        }
+        const seen = new Set();
+        const list = classBooks.filter((b) => {
+          if (!b || !b.book_id || seen.has(String(b.book_id))) return false;
+          seen.add(String(b.book_id)); return true;
+        });
+        const items = list.map((b) => `<option value="${esc(b.book_id)}">${esc(b.title)}${b.read_on ? ` · ${fmtDate(String(b.read_on).slice(0, 10))}` : ''}</option>`);
+        if (prefill && prefill.bookId && !seen.has(String(prefill.bookId))) {
+          items.unshift(`<option value="${esc(prefill.bookId)}">${esc(prefill.title || '지금 책')}</option>`);
+          seen.add(String(prefill.bookId));
+        }
+        if (allowCustom) items.push('<option value="__custom">✏️ 목록에 없는 책 — 직접 적기</option>');
+        bookSel.innerHTML = `<option value="">책을 골라 주세요</option>${items.join('')}`;
+        if (prefill) {
+          if (prefill.bookId && seen.has(String(prefill.bookId))) bookSel.value = String(prefill.bookId);
+          else if (prefill.title && allowCustom) { bookSel.value = '__custom'; bookCustom.value = prefill.title; }
+        }
+        syncBook();
+      };
+
+      if (isClassSelect) {
+        classSel.addEventListener('change', async () => {
+          curCls = classes.find((c) => String(c.id) === classSel.value) || null;
+          updateHint();
+          await fillBooks(curCls, null);
+        });
+      }
+      bookSel.addEventListener('change', syncBook);
+      $('#rq-fs', wrap).addEventListener('click', () => {
+        const pv = bookSel.value;
+        const bt = pv === '__custom' ? bookCustom.value.trim()
+          : ((classBooks.find((b) => String(b.book_id) === String(pv)) || {}).title || '');
+        openFullscreenWriter(ta, {
+          title: '✍️ 교사 연구질문',
+          sub: [bt ? `《${bt}》` : '', curCls ? curCls.name : ''].filter(Boolean).join(' · '),
+        });
+      });
+
+      updateHint();
+      fillBooks(curCls, isEdit ? { bookId: w.book_id, title: w.book_title } : null).then(() => {
+        if (isEdit && w && w.page) $('#rq-page', wrap).value = w.page;
+      });
+
+      $('#rq-form', wrap).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (isClassSelect) {
+          curCls = classes.find((c) => String(c.id) === classSel.value) || null;
+          if (!curCls) { toast('올리는 반을 골라 주세요.', 'err'); classSel.focus(); return; }
+        }
+        if (!curCls) { toast('올리는 반이 없어요.', 'err'); return; }
+        const bv = bookSel.value;
+        const custom = bv === '__custom';
+        const bookTitle = custom ? bookCustom.value.trim() : '';
+        const bookId = (!custom && bv) ? bv : null;
+        if (!bookId && !bookTitle) { toast('책을 골라 주세요.', 'err'); (custom ? bookCustom : bookSel).focus(); return; }
+        const content = ta.value.trim();
+        if (!content) { toast('연구질문을 적어 주세요.', 'err'); ta.focus(); return; }
+        let joinCode = curCls.join_code || '';
+        if (!joinCode) {
+          try {
+            const fresh = await rpc('class_list', targs()) || [];
+            const hit = fresh.find((c) => String(c.id) === String(curCls.id));
+            if (hit && hit.join_code) joinCode = hit.join_code;
+          } catch (e2) { /* 아래에서 안내 */ }
+        }
+        if (!joinCode) { toast('반 정보를 찾을 수 없어요. 화면을 새로고쳐 다시 시도해 주세요.', 'err'); return; }
+        const rawPage = $('#rq-page', wrap).value.trim();
+        const page = /^\d+$/.test(rawPage) ? `${rawPage}쪽` : rawPage;
+        const date = $('#rq-date', wrap).value || todayISO();
+        const pickedTitle = bookId
+          ? ((classBooks.find((b) => String(b.book_id) === String(bookId)) || {}).title
+            || (isEdit && w && String(w.book_id) === String(bookId) ? (w.book_title || '') : ''))
+          : bookTitle;
+        const btn = $('#rq-save', wrap);
+        busy(btn, true);
+        try {
+          if (isEdit) {
+            await rpc('writing_update', {
+              p_code: joinCode, p_name: TEACHER_WRITER, p_writing_id: w.id,
+              p_kind: '질문', p_content: content, p_round: w.round || '', p_page: page,
+              p_session_date: date, p_book_id: bookId, p_book_title: custom ? bookTitle : '', p_topic: '',
+            }, 20000);
+            close();
+            toast('연구질문을 고쳤어요');
+            if (o.onSaved) o.onSaved({
+              id: w.id, kind: '질문', student_name: TEACHER_WRITER, book_id: bookId,
+              book_title: pickedTitle, page: page, content: content, session_date: date,
+            });
+          } else {
+            await rpc('student_submit', {
+              p_code: joinCode, p_name: TEACHER_WRITER, p_book_id: bookId, p_kind: '질문',
+              p_content: content, p_round: '', p_page: page, p_session_date: date,
+              p_book_title: custom ? bookTitle : '', p_topic: '',
+            }, 20000);
+            close();
+            toast(curCls.is_goyeose ? '연구질문을 올렸어요 · 🌿 고여세 아카이브에 함께 저장됐어요' : '연구질문을 올렸어요');
+            if (o.onSaved) o.onSaved({ cls: curCls, bookId: bookId, bookTitle: pickedTitle });
+          }
+        } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+      });
+
+      const delBtn = $('#rq-del', wrap);
+      if (delBtn) delBtn.addEventListener('click', async () => {
+        if (!confirm('이 연구질문을 지울까요? 되돌릴 수 없어요.')) return;
+        busy(delBtn, true);
+        try {
+          await rpc('writing_delete', targs({ p_writing_id: w.id }));
+          close();
+          toast('연구질문을 지웠어요');
+          if (o.onSaved) o.onSaved({ deleted: true, id: w.id });
+        } catch (err) { toast(err.message, 'err'); busy(delBtn, false); }
+      });
+    },
+  });
 }
 
 async function openGoyeoseQuestions(opts) {
@@ -6148,21 +6426,30 @@ async function openGoyeoseQuestions(opts) {
   let kinds = [];
   let lastSync = '';
   let bookOnly = !!book;
+  let viewMode = 'season';
+  let myClasses = [];
 
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
       <h2 style="margin:0">📚 고여세 질문 모아 보기</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
-    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별</b>로 모았어요. <b>리딩존 질문 · 교사질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 갑니다${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
+    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별·책별</b>로 모았어요. <b>리딩존 질문 · 교사 연구질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 갑니다. 선생님이 올린 연구질문은 <b>교사 연구질문</b>으로 함께 모여요${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
     <div class="searchbox" style="margin-bottom:8px"><input id="gq-q" placeholder="책 제목·작성자·질문 내용으로 찾기"></div>
     <div class="row wrap" style="gap:6px;margin-bottom:8px">
       <div class="chips" id="gq-kinds" style="margin:0"></div>
     </div>
-    <div class="chips" id="gq-seasons" style="margin-bottom:8px"></div>
+    <div class="row wrap" style="gap:6px;margin-bottom:8px;align-items:center">
+      <div class="chips" id="gq-view" style="margin:0">
+        <button type="button" class="chip on" data-gv="season">🗂 시즌별</button>
+        <button type="button" class="chip" data-gv="book">📚 책별</button>
+      </div>
+      <div class="chips" id="gq-seasons" style="margin:0"></div>
+    </div>
     <div class="row wrap" style="margin-bottom:10px;gap:6px;align-items:center">
       <div class="searchbox" style="flex:1 1 170px;min-width:140px"><input id="gq-stu" placeholder="🙋 아이 이름으로 찾기"></div>
       <button type="button" class="btn sm ghost" id="gq-stu-go">아이 이력</button>
+      <button type="button" class="btn sm primary" id="gq-new">✍️ 연구질문 올리기</button>
       ${isListAdmin() ? '<button type="button" class="btn sm ghost" id="gq-add">＋ 질문 넣기</button>' : ''}
       <span class="tiny muted" id="gq-sync" style="margin-left:auto"></span>
     </div>
@@ -6197,6 +6484,48 @@ async function openGoyeoseQuestions(opts) {
         }));
       };
 
+      const itemHTML = (x, inBookView) => {
+        const mineCls = x.class_id && myClasses.some((c) => String(c.id) === String(x.class_id));
+        const isTeacherQ = String(x.author_name || '').trim() === TEACHER_WRITER;
+        const canEditHere = x.source === 'app' && isTeacherQ && mineCls;
+        const foot = x.source === 'app'
+          ? `<div class="gq-foot">
+              <span class="tiny muted">${canEditHere ? '내가 올린 연구질문' : '분류는 작성자로 정해져요'}</span>
+              ${canEditHere
+                ? `<button type="button" class="btn sm ghost" data-gq-edit="${esc(x.id)}">✏️ 수정</button>
+                   <button type="button" class="btn sm ghost" data-gq-del="${esc(x.id)}" style="color:var(--rose)">삭제</button>`
+                : ''}
+            </div>`
+          : `<div class="gq-foot">
+              <span class="tiny muted">분류</span>
+              <div class="gq-kindbar" role="group" aria-label="질문 분류 바꾸기">
+                ${GOY_QKINDS.filter((z) => GOY_SETTABLE_KINDS.indexOf(z.key) >= 0)
+                  .slice().sort((a, b) => (a.key === '학생' ? -1 : b.key === '학생' ? 1 : a.key === '교사' ? -1 : 1))
+                  .map((z) => `<button type="button" class="gq-kchip${goyQKindOf(x) === z.key ? ' on' : ''}" data-gq-kind="${z.key}" data-gq-id="${esc(x.id)}" title="${esc(z.hint)}">${z.icon} ${z.key}</button>`).join('')}
+              </div>
+              ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
+                ? `<button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}" data-gq-src="${esc(x.source)}">＋ 이 반에 담기</button>`
+                : ''}
+            </div>`;
+        return `
+          <div class="gq-q">
+            <div class="gq-meta">
+              ${goyQKindTag(x)}
+              ${x.page ? `<span class="tag">📄 ${esc(goyPageLabel(x.page))}</span>` : ''}
+              ${goyIsResearch(x) && goyQKindOf(x) !== '리딩존' ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
+              ${goyAuthorHTML(x)}
+              ${x.book_title
+                ? (inBookView ? '' : `<button type="button" class="gq-book" data-gq-book="${esc(x.book_title)}" title="이 책 질문만 보기">📖 ${esc(x.book_title)}</button>`)
+                : '<span class="muted">책 미지정</span>'}
+              ${x.session_date ? `<span>${fmtDate(x.session_date)}</span>` : ''}
+              ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.source === 'manual' ? '<span class="tag">직접 넣음</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : ''))}
+              ${viewMode === 'book' && x.season ? `<span class="tag green">${esc(seasonLabel(x.season))}</span>` : ''}
+            </div>
+            <div class="gq-text">${nl2br(x.content || '')}</div>
+            ${foot}
+          </div>`;
+      };
+
       const draw = () => {
         const nq = String(q || '').replace(/\s+/g, '').toLowerCase();
         const list = items.filter((x) => {
@@ -6204,70 +6533,77 @@ async function openGoyeoseQuestions(opts) {
           if (kind && goyQKindOf(x) !== kind) return false;
           if (bookOnly && goyNormTitle(x.book_title) !== goyNormTitle(book)) return false;
           if (!nq) return true;
-          return [x.content, x.book_title, x.author_name].some((v) => matchTerm(v, nq));
+          return [x.content, x.book_title, x.author_name, x.teacher_name].some((v) => matchTerm(v, nq));
         });
+        $$('#gq-view [data-gv]', wrap).forEach((b) => b.classList.toggle('on', b.dataset.gv === viewMode));
         if (!list.length) {
           body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${items.length
             ? '찾는 질문이 없어요. 다른 시즌·종류나 다른 말로 찾아보세요.'
-            : '아직 고여세 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 질문을 남기거나, 카페 질문을 옮기면 여기에 시즌별로 모입니다.</span>'}</div>`;
+            : '아직 고여세 질문이 없어요.<br><span class="small muted">고여세 반의 [질문·글]에서 질문을 남기거나 ✍️ 연구질문 올리기로 선생님 연구질문을 올리면 여기에 시즌별로 모입니다.</span>'}</div>`;
           return;
         }
         const bySeason = {};
         list.forEach((x) => { const k = x.season || ''; (bySeason[k] = bySeason[k] || []).push(x); });
-        const keys = Object.keys(bySeason).sort((a, b) => {
+        const seasonKeys = Object.keys(bySeason).sort((a, b) => {
           const sa = (seasons.find((s) => s.season === a) || {}).seq || 0;
           const sb = (seasons.find((s) => s.season === b) || {}).seq || 0;
           return sb - sa || String(a).localeCompare(String(b), 'ko');
         });
         const kindCount = (arr, k) => arr.filter((x) => goyQKindOf(x) === k).length;
+        const seasonCount = new Set(list.map((x) => x.season || '')).size;
         const bookInfo = bookOnly
           ? `<div class="card flat gq-bookbar">
               <div class="spread wrap" style="gap:8px;align-items:center">
                 <div style="min-width:0"><span class="tiny muted">책으로 보고 있어요</span>
                   <div class="gq-bookbar-t">📖 ${esc(book || '책 제목 없음')}</div>
-                  <div class="tiny muted">질문 ${list.length}개 · 시즌 ${keys.length}개 · 🌿 ${kindCount(list, '리딩존')} · ✍️ ${kindCount(list, '교사')} · 🙋 ${kindCount(list, '학생')}</div>
+                  <div class="tiny muted">질문 ${list.length}개 · 시즌 ${seasonCount}개 · 🌿 ${kindCount(list, '리딩존')} · ✍️ ${kindCount(list, '교사')} · 🙋 ${kindCount(list, '학생')}</div>
                 </div>
                 <button type="button" class="btn sm ghost" id="gq-book-off">책 거르기 해제</button>
               </div>
             </div>` : '';
-        body.innerHTML = `
-          ${bookInfo}
-          <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개 · 시즌 ${keys.length}개 · 🌿 리딩존 ${kindCount(list, '리딩존')} · ✍️ 교사 ${kindCount(list, '교사')} · 🙋 학생 ${kindCount(list, '학생')}</p>
-          ${keys.map((k) => `
+
+        let groupsHtml = '';
+        if (viewMode === 'book') {
+          const byBook = {};
+          const titleOf = {};
+          list.forEach((x) => {
+            const k = goyNormTitle(x.book_title) || '__none';
+            if (!byBook[k]) { byBook[k] = []; titleOf[k] = String(x.book_title || '').trim(); }
+            byBook[k].push(x);
+          });
+          const bookKeys = Object.keys(byBook).sort((a, b) => {
+            const la = byBook[a].reduce((m, x) => { const d = String(x.session_date || x.created_at || '').slice(0, 10); return d > m ? d : m; }, '');
+            const lb = byBook[b].reduce((m, x) => { const d = String(x.session_date || x.created_at || '').slice(0, 10); return d > m ? d : m; }, '');
+            if (la !== lb) return lb.localeCompare(la);
+            return String(titleOf[a] || '책 미지정').localeCompare(String(titleOf[b] || '책 미지정'), 'ko');
+          });
+          groupsHtml = bookKeys.map((k) => {
+            const arr = byBook[k];
+            const sc = new Set(arr.map((x) => x.season || '')).size;
+            return `
+            <div class="gq-season">
+              <h3 class="gq-season-h">📖 ${esc(titleOf[k] || '책 미지정')} <span class="tiny muted">${arr.length}개${sc ? ` · 시즌 ${sc}개` : ''}</span>
+                <span class="tiny muted">· 🌿 ${kindCount(arr, '리딩존')} · ✍️ ${kindCount(arr, '교사')} · 🙋 ${kindCount(arr, '학생')}</span>
+              </h3>
+              <div class="stack gq-list">${arr.map((x) => itemHTML(x, true)).join('')}</div>
+            </div>`;
+          }).join('');
+        } else {
+          groupsHtml = seasonKeys.map((k) => `
             <div class="gq-season">
               <h3 class="gq-season-h">${k ? esc(seasonLabel(k)) : '시즌 미지정'} <span class="tiny muted">${bySeason[k].length}개</span>
                 ${bySeason[k].filter((x) => x.book_title).length ? `<span class="tiny muted">· 책 ${new Set(bySeason[k].map((x) => goyNormTitle(x.book_title)).filter(Boolean)).size}권</span>` : ''}
               </h3>
-              <div class="stack gq-list">${bySeason[k].map((x) => `
-                <div class="gq-q">
-                  <div class="gq-meta">
-                    ${goyQKindTag(x)}
-                    ${x.page ? `<span class="tag">📄 ${esc(x.page)}쪽</span>` : ''}
-                    ${x.is_research && goyQKindOf(x) !== '리딩존' ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
-                    ${goyQNameClickable(x.author_name)
-                      ? `<button type="button" class="gq-who" data-gq-stu="${esc(x.author_name)}" title="${esc(x.author_name)} 이력 보기"><b>${esc(x.author_name)}</b></button>`
-                      : `<b>${esc(x.author_name || '이름 없음')}</b>`}
-                    ${x.book_title
-                      ? `<button type="button" class="gq-book" data-gq-book="${esc(x.book_title)}" title="이 책 질문만 보기">📖 ${esc(x.book_title)}</button>`
-                      : '<span class="muted">책 미지정</span>'}
-                    ${x.session_date ? `<span>${fmtDate(x.session_date)}</span>` : ''}
-                    ${x.source === 'cafe' ? '<span class="tag">카페</span>' : (x.source === 'manual' ? '<span class="tag">직접 넣음</span>' : (x.class_name ? `<span class="tag navy">${esc(x.class_name)}</span>` : ''))}
-                  </div>
-                  <div class="gq-text">${nl2br(x.content || '')}</div>
-                  ${(x.source === 'app'
-                    ? `<div class="gq-foot"><span class="tiny muted">분류는 작성자로 정해져요</span></div>`
-                    : `<div class="gq-foot">
-                        <span class="tiny muted">분류</span>
-                        <div class="gq-kindbar" role="group" aria-label="질문 분류 바꾸기">
-                          ${GOY_QKINDS.slice().sort((a, b) => (a.key === '학생' ? -1 : b.key === '학생' ? 1 : a.key === '교사' ? -1 : 1))
-                            .map((z) => `<button type="button" class="gq-kchip${goyQKindOf(x) === z.key ? ' on' : ''}" data-gq-kind="${z.key}" data-gq-id="${esc(x.id)}" title="${esc(z.hint)}">${z.icon} ${z.key}</button>`).join('')}
-                        </div>
-                        ${o.classId && !(x.source === 'app' && String(x.class_id) === String(o.classId))
-                          ? `<button type="button" class="btn sm ghost" data-gq-copy="${esc(x.id)}" data-gq-src="${esc(x.source)}">＋ 이 반에 담기</button>`
-                          : ''}
-                      </div>`)}
-                </div>`).join('')}</div>
-            </div>`).join('')}`;
+              <div class="stack gq-list">${bySeason[k].map((x) => itemHTML(x, false)).join('')}</div>
+            </div>`).join('');
+        }
+
+        body.innerHTML = `
+          ${bookInfo}
+          <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개 · ${viewMode === 'book'
+            ? `책 ${new Set(list.map((x) => goyNormTitle(x.book_title) || '__none')).size}권`
+            : `시즌 ${seasonKeys.length}개`} · 🌿 리딩존 ${kindCount(list, '리딩존')} · ✍️ 교사 ${kindCount(list, '교사')} · 🙋 학생 ${kindCount(list, '학생')}</p>
+          ${groupsHtml}`;
 
         const off = $('#gq-book-off', body);
         if (off) off.addEventListener('click', () => { bookOnly = false; book = ''; draw(); });
@@ -6315,19 +6651,53 @@ async function openGoyeoseQuestions(opts) {
           } catch (e) { toast(e.message, 'err'); }
           busy(btn, false);
         }));
+
+        /* 내가 고여세 반에 올린 연구질문만 — 그 자리에서 고치거나 지웁니다 */
+        $$('[data-gq-edit]', body).forEach((btn) => btn.addEventListener('click', async () => {
+          const it = items.find((x) => String(x.id) === String(btn.dataset.gqEdit));
+          if (!it) return;
+          const cls = myClasses.find((c) => String(c.id) === String(it.class_id));
+          if (!cls) { toast('이 반의 선생님만 고칠 수 있어요.', 'err'); return; }
+          busy(btn, true);
+          try {
+            const rows = await rpc('class_writings', targs({ p_class_id: cls.id }));
+            const row = (rows || []).find((w) => String(w.id) === String(it.id));
+            if (!row) throw new Error('질문을 찾을 수 없어요.');
+            busy(btn, false);
+            openResearchQuestionForm({
+              mode: 'edit', cls: cls, writing: row,
+              onSaved: () => {
+                load();
+                try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 아래 화면 갱신 */ }
+              },
+            });
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+        }));
+        $$('[data-gq-del]', body).forEach((btn) => btn.addEventListener('click', async () => {
+          if (!confirm('이 연구질문을 지울까요? 되돌릴 수 없어요.')) return;
+          busy(btn, true);
+          try {
+            await rpc('writing_delete', targs({ p_writing_id: btn.dataset.gqDel }));
+            toast('연구질문을 지웠어요');
+            load();
+            try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 아래 화면 갱신 */ }
+          } catch (e) { toast(e.message, 'err'); busy(btn, false); }
+        }));
       };
 
       const load = async () => {
         body.innerHTML = '<div class="empty">불러오는 중…</div>';
         try {
-          const [res, ss] = await Promise.all([
+          const [res, ss, clsList] = await Promise.all([
             rpc('goyeose_question_board', targs(), 40000),
             goySeasons(),
+            rpc('class_list', targs()).catch(() => store.classes || []),
           ]);
           items = (res && res.items) || [];
           seasons = (res && res.seasons) || ss || [];
           kinds = (res && res.kinds) || [];
           lastSync = (res && res.status && res.status.last_sync) || '';
+          myClasses = Array.isArray(clsList) ? clsList : (store.classes || []);
         } catch (e) {
           body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
           return;
@@ -6347,6 +6717,31 @@ async function openGoyeoseQuestions(opts) {
       };
       $('#gq-stu-go', wrap).addEventListener('click', stuGo);
       $('#gq-stu', wrap).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stuGo(); } });
+      $$('#gq-view [data-gv]', wrap).forEach((b) => b.addEventListener('click', () => {
+        viewMode = b.dataset.gv === 'book' ? 'book' : 'season';
+        draw();
+      }));
+      const newBtn = $('#gq-new', wrap);
+      if (newBtn) newBtn.addEventListener('click', async () => {
+        let clsList = myClasses;
+        if (!clsList.length) {
+          try { clsList = await rpc('class_list', targs()) || []; } catch (e) { clsList = store.classes || []; }
+          myClasses = clsList;
+        }
+        const goyCls = (clsList || []).filter((c) => c && c.is_goyeose);
+        if (!goyCls.length) {
+          toast('고여세 반을 먼저 만들면 연구질문을 올릴 수 있어요. (반 정보 수정 → 고여세 그룹 반으로 지정)', 'err');
+          return;
+        }
+        const preset = goyCls.find((c) => String(c.id) === String(o.classId)) || (goyCls.length === 1 ? goyCls[0] : null);
+        openResearchQuestionForm({
+          classes: goyCls, cls: preset,
+          onSaved: () => {
+            load();
+            try { if (o.onCopied) o.onCopied(); } catch (e2) { /* 아래 화면 갱신 */ }
+          },
+        });
+      });
       const addBtn = $('#gq-add', wrap);
       if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load, season));
       load();
@@ -6407,6 +6802,15 @@ async function classWritings(body, cls, query) {
 
   body.innerHTML = `
     <div class="card tight" style="margin-bottom:14px">
+      <div class="rq-cta">
+        <div class="rq-cta-t">
+          <b>✍️ 교사 연구질문</b>
+          <span class="tiny muted">${cls.is_goyeose
+            ? '올리면 🌿 고여세 아카이브의 <b>교사 연구질문</b>에도 함께 저장돼요.'
+            : '이 반에만 보여요. 다른 선생님에게는 보이지 않아요.'}</span>
+        </div>
+        <button type="button" class="btn sm primary" id="f-new-rq">✍️ 연구질문 올리기</button>
+      </div>
       <div class="row wrap">
         <div class="searchbox" style="flex:2"><input id="f-q" placeholder="내용·책 제목으로 찾기"></div>
         <select id="f-student" style="flex:1;min-width:130px">
@@ -6762,7 +7166,27 @@ async function classWritings(body, cls, query) {
       draw();
     }));
     $$('[data-comment]', root).forEach((btn) => btn.addEventListener('click', () => commentFor(btn.dataset.comment)));
-    $$('[data-wedit]', root).forEach((btn) => btn.addEventListener('click', () => editFor(btn.dataset.wedit)));
+    $$('[data-wedit]', root).forEach((btn) => btn.addEventListener('click', () => {
+      const w = writings.find((x) => String(x.id) === String(btn.dataset.wedit));
+      /* 선생님이 올린 연구질문은 전용 창으로 — 고여세 반이면 아카이브와 같은 내용으로 고쳐집니다 */
+      if (w && isResearchQuestionWriting(w)) {
+        openResearchQuestionForm({
+          mode: 'edit', cls: cls, writing: w, fixed: true,
+          onSaved: (info) => {
+            if (!info) { render(); return; }
+            if (info.deleted) {
+              const i = writings.findIndex((x) => String(x.id) === String(w.id));
+              if (i >= 0) writings.splice(i, 1);
+            } else {
+              Object.assign(w, info);
+            }
+            draw();
+          },
+        });
+        return;
+      }
+      editFor(btn.dataset.wedit);
+    }));
     $$('[data-vhist]', root).forEach((btn) => btn.addEventListener('click', () => versionsFor(btn.dataset.vhist)));
     $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
@@ -6900,6 +7324,17 @@ async function classWritings(body, cls, query) {
   $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
   const goyBtn = $('#f-goyeose', body);
   if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, book: filterState.book || '', onCopied: () => render() }));
+  const newRqBtn = $('#f-new-rq', body);
+  if (newRqBtn) newRqBtn.addEventListener('click', () => openResearchQuestionForm({
+    cls: cls, fixed: true,
+    onSaved: (info) => {
+      store.classes = null;
+      const hp = new URLSearchParams();
+      hp.set('tab', 'writings'); hp.set('group', 'date');
+      const target = `#/teacher/class/${cls.id}?${hp.toString()}`;
+      if (location.hash === target) render(); else location.hash = target;
+    },
+  }));
   draw();
 
   /* 🔔 알림의 '바로 보기'로 들어오면 그 글을 화면 가운데로 끌어와 잠깐 빛나게 합니다. */

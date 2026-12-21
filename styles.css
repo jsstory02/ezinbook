@@ -1504,3 +1504,25 @@ body.fsw-lock{overflow:hidden}
   .rb-row.has-acts .rb-main{flex:1 1 0}
   .rb-row.has-acts .cb-acts{flex:1 1 100%;justify-content:flex-end;margin-top:2px}
 }
+
+/* ---------- ✍️ 교사 연구질문 올리기 · 고치기 (2026-12-21) ---------- */
+.rq-cta{
+  display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap;
+  padding:10px 12px; margin-bottom:10px; border:1px solid #E7DFC8; border-radius:14px; background:#FAF7EE
+}
+.rq-cta-t{flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:1px; line-height:1.45}
+.rq-cta-t b{font-family:'Jua',sans-serif; font-weight:400; font-size:15.5px; color:var(--navy)}
+.rq-cta .btn{flex:none; margin-left:auto}
+.rq-classbox{
+  padding:9px 11px; border:1px solid var(--line); border-radius:11px; background:var(--ivory-2);
+  font-size:14.5px; line-height:1.55; overflow-wrap:anywhere
+}
+.rq-classbox b{color:var(--navy)}
+#rq-bookinfo:empty{display:none}
+.gq-teacher{color:var(--navy)}
+/* 질문 항목의 이름표 — 쪽수 범위가 긴 카페 질문도 폰 폭 안에서 줄바꿈되게 */
+.gq-meta .tag{max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left}
+@media (max-width:430px){
+  .rq-cta{padding:9px 10px}
+  .rq-cta-t b{font-size:14.5px}
+}
