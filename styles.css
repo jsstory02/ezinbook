@@ -1390,9 +1390,9 @@ body.fsw-lock{overflow:hidden}
   .pub-body{font-size:15.5px}
 }
 
-/* ---------- 🎴 회차 기본 자료 (2026-12-17) ----------
+/* ---------- 🗂️ 회차 기본 자료 (2026-12-17) ----------
    회차 공지에 들어가는 명심보감·논어 카드, 회차 도서안내, 모임일정·도서목록 PDF.
-   선생님은 공지 쓰기·수정에서 체크로 넣고 빼며, 반 화면 '🎴 회차 자료'에서 따로 봅니다. */
+   선생님은 공지 쓰기·수정에서 체크로 넣고 빼며, 반 화면 '🗂️ 회차 자료'에서 따로 봅니다. */
 .notice-mats{
   margin-top:10px; padding:10px 12px; border-radius:12px;
   background:#F7F4EA; border:1px dashed var(--gold-2);

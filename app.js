@@ -1669,7 +1669,7 @@ async function viewTeacherHome() {
         <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? (c.goyeose_season ? `🌿 ${esc(c.goyeose_season)}` : '🌿 고여세') : esc(c.schedule || '일정 미정')}</span>
       </div>
       ${c.is_goyeose && (c.schedule || '').trim() ? `<p class="tiny muted" style="margin:-2px 0 4px">🕒 ${esc(c.schedule)}</p>` : ''}
-      ${c.is_goyeose ? `<p class="tiny muted" style="margin:-2px 0 4px">${classStage(c) ? `🎴 ${esc(classStage(c))} 회차 자료 연결됨` : '🎴 단계를 고르면 회차 자료가 자동으로 붙어요 (반 정보 수정)'}</p>` : ''}
+      ${c.is_goyeose ? `<p class="tiny muted" style="margin:-2px 0 4px">${classStage(c) ? `🗂️ ${esc(classStage(c))} 회차 자료 연결됨` : '🗂️ 단계를 고르면 회차 자료가 자동으로 붙어요 (반 정보 수정)'}</p>` : ''}
       ${(c.description || '').trim() ? `<p class="small muted class-desc">${esc(c.description)}</p>` : ''}
       <div class="row wrap" style="gap:8px">
         <span class="codechip">${esc(c.join_code)}<button class="btn sm ghost" data-copy="${esc(c.join_code)}" title="반 코드 복사">복사</button></span>
@@ -2381,7 +2381,7 @@ const GOY9_STAGE_BOOKS = {
 const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 /* ============================================================
-   🎴 회차 기본 자료 (2026-12-17 지영님 요청)
+   🗂️ 회차 기본 자료 (2026-12-17 지영님 요청)
    ------------------------------------------------------------
    네이버 카페 「고전으로 여는 세상」 전체공개 글에서 모아 둔
    · 단계별 명심보감(새싹·나무)·논어(열매) 카드 — 1장이 1회차
@@ -2391,8 +2391,8 @@ const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
    실제 파일은 /cafe/ 아래에 있습니다.
 
    고여세 반이면 회차 공지에 이 자료가 **기본값으로 들어가고**,
-   선생님은 공지 쓰기·수정의 `🎴 회차 기본 자료` 칸에서 체크를 풀어
-   빼거나, 반 화면의 `🎴 회차 자료`에서 1~12회차를 따로 볼 수 있어요.
+   선생님은 공지 쓰기·수정의 `🗂️ 회차 기본 자료` 칸에서 체크를 풀어
+   빼거나, 반 화면의 `🗂️ 회차 자료`에서 1~12회차를 따로 볼 수 있어요.
    ============================================================ */
 const GOY_MAT_PREFIX = '/cafe/';
 function goyMatURL(rel) {
@@ -2769,7 +2769,7 @@ function goyRoundNoticeBody(stage, r) {
   const imgs = [];
   if (mats && mats.card) {
     imgs.push(mats.card.url);
-    lines.push('', `🎴 오늘 함께 볼 ${goyMatCardName(stage) || '명심보감·논어'} 카드`);
+    lines.push('', `🗂️ 오늘 함께 볼 ${goyMatCardName(stage) || '명심보감·논어'} 카드`);
   }
   if (mats && mats.book) {
     imgs.push(mats.book.url);
@@ -3184,14 +3184,14 @@ async function openClassEdit(cls) {
         <select id="ce-season" class="goy-season-select"></select>
         <span class="tiny muted">이 반의 질문이 어느 시즌으로 묶일지 정합니다.</span>
       </label>
-      <label class="field" style="margin:8px 0 0"><span>🎴 고여세 반 단계</span>
+      <label class="field" style="margin:8px 0 0"><span>🗂️ 고여세 반 단계</span>
         <select id="ce-gstage"><option value="">단계 선택 안 함</option>${
           GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
             g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select>
-        <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·회차 도서안내·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🎴 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
+        <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·회차 도서안내·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🗂️ 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
       </label>
       <div class="row wrap" style="margin:8px 0 0;gap:6px">
-        <button type="button" class="btn sm gold" id="ce-seed-mats">🎴 12회차 공지·자료 다시 채우기</button>
+        <button type="button" class="btn sm gold" id="ce-seed-mats">🗂️ 12회차 공지·자료 다시 채우기</button>
         <span class="tiny muted" id="ce-seed-note">이미 있는 회차 공지는 건드리지 않고, 비어 있는 회차만 채웁니다.</span>
       </div>
     </div>
@@ -3211,7 +3211,7 @@ async function openClassEdit(cls) {
       const seedBtn = $('#ce-seed-mats', wrap);
       if (seedBtn) seedBtn.addEventListener('click', async () => {
         const st = stageSel ? stageSel.value : '';
-        if (!st) { toast('먼저 🎴 고여세 반 단계를 골라 주세요.', 'err'); return; }
+        if (!st) { toast('먼저 🗂️ 고여세 반 단계를 골라 주세요.', 'err'); return; }
         if (!confirm(`${st} 반의 1~12회차 공지를 다시 채울까요?\n\n이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.`)) return;
         const note = $('#ce-seed-note', wrap);
         busy(seedBtn, true);
@@ -3793,7 +3793,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
    사진 줄이 없는 예전 공지는 본문이 그대로 보입니다.
    ============================================================ */
 const NOTICE_IMG_LINE = /^!\[notice-img\]\((https?:\/\/[^\s)]+)\)$/;
-/* 🎴 회차 기본 자료(PDF 등) — 본문 끝에 한 줄로 담고 화면에서는 숨깁니다 */
+/* 🗂️ 회차 기본 자료(PDF 등) — 본문 끝에 한 줄로 담고 화면에서는 숨깁니다 */
 const NOTICE_MAT_LINE = /^\[\[자료\]\](.+)$/;
 
 function parseNoticeBody(body) {
@@ -3825,7 +3825,7 @@ function composeNoticeBody(text, images, mat) {
     .filter((s) => !!s)
     .join('\n');
 }
-/* 🎴 회차 기본 자료 — PDF 내려받기 단추 (사진은 공지 사진 갤러리에 함께 보입니다) */
+/* 🗂️ 회차 기본 자료 — PDF 내려받기 단추 (사진은 공지 사진 갤러리에 함께 보입니다) */
 function noticeMaterialsHTML(mat) {
   if (!mat) return '';
   const links = [];
@@ -3837,7 +3837,7 @@ function noticeMaterialsHTML(mat) {
   });
   if (!links.length) return '';
   return `<div class="notice-mats">
-    <b class="small">🎴 회차 기본 자료</b>
+    <b class="small">🗂️ 회차 기본 자료</b>
     <div class="row wrap" style="gap:6px;margin-top:6px">${links.join('')}</div>
   </div>`;
 }
@@ -4069,7 +4069,7 @@ async function viewPublicNotice(id) {
    반별 공지 (교사)
    ============================================================ */
 /* ============================================================
-   🎴 회차 자료 — 반 화면에서 1~12회차 카드·도서안내·PDF를 한 번에
+   🗂️ 회차 자료 — 반 화면에서 1~12회차 카드·도서안내·PDF를 한 번에
    ------------------------------------------------------------
    회차 공지에 들어가는 것과 같은 자료입니다. 공지를 열지 않아도
    선생님이 바로 보고 저장할 수 있게 반 화면 위쪽에 둡니다.
@@ -4082,12 +4082,12 @@ function goyMatCardHTML(stage) {
   return `<div class="card goy-mat-card" style="margin:0 0 12px">
     <div class="spread wrap" style="gap:8px;align-items:center">
       <div style="min-width:0">
-        <h3 style="margin:0">🎴 ${esc(stage)} 회차 자료</h3>
+        <h3 style="margin:0">🗂️ ${esc(stage)} 회차 자료</h3>
         <p class="tiny muted" style="margin:4px 0 0">${cardN ? `${esc(goyMatCardName(stage))} 카드 ${cardN}장` : ''}${cardN && st.pdf ? ' · ' : ''}${st.pdf ? '모임일정·도서목록 PDF' : ''} — 회차 공지에 그대로 들어가는 자료예요.</p>
       </div>
       <div class="row wrap" style="gap:6px">
         ${pdf ? `<a class="btn sm gold" href="${esc(pdf.url)}" target="_blank" rel="noopener" download>📄 PDF 내려받기</a>` : ''}
-        <button type="button" class="btn sm" id="gmc-open">🎴 회차별로 보기</button>
+        <button type="button" class="btn sm" id="gmc-open">🗂️ 회차별로 보기</button>
       </div>
     </div>
   </div>`;
@@ -4102,7 +4102,7 @@ async function openGoyMaterials(stage, startRound) {
   let round = Number(startRound) > 0 ? Number(startRound) : 1;
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
-      <h2 style="margin:0">🎴 ${esc(stage)} 회차 자료</h2>
+      <h2 style="margin:0">🗂️ ${esc(stage)} 회차 자료</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
     <p class="small muted" style="margin:4px 0 10px">명심보감·논어 카드와 회차 도서안내, 모임일정·도서목록 PDF입니다. 사진을 누르면 크게 보고, <b>저장</b>을 누르면 폰에 내려받아요.</p>
@@ -4125,7 +4125,7 @@ async function openGoyMaterials(stage, startRound) {
     const book = goyMatRoundBook(round);
     body.innerHTML = `
       ${card ? `<div class="gm-tile">
-        <div class="gm-tile-h"><b>🎴 ${esc(card.label)}</b>
+        <div class="gm-tile-h"><b>🗂️ ${esc(card.label)}</b>
           <button type="button" class="btn sm ghost" data-gm-save="${esc(card.url)}" data-gm-name="${esc(stage)}-${round}회차-카드">저장</button></div>
         <button type="button" class="gm-img" data-nimg="${esc(card.url)}"><img src="${esc(card.url)}" alt="${esc(card.label)}" loading="lazy"></button>
       </div>` : ''}
@@ -4166,7 +4166,7 @@ async function classNotices(body, cls) {
   let savedImgs = [];     // 이미 올린 공지에 붙어 있던 사진 주소
   let newFiles = [];      // 아직 스토리지에 올리지 않은 새 사진 파일
   let blobUrls = [];      // 미리보기용 임시 주소(지울 때 정리)
-  /* 🎴 회차 기본 자료 — 이 반 단계의 회차별 카드·도서안내·PDF.
+  /* 🗂️ 회차 기본 자료 — 이 반 단계의 회차별 카드·도서안내·PDF.
      기본값은 ' 넣음'이고, 선생님이 체크를 풀면 그 자료만 빠집니다. */
   const matStage = classStage(cls);
   let matPick = { card: false, book: false, pdf: false, touched: false };
@@ -4205,7 +4205,7 @@ async function classNotices(body, cls) {
         <div class="notice-thumbs hide" id="nt-thumbs"></div>
       </div>
       <div class="field hide" id="nt-mats-field">
-        <span>🎴 회차 기본 자료 <span class="tiny muted">— 그 회차 자료가 공지에 함께 들어갑니다</span></span>
+        <span>🗂️ 회차 기본 자료 <span class="tiny muted">— 그 회차 자료가 공지에 함께 들어갑니다</span></span>
         <div class="stack" id="nt-mats" style="gap:6px;margin-top:4px"></div>
         <p class="tiny muted" id="nt-mats-note" style="margin:6px 0 0"></p>
       </div>
@@ -4275,7 +4275,7 @@ async function classNotices(body, cls) {
   fRound.addEventListener('input', () => drawMats());
 
   /* ============================================================
-     🎴 회차 기본 자료 — 체크한 것만 공지에 들어갑니다
+     🗂️ 회차 기본 자료 — 체크한 것만 공지에 들어갑니다
      ------------------------------------------------------------
      고여세 반에 단계(새싹 가 등)가 정해져 있고 회차가 있으면
      그 회차의 명심보감·논어 카드 / 회차 도서안내 / 모임일정·도서목록 PDF 를
@@ -4324,7 +4324,7 @@ async function classNotices(body, cls) {
         <span class="mats-t">${badge ? `<b>${esc(badge)}</b> ` : ''}${esc(m.label)}</span>
       </label>` : '';
     box.innerHTML = [
-      row('card', mats.card, '🎴'),
+      row('card', mats.card, '🗂️'),
       row('book', mats.book, '📚'),
       mats.pdf ? `<label class="mats-row mats-pdf">
         <input type="checkbox" data-mat="pdf" ${matPick.pdf ? 'checked' : ''}>
@@ -4370,7 +4370,7 @@ async function classNotices(body, cls) {
     const box = $('#nt-thumbs');
     clearBlobs();
     const items = [];
-    /* 회차 기본 자료(명심보감 카드·회차 도서안내)는 위 🎴 칸에서 체크로 다룹니다 —
+    /* 회차 기본 자료(명심보감 카드·회차 도서안내)는 위 🗂️ 칸에서 체크로 다룹니다 —
        여기 첨부 사진 목록에는 넣지 않아 두 번 보이지 않게 합니다. */
     savedImgs.filter((u) => !isGoyMatImage(u)).forEach((u, i) => items.push({ key: `s${savedImgs.indexOf(u)}`, url: u, saved: true, _i: i }));
     newFiles.forEach((f, i) => {
