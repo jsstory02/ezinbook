@@ -15,6 +15,36 @@
     '시즌5': '2025 상반기', '시즌6': '2025 하반기', '시즌7': '2026 상반기', '시즌8': '2026 하반기', '시즌9': '2027 상반기' };
   var STAGE_ORDER = { '새싹': 1, '나무': 2, '열매': 3, '우리고전': 4, '한국사': 5, '세계사': 6 };
 
+  /* ---------- 🔒 질문 아카이브: 정적 JSON이 아니라 로그인한 선생님께만 서버(RPC)에서 받아 옵니다 ----------
+     2026-12-22 이전에는 data/cafe.json 안에 질문 1,879건(content)이 들어 있어 로그인 없이도
+     통째로 내려받을 수 있었습니다. 이제 질문은 서버(goyeose_questions)에서만 받아 옵니다. */
+  var CFG = {
+    url: 'https://lijwolhwjbbsokodzrzm.supabase.co',
+    anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxpandvbGh3amJic29rb2R6cnptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2NzUxNDAsImV4cCI6MjExMjI1MTE0MH0.LASjXZL6b9E_iy83wkVlIyx5_wgoiLg_pdjRTwJDDhc'
+  };
+  var QSTATE = { state: 'loading', viewOnly: false, isAdmin: false };
+
+  function readTeacher() {
+    try { return JSON.parse(localStorage.getItem('ijiin.teacher') || 'null'); } catch (e) { return null; }
+  }
+  function rpc(fn, args) {
+    return fetch(CFG.url + '/rest/v1/rpc/' + fn, {
+      method: 'POST',
+      headers: { apikey: CFG.anon, Authorization: 'Bearer ' + CFG.anon, 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {})
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var d = null;
+        try { d = t ? JSON.parse(t) : null; } catch (e) { d = null; }
+        if (!r.ok) {
+          var msg = (d && (d.message || d.error_description || d.error)) || ('서버 응답 ' + r.status);
+          throw new Error(String(msg).replace(/^.*?:\s*/, ''));
+        }
+        return d;
+      });
+    });
+  }
+
   function stageRank(name) {
     var full = String(name || '');
     var s = full.split(' ')[0];
@@ -32,10 +62,10 @@
       $('#b-total').textContent = nf(d.meta.articlesTotal);
       tabs();
       renderBooks();
-      renderQuestions();
       renderMyeongsim();
       renderCards();
       renderBoards();
+      loadQuestionArchive();
     }).catch(function (e) {
       $('#view').innerHTML = '<div class="empty">자료를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.<br><span class="tiny">' + esc(e && (e.stack || e.message || e)) + '</span></div>';
     });
@@ -51,6 +81,7 @@
     if (sec) sec.classList.add('on');
     if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
     if (history.replaceState) history.replaceState(null, '', '#' + name);
+    syncPrintGuard(name);
   }
 
   function tabs() {
@@ -102,6 +133,121 @@
       html += '</div>';
     });
     box.innerHTML = html || '<div class="empty">이 시즌 도서 목록이 아직 없어요.</div>';
+  }
+
+  /* ---------------- 🔒 질문 아카이브: 로그인 확인 + 서버(RPC)에서 받기 ---------------- */
+  function showQuestionFilters(show) {
+    var season = $('#q-season'); if (season) season.style.display = show ? '' : 'none';
+    $$('#sec-q > .row').forEach(function (r) { r.style.display = show ? '' : 'none'; });
+  }
+  function syncPrintGuard(tabName) {
+    var active = (tabName === undefined || tabName === null) ? ((
+      $$('#tabs button').filter(function (x) { return x.classList.contains('on'); })[0] || {}).dataset || {}).tab : tabName;
+    var on = QSTATE.state === 'ok' && QSTATE.viewOnly && active === 'q';
+    document.body.classList.toggle('ro-print-guard', !!on);
+  }
+  function showQuestionLoginPrompt() {
+    showQuestionFilters(false);
+    $('#q-count').textContent = '';
+    $('#q-body').innerHTML = '<div class="empty q-login">🔒 질문 아카이브는 <b>선생님 로그인</b> 후 볼 수 있어요.' +
+      '<span class="tiny">북클럽 앱에서 선생님으로 로그인한 브라우저에서 열면 그대로 보입니다.</span>' +
+      '<a class="go-login" href="/#/teacher/login">선생님으로 로그인 →</a></div>';
+    syncPrintGuard();
+  }
+  function showQuestionError(msg) {
+    showQuestionFilters(false);
+    $('#q-count').textContent = '';
+    var m = String(msg || '질문을 불러오지 못했어요.');
+    $('#q-body').innerHTML = '<div class="empty">⚠️ ' + esc(m) +
+      '<br><span class="tiny">선생님 로그인이 풀렸다면 북클럽 앱에서 다시 로그인해 주세요.</span>' +
+      '<br><a class="go-login" href="/#/teacher/login">북클럽 앱 열기 →</a></div>';
+    syncPrintGuard();
+  }
+  function loadQuestionArchive() {
+    var teacher = readTeacher();
+    if (!teacher || !teacher.name || !teacher.code) {
+      QSTATE.state = 'anon';
+      showQuestionLoginPrompt();
+      return;
+    }
+    $('#q-body').innerHTML = '<div class="empty">질문 아카이브를 불러오는 중…</div>';
+    rpc('teacher_login', { p_name: teacher.name, p_code: teacher.code }).then(function (info) {
+      if (!info || !info.id) throw new Error('선생님 로그인이 확인되지 않았어요. 북클럽 앱에서 다시 로그인해 주세요.');
+      if (info.is_approved === false) throw new Error('가입 승인을 기다리고 있어요. 승인 후 볼 수 있어요.');
+      QSTATE.isAdmin = !!info.is_admin;
+      QSTATE.viewOnly = !info.is_admin;
+      return rpc('goyeose_question_board', { p_name: teacher.name, p_code: teacher.code });
+    }).then(function (res) {
+      var raw = (res && res.items) || [];
+      /* 자료실의 질문 아카이브는 카페에서 모은 질문(source='cafe')만 보여 줍니다. */
+      DATA.questions = raw.filter(function (x) { return (x.source || 'cafe') === 'cafe'; }).map(function (x) {
+        return {
+          season: x.season || '', class_name: x.class_name || '', book_title: x.book_title || '',
+          session_date: x.session_date || null, article_id: null, article_subject: x.book_title || '',
+          source: 'cafe', author: x.author_name || '', kind: x.kind || '질문',
+          is_research: !!x.is_research, qkind: x.question_kind || (x.is_research ? '교사' : '학생'),
+          content: x.content || '', page: x.page || ''
+        };
+      });
+      QSTATE.state = 'ok';
+      showQuestionFilters(true);
+      applyQuestionGuard();
+      renderQuestions();
+      syncPrintGuard('q');
+    }).catch(function (e) {
+      QSTATE.state = 'error';
+      showQuestionError(e && e.message ? e.message : e);
+    });
+  }
+
+  /* 일반 고여세 선생님(비운영진)에게만 거는 열람 전용 보호 — 복사·우클릭·인쇄 차단 */
+  function applyQuestionGuard() {
+    var sec = $('#sec-q');
+    var badge = $('#q-guard');
+    if (!sec) return;
+    if (!QSTATE.viewOnly) { sec.classList.remove('ro-guard'); if (badge) badge.hidden = true; return; }
+    sec.classList.add('ro-guard');
+    if (badge) badge.hidden = false;
+    if (sec.dataset.roBound) return;
+    sec.dataset.roBound = '1';
+    var lastToast = 0;
+    function warn() {
+      var now = Date.now();
+      if (now - lastToast < 1200) return;
+      lastToast = now;
+      var t = $('#ro-toast');
+      if (!t) { t = document.createElement('div'); t.id = 'ro-toast'; t.className = 'ro-toast'; document.body.appendChild(t); }
+      t.textContent = '열람 전용 자료라 복사·저장이 제한돼 있어요.';
+      t.classList.add('on');
+      clearTimeout(t._tm);
+      t._tm = setTimeout(function () { t.classList.remove('on'); }, 2200);
+    }
+    function inRo(e) {
+      var el = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+      if (!el) return false;
+      if (el.closest('input, textarea, select, [contenteditable="true"]')) return false;
+      return !!el.closest('#q-body, .q');
+    }
+    sec.addEventListener('contextmenu', function (e) {
+      if (!QSTATE.viewOnly) return;
+      if (inRo(e)) { e.preventDefault(); warn(); }
+    });
+    function onCopy(e) {
+      if (!QSTATE.viewOnly) return;
+      var sel = window.getSelection && window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      var range = sel.getRangeAt(0);
+      if (range.collapsed) return;
+      var nodes = sec.querySelectorAll('#q-body .q, #q-body .q-book, #q-body');
+      for (var i = 0; i < nodes.length; i++) {
+        try { if (range.intersectsNode(nodes[i])) { e.preventDefault(); warn(); return; } } catch (err) { /* 무시 */ }
+      }
+      var ac = range.commonAncestorContainer;
+      var acEl = ac && ac.nodeType === 1 ? ac : (ac && ac.parentElement);
+      if (acEl && acEl.closest('#q-body')) { e.preventDefault(); warn(); }
+    }
+    sec.addEventListener('copy', onCopy);
+    sec.addEventListener('cut', onCopy);
   }
 
   /* ---------------- 질문 아카이브 ---------------- */

@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v86)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v87)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -33,9 +33,14 @@
 
    v86 — 📊 고여세 질문 업로드 현황: 대표 선생님(관리자) 전용 출석부 — 고여세 반·담당 선생님별로
          단계의 책마다 연구질문·학생질문 업로드 여부와 건수, 칸을 누르면 질문 목록
-         (app.js v120 · styles.css v80 · 서버 RPC goyeose_question_status) */
+         (app.js v120 · styles.css v80 · 서버 RPC goyeose_question_status)
 
-const CACHE = 'munhwa-bookclub-v86';
+   v87 — 🔒 고여세 질문 열람 전용 보호: 일반 고여세 선생님은 리딩존 연구질문·다른 선생님 질문·
+         다른 반 학생 질문을 화면으로만 보고 복사·우클릭·인쇄 제한(운영진 대표·운영자는 제외).
+         카페 자료실 정적 JSON에서 질문 제거(서버 RPC로 로그인 선생님에게만) · 운영진 호칭 대표/운영자
+         (app.js v121 · styles.css v81) */
+
+const CACHE = 'munhwa-bookclub-v87';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

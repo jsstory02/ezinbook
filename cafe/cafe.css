@@ -111,3 +111,28 @@ main{max-width:900px;margin:0 auto;padding:14px 14px 60px}
   border-radius:11px;padding:11px 13px;text-decoration:none;font-size:14px}
 .pdfs a span{color:var(--muted);font-size:12px}
 .foot{max-width:900px;margin:26px auto 0;padding:0 16px 40px;font-size:12px;color:var(--muted);line-height:1.7}
+
+/* ---------- 🔒 열람 전용 보호 (2026-12-22) ----------
+   일반 고여세 선생님(비운영진)이 질문 아카이브를 화면으로 참고만 하고
+   복사·인쇄·PDF 저장은 못 하게 막습니다. 운영진(is_admin)에게는 걸리지 않습니다. */
+.ro-badge{display:flex;align-items:center;gap:6px;margin:0 0 10px;padding:8px 12px;border:1px solid #e6d3a8;
+  border-radius:11px;background:#fff8e9;color:#6b5320;font-size:13px;font-weight:600;line-height:1.45}
+.ro-badge[hidden]{display:none}
+.ro-guard #q-body,.ro-guard #q-body *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.ro-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(10px);z-index:120;
+  max-width:calc(100% - 32px);padding:10px 16px;border-radius:999px;background:var(--navy);color:#fdf8ec;
+  font-size:13.5px;line-height:1.4;box-shadow:0 8px 24px rgba(20,24,32,.28);opacity:0;pointer-events:none;
+  transition:opacity .18s, transform .18s}
+.ro-toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.ro-print-only{display:none}
+@media print{
+  /* 인쇄·PDF 저장: 열람 전용 질문 목록은 숨기고 안내 문구만 보여 줍니다 */
+  body.ro-print-guard .ghead,body.ro-print-guard .gtabs,body.ro-print-guard main > .sec,
+  body.ro-print-guard .lb,body.ro-print-guard .ro-toast{display:none !important}
+  body.ro-print-guard .ro-print-only{display:block !important;padding:30px 20px;text-align:center;font-size:16px;color:#1b263b}
+  .ro-guard #q-body{display:none !important}
+}
+/* 질문 로그인 안내 */
+.q-login{display:flex;flex-direction:column;align-items:center;gap:8px;line-height:1.6}
+.q-login .go-login{display:inline-block;margin-top:4px;padding:9px 16px;border-radius:999px;background:var(--navy);
+  color:#fdf8ec !important;text-decoration:none;font-size:13.5px;font-weight:600}

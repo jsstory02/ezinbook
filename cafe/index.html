@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>고여세 자료실 · 인문고전 북클럽</title>
 <meta name="theme-color" content="#1b263b">
+<meta name="robots" content="noindex,nofollow">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon-64.png">
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="cafe.css">
+<link rel="stylesheet" href="cafe.css?v=2">
 </head>
 <body>
 <header class="ghead">
@@ -37,6 +38,7 @@
   </section>
 
   <section id="sec-q" class="sec">
+    <div id="q-guard" class="ro-badge" hidden>🔒 열람 전용 · 다른 자료로의 복사·백업은 제한돼 있어요.</div>
     <div class="searchbox"><input id="q-input" type="search" placeholder="책 제목·이름·질문 내용으로 찾기"></div>
     <div class="chips" id="q-season"></div>
     <div class="row wrap">
@@ -72,6 +74,7 @@
   <div class="lb-body" id="lb-body"></div>
 </div>
 
-<script src="cafe.js"></script>
+<div class="ro-print-only" id="ro-print-only">🔒 열람 전용 자료는 인쇄할 수 없습니다.</div>
+<script src="cafe.js?v=2"></script>
 </body>
 </html>

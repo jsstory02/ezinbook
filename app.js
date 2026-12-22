@@ -69,6 +69,19 @@ function isListAdmin() {
   if (t.is_admin === false) return false;
   return t.name === '이지영';   // is_admin 을 아직 못 받아 온 예전 로그인 정보
 }
+/* 운영진 호칭 — 2026-12-22 지영님 지시: 조선미 = 대표, 이지영·이은경 = 운영자.
+   세 사람 모두 같은 전체 관리자 권한(is_admin = true)이지만 화면에 보이는 배지·호칭만 나눕니다.
+   DB에 teachers.admin_role 컬럼이 생기면 그 값을 먼저 쓰고, 아직 없으면 이름으로 정합니다. */
+function adminRoleLabel(t) {
+  const x = (t && typeof t === 'object') ? t : (store.teacher || {});
+  const r = String(x.admin_role || '').trim();
+  if (r === '대표' || r === '운영자') return r;
+  const n = String(x.name || '').trim();
+  if (n === '조선미') return '대표';
+  if (n === '이지영' || n === '이은경') return '운영자';
+  return '운영자';
+}
+const ADMIN_ONLY_WORD = '운영진(대표·운영자)만 볼 수 있어요.';
 /* 이름 목록을 지금 목록 순서대로 정렬한다 (순서에 없는 이름은 뒤에 예전 순서대로). */
 function orderStages(names) {
   const order = listOrderNames();
@@ -152,6 +165,7 @@ async function syncTeacherFlags() {
         name: info.name || store.teacher.name,
         id: info.id,
         is_admin: !!info.is_admin,
+        admin_role: info.admin_role || null,
         is_approved: info.is_approved !== false,
         is_goyeose: !!info.is_goyeose,
         list_order: Array.isArray(info.list_order) ? info.list_order : null,
@@ -859,7 +873,7 @@ function renderTopbar(active) {
   /* 링크 메뉴(.topnav)는 좁은 화면에서 접히지만, 이름과 로그아웃 버튼은
      `.top-actions`에 따로 두어 폰에서도 상단바 오른쪽에 늘 보이게 합니다. */
   const who = isTeacher
-    ? `${esc(t.name)}<span class="who-sub"> 선생님</span>`
+    ? `${esc(t.name)}<span class="who-sub"> 선생님</span>${isListAdmin() ? ` <span class="role-badge">${adminRoleLabel(t)}</span>` : ''}`
     : isStudent
       ? `${esc(s.name)}${s.info && s.info.class_name ? `<span class="who-sub"> · ${esc(classNick(s.info.class_name))}</span>` : ''}`
       : '';
@@ -1891,7 +1905,7 @@ function viewTeacherLogin() {
       </form>
       <div class="card flat" id="register-box" style="display:none;margin-top:14px">
         <h3>선생님 등록</h3>
-        <p class="small muted">이름과 내 코드를 정하면 가입 신청이 됩니다. <b>대표 선생님 승인 후</b> 이용할 수 있어요. 코드는 나중에 바꿀 수 있습니다.</p>
+        <p class="small muted">이름과 내 코드를 정하면 가입 신청이 됩니다. <b>운영진 승인 후</b> 이용할 수 있어요. 코드는 나중에 바꿀 수 있습니다.</p>
         <form id="register-form">
           <label class="field"><span>선생님 이름</span><input type="text" name="name" required minlength="2" placeholder="예: 김하늘"></label>
           <label class="field"><span>쓸 코드 (6자 이상)</span><input type="password" name="code" required minlength="6"></label>
@@ -1917,7 +1931,7 @@ function viewTeacherLogin() {
       clearCatalogCache();
       teacherFlagsSynced = true;
       saveTeacher({ name: info.name, code: f.code.value, id: info.id,
-        is_admin: !!info.is_admin, is_approved: true, is_goyeose: !!info.is_goyeose,
+        is_admin: !!info.is_admin, admin_role: info.admin_role || null, is_approved: true, is_goyeose: !!info.is_goyeose,
         list_order: Array.isArray(info.list_order) ? info.list_order : null });
       toast(`${info.name} 선생님, 반가워요!`);
       location.hash = '#/teacher';
@@ -2108,7 +2122,7 @@ function openTeacherAdmin() {
                   <div style="min-width:0">
                     <div class="row wrap" style="gap:6px;align-items:center">
                       <b>${esc(x.name)}</b>
-                      ${x.is_admin ? '<span class="tag navy">대표</span>' : ''}
+                      ${x.is_admin ? `<span class="tag navy">${esc(adminRoleLabel(x))}</span>` : ''}
                       ${x.is_approved ? '<span class="tag green">승인됨</span>' : '<span class="tag gold">승인 대기</span>'}
                       ${x.is_goyeose ? '<span class="tag green">🌿 고여세 테이블리더</span>' : ''}
                     </div>
@@ -2116,7 +2130,7 @@ function openTeacherAdmin() {
                   </div>
                   <div class="row wrap" style="gap:6px">
                     ${x.is_admin
-                      ? '<span class="tiny muted">대표 선생님</span>'
+                      ? `<span class="tiny muted">운영진 (${esc(adminRoleLabel(x))})</span>`
                       : `<button type="button" class="btn sm ${x.is_approved ? 'ghost' : 'primary'}"
                            data-ta-act="${x.is_approved ? 'revoke' : 'approve'}" data-ta-id="${esc(x.id)}">
                            ${x.is_approved ? '승인 취소' : '✓ 승인'}</button>`}
@@ -2205,7 +2219,7 @@ function openTeacherSettings() {
     <h2 style="margin-bottom:4px">선생님 설정</h2>
     <p class="small muted">이름을 바꾸거나 선생님 코드를 새로 정할 수 있어요.</p>
     <div class="row wrap" style="gap:6px;margin:0 0 10px">
-      ${isListAdmin() ? '<span class="tag navy">대표 선생님</span>' : '<span class="tag green">가입 승인됨</span>'}
+      ${isListAdmin() ? `<span class="tag navy">${esc(adminRoleLabel(store.teacher))}</span>` : '<span class="tag green">가입 승인됨</span>'}
       ${store.teacher.is_goyeose ? '<span class="tag green">🌿 고여세 테이블리더</span>' : ''}
     </div>
     <label class="field"><span>이름</span><input id="t-name" value="${esc(store.teacher.name)}"></label>
@@ -5819,10 +5833,10 @@ function goySortedEnrollments(d) {
   return ((d && d.enrollments) || []).slice().sort((a, b) => (b.season_seq || 0) - (a.season_seq || 0));
 }
 
-/* 질문 하나 (고여세 이력) */
-function goyQItemHtml(q) {
+/* 질문 하나 (고여세 이력) — ro=true 이면 열람 전용 보호(복사·인쇄 제한) */
+function goyQItemHtml(q, ro) {
   return `
-    <div class="gq-q">
+    <div class="gq-q${ro ? ' ro-item' : ''}"${ro ? ' data-ro="1"' : ''}>
       <div class="gq-meta">
         ${goyQKindTag(q)}
         ${q.book_title ? `<span>📖 ${esc(q.book_title)}</span>` : ''}
@@ -5839,6 +5853,7 @@ function goyQItemHtml(q) {
 function goySeasonPaneHtml(d, opt) {
   const s = d.student || {};
   const o = opt || {};
+  const ro = !!o.ro;
   const enr = goySortedEnrollments(d);
   const questions = d.questions || [];
   const head = `
@@ -5855,7 +5870,7 @@ function goySeasonPaneHtml(d, opt) {
   if (!enr.length) {
     return head
       + '<div class="card empty" style="margin-bottom:10px">참여 기록이 없어요.</div>'
-      + (questions.length ? `<div class="gh-otherq"><div class="gh-otherq-h">📝 질문 ${questions.length}개</div><div class="gq-qs">${questions.map((q) => goyQItemHtml(q)).join('')}</div></div>` : '');
+      + (questions.length ? `<div class="gh-otherq"><div class="gh-otherq-h">📝 질문 ${questions.length}개</div><div class="gq-qs">${questions.map((q) => goyQItemHtml(q, ro)).join('')}</div></div>` : '');
   }
   const seasonBlocks = enr.map((e, si) => {
     const books = e.books || [];
@@ -5884,14 +5899,14 @@ function goySeasonPaneHtml(d, opt) {
            <div class="gh-qpanel" data-qpan="${si}" hidden></div>`
         : '<p class="tiny muted" style="margin:6px 13px 8px">이 시즌의 선정도서가 아직 없어요.</p>'}
       ${books.length && e.books_source === 'stage' ? '<p class="tiny muted gh-booksrc">이 시즌은 반별 선정도서 기록이 없어 <b>단계 공통 목록</b>으로 보여 줘요.</p>' : ''}
-      ${others.length ? `<details class="gh-otherq"><summary>그 밖의 질문 ${others.length}개</summary><div class="gq-qs">${others.map((q) => goyQItemHtml(q)).join('')}</div></details>` : ''}
+      ${others.length ? `<details class="gh-otherq"><summary>그 밖의 질문 ${others.length}개</summary><div class="gq-qs">${others.map((q) => goyQItemHtml(q, ro)).join('')}</div></details>` : ''}
     </div>`;
   }).join('');
   return head + `<div class="gh-timeline">${seasonBlocks}</div>`;
 }
 
 /* 책 하나를 눌렀을 때 펼쳐지는 질문 패널 */
-function goyBookPanelHtml(book, seasonQs) {
+function goyBookPanelHtml(book, seasonQs, ro) {
   const key = goyNormTitle(book.title);
   const qs = (seasonQs || []).filter((q) => key && goyNormTitle(q.book_title) === key);
   return `<div class="gh-qpanel-in">
@@ -5900,13 +5915,13 @@ function goyBookPanelHtml(book, seasonQs) {
       <span class="tiny muted">질문 ${qs.length}개</span>
     </div>
     ${qs.length
-      ? `<div class="gq-qs">${qs.map((q) => goyQItemHtml(q)).join('')}</div>`
-      : '<p class="tiny muted" style="margin:2px 0 4px">이 책에 등록된 질문이 아직 없어요.</p>'}
+      ? `<div class="gq-qs">${qs.map((q) => goyQItemHtml(q, ro)).join('')}</div>`
+      : '<p class="tiny muted" style="margin:2px 0 4px">이 책에 등록된 질문이 아직 없어요.</p>'}}
     ${book.link ? `<a class="gh-shop" href="${esc(book.link)}" target="_blank" rel="noopener">서점 정보 보기 ↗</a>` : ''}
   </div>`;
 }
 
-function bindGoySeasonPane(pane, d) {
+function bindGoySeasonPane(pane, d, ro) {
   if (!pane) return;
   const enr = goySortedEnrollments(d);
   const questions = d.questions || [];
@@ -5926,7 +5941,7 @@ function bindGoySeasonPane(pane, d) {
       btn.classList.add('on');
       btn.setAttribute('aria-expanded', 'true');
       const seasonQs = questions.filter((q) => String(q.season || '') === String(e.season || ''));
-      panel.innerHTML = goyBookPanelHtml(book, seasonQs);
+      panel.innerHTML = goyBookPanelHtml(book, seasonQs, ro);
       panel.hidden = false;
     });
   });
@@ -6126,6 +6141,16 @@ function goyNotFoundHtml(asked) {
   </div>`;
 }
 
+/* 다른 반 학생 이력의 질문을 일반 선생님(운영진 아님)이 볼 때는 열람 전용 보호.
+   내 반 담당(enrollment.teacher_name === 내 이름)이 하나라도 있으면 내 학생 → 걸지 않는다. */
+function goyStudentHistoryReadOnly(d) {
+  if (isListAdmin()) return false;
+  const me = String((store.teacher && store.teacher.name) || '').trim();
+  const enr = (d && d.enrollments) || [];
+  if (!enr.length) return true;
+  return !enr.some((e) => String((e && e.teacher_name) || '').trim() === me);
+}
+
 /* 학생 이력 창 (고여세 + 개인수업) — 반 명단의 '이력', 고여세 학생 이력 목록에서 엽니다 */
 async function openStudentHistorySheet(opts) {
   const o = opts || {};
@@ -6157,11 +6182,11 @@ async function openStudentHistorySheet(opts) {
       const body = $('#sh-body', wrap);
       const tabBtns = $$('[data-gtab]', wrap);
 
-      const goyPaneHtml = () => {
+      const goyPaneHtml = (ro) => {
         if (!canGoy) return '<div class="card empty">고여세 그룹 선생님만 고여세 이력을 볼 수 있어요.</div>';
         if (st.goy.state === 'loading') return '<p class="tiny muted" style="margin:6px 0">고여세 이력을 불러오는 중…</p>';
         if (st.goy.err) return `<div class="card empty">${esc(st.goy.err)}</div>`;
-        if (st.goy.d) return goySeasonPaneHtml(st.goy.d, { showTail: st.showTail, asked });
+        if (st.goy.d) return goySeasonPaneHtml(st.goy.d, { showTail: st.showTail, asked, ro: !!ro });
         if (st.goy.list.length > 1) return goyPickListHtml(st.goy.list);
         return goyNotFoundHtml(asked);
       };
@@ -6186,8 +6211,10 @@ async function openStudentHistorySheet(opts) {
         });
         setCounts();
         if (st.tab === 'goyeose') {
-          body.innerHTML = goyPaneHtml();
-          if (st.goy.d) bindGoySeasonPane(body, st.goy.d);
+          const ro = !!(st.goy.d && goyStudentHistoryReadOnly(st.goy.d));
+          body.innerHTML = (ro ? roBadgeHtml() : '') + goyPaneHtml(ro);
+          if (st.goy.d) bindGoySeasonPane(body, st.goy.d, ro);
+          if (ro) { bindRoGuard(wrap); startRoPrintGuard(wrap); }
           $$('[data-gh-id]', body).forEach((b) => b.addEventListener('click', () => pick(b.dataset.ghId)));
           const all = $('#gh-open-all', body);
           if (all) all.addEventListener('click', () => { close(); openGoyeoseStudentHistory({ q: asked }); });
@@ -6723,8 +6750,83 @@ function openResearchQuestionForm(opts) {
   });
 }
 
+/* ============================================================
+   🔒 열람 전용 보호 (2026-12-22 지영님 지시)
+   ------------------------------------------------------------
+   "화면 열람은 하면서 참고할 수 있게 하고, 다른 자료로 백업하거나 하는 건 못 하게 막아 줘."
+   · 일반 고여세 선생님(운영진 is_admin 아님)이 고여세 질문 아카이브에서
+     리딩존 연구질문·다른 선생님 질문·다른 반 학생 질문을 화면으로는 읽지만
+     드래그 복사·우클릭·인쇄(PDF 저장)는 못 하게 막습니다.
+   · 자기 반(class_id ∈ 내 반) 질문·본인 연구질문과 운영진(is_admin) 화면에는 절대 걸지 않습니다.
+   · 브라우저 화면 캡처·AI 비전까지 막을 수는 없어서 화면에 열람 전용 안내를 함께 보여 줍니다.
+   ============================================================ */
+const RO_TOAST_MSG = '열람 전용 자료라 복사·저장이 제한돼 있어요.';
+const RO_BADGE_TEXT = '🔒 열람 전용 · 다른 자료로의 복사·백업은 제한돼 있어요.';
+const RO_PRINT_TEXT = '열람 전용 자료는 인쇄할 수 없습니다.';
+let roToastAt = 0;
+function roToast() {
+  const now = Date.now();
+  if (now - roToastAt < 1200) return;
+  roToastAt = now;
+  toast(RO_TOAST_MSG);
+}
+function roHitNode(e) {
+  const t = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
+  if (!t) return false;
+  if (t.closest('input, textarea, select, [contenteditable="true"]')) return false;
+  return !!t.closest('[data-ro="1"]');
+}
+function roSelectionHits(root) {
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || !sel.rangeCount) return false;
+  const range = sel.getRangeAt(0);
+  if (range.collapsed) return false;
+  const nodes = root.querySelectorAll('[data-ro="1"]');
+  for (let i = 0; i < nodes.length; i += 1) {
+    try { if (range.intersectsNode(nodes[i])) return true; } catch (e) { /* 무시 */ }
+  }
+  const ac = range.commonAncestorContainer;
+  const acEl = ac && ac.nodeType === 1 ? ac : (ac && ac.parentElement);
+  return !!(acEl && acEl.closest('[data-ro="1"]'));
+}
+function bindRoGuard(root) {
+  if (!root || root.dataset.roGuardBound) return;
+  root.dataset.roGuardBound = '1';
+  root.addEventListener('contextmenu', (e) => {
+    if (roHitNode(e)) { e.preventDefault(); roToast(); }
+  });
+  const onCopyCut = (e) => {
+    if (roSelectionHits(root)) { e.preventDefault(); roToast(); }
+  };
+  root.addEventListener('copy', onCopyCut);
+  root.addEventListener('cut', onCopyCut);
+}
+/* 인쇄·PDF 저장 막기 — 보호 중인 창이 열려 있으면 인쇄할 때 내용 대신 안내 문구만 나옵니다. */
+function startRoPrintGuard(wrap) {
+  let note = $('#ro-print-note');
+  if (!note) {
+    note = el(`<div id="ro-print-note" class="ro-print-only">🔒 ${RO_PRINT_TEXT}</div>`);
+    document.body.appendChild(note);
+  }
+  document.body.classList.add('ro-print-guard');
+  const root = $('#modal-root');
+  if (!root || !wrap) return;
+  const mo = new MutationObserver(() => {
+    if (!document.body.contains(wrap)) {
+      mo.disconnect();
+      if (!$('#modal-root [data-ro="1"]')) {
+        document.body.classList.remove('ro-print-guard');
+        const n = $('#ro-print-note'); if (n) n.remove();
+      }
+    }
+  });
+  mo.observe(root, { childList: true });
+}
+function roBadgeHtml() { return `<div class="ro-badge">${RO_BADGE_TEXT}</div>`; }
+
 async function openGoyeoseQuestions(opts) {
   const o = opts || {};
+  const viewOnly = !isListAdmin();   /* 운영진(대표·운영자, is_admin)은 자유롭게 — 일반 선생님만 보호 */
   let season = o.season || '전체';
   let kind = o.kind || '';
   let book = String(o.book || '').trim();
@@ -6736,12 +6838,16 @@ async function openGoyeoseQuestions(opts) {
   let bookOnly = !!book;
   let viewMode = 'season';
   let myClasses = [];
+  let pagedMode = null;        /* null=아직 모름, true=서버 페이지 나눔 RPC 사용, false=예전 RPC */
+  let boardTotal = 0;          /* 거르개에 맞는 전체 건수 */
+  let boardTruncated = false;  /* 거르개 없는 전체 보기에서 서버가 일부만 줄 때 */
 
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
       <h2 style="margin:0">📚 고여세 질문 모아 보기</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
+    ${viewOnly ? roBadgeHtml() : ''}
     <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별·책별</b>로 모았어요. <b>리딩존 질문 · 교사 연구질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 갑니다. 선생님이 올린 연구질문은 <b>교사 연구질문</b>으로 함께 모여요${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
     <div class="searchbox" style="margin-bottom:8px"><input id="gq-q" placeholder="책 제목·작성자·질문 내용으로 찾기"></div>
     <div class="row wrap" style="gap:6px;margin-bottom:8px">
@@ -6768,6 +6874,7 @@ async function openGoyeoseQuestions(opts) {
       const body = $('#gq-body', wrap);
       const chipBox = $('#gq-seasons', wrap);
       const kindBox = $('#gq-kinds', wrap);
+      if (viewOnly) { bindRoGuard(wrap); startRoPrintGuard(wrap); }
 
       const seasonLabel = (s) => (s ? goySeasonLabel(seasons, s) : '시즌 미지정');
       const matchTerm = (v, nq) => String(v || '').replace(/\s+/g, '').toLowerCase().includes(nq);
@@ -6788,7 +6895,8 @@ async function openGoyeoseQuestions(opts) {
         chipBox.innerHTML = list.map((s) => `<button type="button" class="chip ${season === s.season ? 'on' : ''}" data-se="${esc(s.season)}">${s.season === '전체' ? '전체 시즌' : esc(s.season)}</button>`).join('');
         $$('[data-se]', chipBox).forEach((b) => b.addEventListener('click', () => {
           season = b.dataset.se;
-          drawChips(); draw();
+          drawChips();
+          if (pagedMode) reloadFromServer(); else draw();
         }));
       };
 
@@ -6796,6 +6904,8 @@ async function openGoyeoseQuestions(opts) {
         const mineCls = x.class_id && myClasses.some((c) => String(c.id) === String(x.class_id));
         const isTeacherQ = String(x.author_name || '').trim() === TEACHER_WRITER;
         const canEditHere = x.source === 'app' && isTeacherQ && mineCls;
+        /* 내 반 질문은 보호하지 않고, 카페 질문·다른 반 질문만 열람 전용으로 표시 */
+        const roItem = viewOnly && !(x.source === 'app' && mineCls);
         const foot = x.source === 'app'
           ? `<div class="gq-foot">
               <span class="tiny muted">${canEditHere ? '내가 올린 연구질문' : '분류는 작성자로 정해져요'}</span>
@@ -6816,7 +6926,7 @@ async function openGoyeoseQuestions(opts) {
                 : ''}
             </div>`;
         return `
-          <div class="gq-q">
+          <div class="gq-q${roItem ? ' ro-item' : ''}"${roItem ? ' data-ro="1"' : ''}>
             <div class="gq-meta">
               ${goyQKindTag(x)}
               ${x.page ? `<span class="tag">📄 ${esc(goyPageLabel(x.page))}</span>` : ''}
@@ -6908,18 +7018,22 @@ async function openGoyeoseQuestions(opts) {
 
         body.innerHTML = `
           ${bookInfo}
+          ${boardTruncated ? `<div class="ro-note">전체 ${boardTotal.toLocaleString('ko-KR')}건 중 최근 ${items.length}건만 불러왔어요. 시즌을 고르거나 검색어를 넣으면 그 안에서 찾아볼 수 있어요.</div>` : ''}
           <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개 · ${viewMode === 'book'
             ? `책 ${new Set(list.map((x) => goyNormTitle(x.book_title) || '__none')).size}권`
             : `시즌 ${seasonKeys.length}개`} · 🌿 리딩존 ${kindCount(list, '리딩존')} · ✍️ 교사 ${kindCount(list, '교사')} · 🙋 학생 ${kindCount(list, '학생')}</p>
           ${groupsHtml}`;
 
         const off = $('#gq-book-off', body);
-        if (off) off.addEventListener('click', () => { bookOnly = false; book = ''; draw(); });
+        if (off) off.addEventListener('click', () => {
+          bookOnly = false; book = '';
+          if (pagedMode) reloadFromServer(); else draw();
+        });
 
-        $$('[data-gq-book]', body).forEach((btn) => btn.addEventListener('click', () => {
+        $$('[data-gq-book]', body).forEach((btn) => btn.addEventListener('click', async () => {
           book = btn.dataset.gqBook || '';
           bookOnly = true;
-          draw();
+          if (pagedMode) await reloadFromServer(); else draw();
           const bar = $('.gq-bookbar', body);
           if (bar) bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }));
@@ -6993,19 +7107,60 @@ async function openGoyeoseQuestions(opts) {
         }));
       };
 
-      const load = async () => {
+      const PAGE = 50;
+      /* 서버 페이지 나눔 RPC(goyeose_question_board[p_limit·p_offset] — 2026-12-22 SQL)가
+         적용되면 50건씩 나춰 받고, 아직이면(예전 RPC) 한 번에 받습니다.
+         일반 선생님은 거르개 없는 전체 보기에서 최대 200건까지만 받습니다(통째 덤프 방지). */
+      const fetchBoardPages = async (flt) => {
+        const base = {};
+        if (flt.season && flt.season !== '전체') base.p_season = flt.season;
+        if (flt.q) base.p_q = flt.q;
+        if (flt.book) base.p_book = flt.book;
+        if (pagedMode !== false) {
+          try {
+            const all = [];
+            let meta = null;
+            let off = 0;
+            for (let i = 0; i < 60; i += 1) {            /* 최대 3,000건 */
+              const r = await rpc('goyeose_question_board', targs(Object.assign({ p_limit: PAGE, p_offset: off }, base)), 40000);
+              if (!r || !Object.prototype.hasOwnProperty.call(r, 'total')) {
+                const err = new Error('legacy'); err.legacy = true; throw err;
+              }
+              pagedMode = true;
+              meta = r;
+              all.push.apply(all, r.items || []);
+              if (!r.has_more) break;
+              const got = (r.items || []).length;
+              if (!got) break;
+              off += got;
+            }
+            return { res: meta || {}, items: all, paged: true };
+          } catch (e) {
+            if (!e.legacy && !/p_limit|p_offset|Could not find|schema cache|function/i.test(String(e.message || ''))) throw e;
+            pagedMode = false;
+          }
+        }
+        const r = await rpc('goyeose_question_board', targs(), 40000);
+        return { res: r || {}, items: (r && r.items) || [], paged: false };
+      };
+
+      const loadWith = async (flt) => {
+        const f = Object.assign({ season: '', q: '', book: '' }, flt || {});
         body.innerHTML = '<div class="empty">불러오는 중…</div>';
         try {
-          const [res, ss, clsList] = await Promise.all([
-            rpc('goyeose_question_board', targs(), 40000),
+          const [pack, ss, clsList] = await Promise.all([
+            fetchBoardPages(f),
             goySeasons(),
             rpc('class_list', targs()).catch(() => store.classes || []),
           ]);
-          items = (res && res.items) || [];
-          seasons = (res && res.seasons) || ss || [];
-          kinds = (res && res.kinds) || [];
-          lastSync = (res && res.status && res.status.last_sync) || '';
+          const res = pack.res || {};
+          items = pack.items || [];
+          seasons = res.seasons || ss || [];
+          kinds = res.kinds || [];
+          lastSync = (res.status && res.status.last_sync) || '';
           myClasses = Array.isArray(clsList) ? clsList : (store.classes || []);
+          boardTotal = Number(res.total != null ? res.total : items.length);
+          boardTruncated = !!(pack.paged && res.truncated);
         } catch (e) {
           body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
           return;
@@ -7016,8 +7171,17 @@ async function openGoyeoseQuestions(opts) {
         drawKindChips();
         draw();
       };
+      const reloadFromServer = () => loadWith({
+        season: season === '전체' ? '' : season,
+        q: q,
+        book: bookOnly ? book : '',
+      });
+      const load = () => loadWith({});
 
-      $('#gq-q', wrap).addEventListener('input', debounce((e) => { q = e.target.value.trim(); draw(); }, 150));
+      $('#gq-q', wrap).addEventListener('input', debounce((e) => {
+        q = e.target.value.trim();
+        if (pagedMode) reloadFromServer(); else draw();
+      }, 220));
       const stuGo = () => {
         const nm = String($('#gq-stu', wrap).value || '').trim();
         if (!nm) { toast('아이 이름을 넣어 주세요.'); return; }
@@ -7094,7 +7258,7 @@ function qsStageOrder(name) {
 
 async function openGoyeoseUploadStatus(opts) {
   const o = opts || {};
-  if (!isListAdmin()) { toast('대표 선생님만 볼 수 있어요.', 'err'); return null; }
+  if (!isListAdmin()) { toast(ADMIN_ONLY_WORD, 'err'); return null; }
   let season = o.season || '';              /* '' = 아직 안 정함 → 반이 있는 가장 최근 시즌 */
   let stage = o.stage || '전체';
   let mode = (o.mode === 'teacher' || o.mode === 'student') ? o.mode : 'all';
@@ -7106,7 +7270,7 @@ async function openGoyeoseUploadStatus(opts) {
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
       <div>
-        <span class="kicker muted small">대표 선생님 전용 · 출석 확인</span>
+        <span class="kicker muted small">운영진 전용 · 출석 확인</span>
         <h2 style="margin:2px 0 0">📊 고여세 질문 업로드 현황</h2>
       </div>
       <div class="row" style="gap:6px">
@@ -8789,7 +8953,7 @@ async function viewCatalog() {
           <div><span class="tag green">공용</span> <b>${esc(u.stage)}</b>
             <span class="tag">🌐 공용 기본 목록</span>
             <div class="small muted">${n}권 · ${isListAdmin()
-              ? '대표 선생님만 이 공용 목록을 직접 고칠 수 있어요. 다른 선생님이 고치면 내 화면에만 저장됩니다.'
+              ? '운영진만 이 공용 목록을 직접 고칠 수 있어요. 다른 선생님이 고치면 내 화면에만 저장됩니다.'
               : '고치면 내 화면에만 저장되고 공용 원본은 그대로예요.'}${mineN
               ? ` 이 중 <b>${mineN}권</b>은 내가 넣은·고친 책이에요.` : ''}</div></div>
           <div class="row wrap">
@@ -9617,7 +9781,7 @@ async function viewBook(bookId, query) {
               ? '<button class="btn sm ghost" id="del-book" style="color:var(--rose)">이 책 지우기</button>'
               : '<button class="btn sm ghost" id="hide-book" style="color:var(--rose)">내 목록에서 빼기</button>'}
             ${(!b.owner_teacher_id && isListAdmin())
-              ? '<button class="btn sm ghost" id="del-common" style="color:var(--rose)" title="대표 선생님만: 모든 선생님 화면의 공용 목록에서 지웁니다">공용 목록에서 지우기</button>'
+              ? '<button class="btn sm ghost" id="del-common" style="color:var(--rose)" title="운영진만: 모든 선생님 화면의 공용 목록에서 지웁니다">공용 목록에서 지우기</button>'
               : ''}
           </div>
         </div>
