@@ -2022,6 +2022,7 @@ async function viewTeacherHome() {
           <button type="button" class="btn sm gold" id="goy-history">👩‍🎓 고여세 학생 이력</button>
           <button type="button" class="btn sm ghost" id="goy-questions">📚 고여세 질문 모아 보기</button>
           <button type="button" class="btn sm ghost" id="goy-student-q">🙋 시즌별 아이들 질문</button>
+          ${isListAdmin() ? '<button type="button" class="btn sm gold" id="goy-status">📊 질문 현황</button>' : ''}
           <a class="btn sm ghost" href="/cafe/" target="_blank" rel="noopener">🗂 고여세 자료실</a>
         </div>` : '';
       box.innerHTML = tools + (goy.length
@@ -2035,6 +2036,8 @@ async function viewTeacherHome() {
       if (qBtn) qBtn.addEventListener('click', () => openGoyeoseQuestions({}));
       const sqBtn = $('#goy-student-q', box);
       if (sqBtn) sqBtn.addEventListener('click', () => openGoyeoseQuestions({ kind: '학생' }));
+      const stBtn = $('#goy-status', box);
+      if (stBtn) stBtn.addEventListener('click', () => openGoyeoseUploadStatus());
       const nrqBtn = $('#goy-new-rq', box);
       if (nrqBtn) nrqBtn.addEventListener('click', () => {
         if (!goy.length) {
@@ -7049,6 +7052,377 @@ async function openGoyeoseQuestions(opts) {
       });
       const addBtn = $('#gq-add', wrap);
       if (addBtn) addBtn.addEventListener('click', () => openGoyeoseQuestionAdd(load, season));
+      load();
+    },
+  });
+  return m;
+}
+
+/* ============================================================
+   📊 고여세 질문 업로드 현황 — 대표 선생님(관리자) 전용 출석부 (2026-12-22)
+   ------------------------------------------------------------
+   지영님 요청: "고여세 시즌동안 교사들이 본인 연구질문과 학생들 질문을
+   정리해서 올려야 하는데, 한 시즌동안 단계의 책에 질문 업로드 여부를
+   관리자가 출석확인하듯 확인 가능하면 좋겠어. 어느 반 어느 선생님이
+   몇 번 올렸는지."
+   · 서버 RPC goyeose_question_status (대표 선생님만) — 모든 선생님의
+     고여세 반·반 책(class_books)·질문(writings kind='질문')을 돌려줍니다.
+   · 작성자 '교사 질문'(또는 예전 '공통') → 교사 연구질문, 그 밖 → 학생질문.
+   · 행 = 고여세 반(반 이름·담당 선생님·요약), 열 = 그 반의 회차별 책.
+     반마다 책이 달라 칸 안에 책 제목을 함께 보여 줍니다.
+   · 칸을 누르면 그 반·그 책에 올라온 질문을 아래에 펼쳐 보여 줍니다.
+   ============================================================ */
+const QS_STAGE_GROUPS = ['새싹', '나무', '열매', '우리고전', '한국사', '세계사'];
+function qsStageGroupOf(cls) {
+  const raw = String((cls && (cls.goyeose_stage || cls.stage || cls.name)) || '');
+  const key = goyMatStageKey(raw) || raw;
+  if (key.indexOf('새싹') >= 0) return '새싹';
+  if (key.indexOf('나무') >= 0) return '나무';
+  if (key.indexOf('열매') >= 0) return '열매';
+  if (key.indexOf('우리고전') >= 0) return '우리고전';
+  if (key.indexOf('한국사') >= 0) return '한국사';
+  if (key.indexOf('세계사') >= 0) return '세계사';
+  return String(key || '기타').split(/\s+/)[0] || '기타';
+}
+function qsNormTitle(t) {
+  return String(t || '').toLowerCase().replace(/\s+/g, '').replace(/[·.,:;'"“”‘’《》〈〉<>()\[\]\-–—_/\\~!?]+/g, '');
+}
+function qsStageOrder(name) {
+  const i = QS_STAGE_GROUPS.indexOf(name);
+  return i < 0 ? 99 : i;
+}
+
+async function openGoyeoseUploadStatus(opts) {
+  const o = opts || {};
+  if (!isListAdmin()) { toast('대표 선생님만 볼 수 있어요.', 'err'); return null; }
+  let season = o.season || '';              /* '' = 아직 안 정함 → 반이 있는 가장 최근 시즌 */
+  let stage = o.stage || '전체';
+  let mode = (o.mode === 'teacher' || o.mode === 'student') ? o.mode : 'all';
+  let data = null;
+  let errMsg = '';
+  let detailKey = '';
+  let calc = {};                            /* 반 id → { books, byBook:[{t,s,items}], extra:[…] } */
+
+  const m = modal(`
+    <div class="spread wrap" style="gap:8px">
+      <div>
+        <span class="kicker muted small">대표 선생님 전용 · 출석 확인</span>
+        <h2 style="margin:2px 0 0">📊 고여세 질문 업로드 현황</h2>
+      </div>
+      <div class="row" style="gap:6px">
+        <button type="button" class="btn sm ghost" id="qs-refresh">↻ 새로고침</button>
+        <button type="button" class="btn sm ghost" data-close>닫기</button>
+      </div>
+    </div>
+    <p class="small muted" style="margin:6px 0 10px">고여세 시즌 동안 각 반 선생님이 <b>단계의 책마다</b> 연구질문·학생 질문을 올렸는지 출석부처럼 봅니다. <b>칸을 누르면</b> 그 반·그 책에 올라온 질문을 바로 볼 수 있어요.</p>
+    <div class="qs-filters">
+      <div class="qs-frow"><span class="qs-flabel">시즌</span><div class="chips" id="qs-seasons" style="margin:0"></div></div>
+      <div class="qs-frow"><span class="qs-flabel">단계</span><div class="chips" id="qs-stages" style="margin:0"></div></div>
+      <div class="qs-frow"><span class="qs-flabel">표시</span><div class="chips" id="qs-modes" style="margin:0">
+        <button type="button" class="chip" data-qs-mode="all">전체</button>
+        <button type="button" class="chip" data-qs-mode="teacher">✍️ 연구질문</button>
+        <button type="button" class="chip" data-qs-mode="student">🙋 학생질문</button>
+      </div></div>
+    </div>
+    <div id="qs-summary" class="qs-summary"></div>
+    <div id="qs-body"><div class="empty">불러오는 중…</div></div>
+    <div id="qs-detail"></div>`, {
+    sheetClass: 'sheet-qstatus',
+    onMount(wrap, close) {
+      const body = $('#qs-body', wrap);
+      const sumBox = $('#qs-summary', wrap);
+      const detBox = $('#qs-detail', wrap);
+      const seasonBox = $('#qs-seasons', wrap);
+      const stageBox = $('#qs-stages', wrap);
+      const modeBox = $('#qs-modes', wrap);
+
+      const modeN = (x) => (mode === 'teacher' ? x.t : mode === 'student' ? x.s : x.t + x.s);
+      const modeLabel = () => (mode === 'teacher' ? '연구질문' : mode === 'student' ? '학생질문' : '전체');
+      const seasonLabel = (s) => {
+        const z = ((data && data.seasons) || []).find((x) => x.season === s);
+        return z && z.term ? `${s} · ${z.term}` : s;
+      };
+
+      const drawChips = () => {
+        const bs = ((data && data.by_season) || []).filter((x) => x.season);
+        const allN = bs.reduce((a, x) => a + (Number(x.n) || 0), 0);
+        const slist = [{ season: '전체', n: allN }].concat(bs.map((x) => ({ season: x.season, n: x.n })));
+        seasonBox.innerHTML = slist.map((x) => `<button type="button" class="chip ${season === x.season ? 'on' : ''}" data-qs-season="${esc(x.season)}" title="${x.season === '전체' ? '모든 시즌' : esc(seasonLabel(x.season))}">${x.season === '전체' ? '전체 시즌' : esc(x.season)} <b>${x.n || 0}</b></button>`).join('');
+
+        const classes = (data && data.classes) || [];
+        const cnt = {};
+        classes.forEach((c) => { const g = qsStageGroupOf(c); cnt[g] = (cnt[g] || 0) + 1; });
+        stageBox.innerHTML = ['전체'].concat(QS_STAGE_GROUPS).map((g) => {
+          const n = g === '전체' ? classes.length : (cnt[g] || 0);
+          return `<button type="button" class="chip ${stage === g ? 'on' : ''}" data-qs-stage="${g}">${g === '전체' ? '전체' : esc(g)} <b>${n}</b></button>`;
+        }).join('');
+
+        $$('[data-qs-mode]', modeBox).forEach((b) => b.classList.toggle('on', b.dataset.qsMode === mode));
+      };
+
+      const drawSummary = (shown) => {
+        let totBooks = 0, upBooks = 0, tTot = 0, sTot = 0;
+        const emptyCls = [];
+        shown.forEach((c) => {
+          const cc = calc[String(c.id)] || { byBook: [], extra: [] };
+          let ct = 0, cs = 0;
+          cc.byBook.forEach((b) => { totBooks++; if (modeN(b) > 0) upBooks++; ct += b.t; cs += b.s; });
+          cc.extra.forEach((q) => { if (q.teacher_q) ct++; else cs++; });
+          tTot += ct; sTot += cs;
+          if (modeN({ t: ct, s: cs }) === 0) emptyCls.push(c);
+        });
+        const rate = totBooks ? Math.round((upBooks / totBooks) * 100) : 0;
+        const missBooks = totBooks - upBooks;
+        const noBooks = totBooks === 0 && shown.length > 0;
+        const teachers = Array.from(new Set(shown.map((c) => String(c.teacher_name || '').trim()).filter(Boolean)));
+        const inSeason = ((data && data.classes) || []);
+        const withCls = new Set(inSeason.map((c) => String(c.teacher_name || '').trim()));
+        const noCls = ((data && data.teachers) || []).map((t) => t.name).filter((n) => n && !withCls.has(String(n).trim()));
+
+        const missHtml = noBooks
+          ? '아직 반 책 목록이 없는 반이 있어요 (반 정보 수정 → 단계를 고르면 책이 들어와요)'
+          : (missBooks || emptyCls.length
+            ? `아직 질문이 없는 책 <b>${missBooks}권</b>${emptyCls.length ? ` · 시작 전인 반 <b>${emptyCls.length}개</b>` : ''}
+             ${emptyCls.length ? `<span style="display:block;margin-top:2px">${esc(emptyCls.slice(0, 4).map((c) => `${c.teacher_name || ''} ${c.stage || c.name}`.trim()).join(', '))}${emptyCls.length > 4 ? ` 외 ${emptyCls.length - 4}개` : ''}</span>` : ''}`
+            : '모든 반·책에 질문이 올라왔어요');
+
+        sumBox.innerHTML = `
+          <div class="qs-card"><span class="qs-cl">🏫 고여세 반</span><b>${shown.length}<small>개 반</small></b><span class="qs-cd">선생님 ${teachers.length}명${stage !== '전체' ? ` · ${esc(stage)} 단계` : ''}</span></div>
+          <div class="qs-card ${upBooks ? 'upload' : ''}"><span class="qs-cl">📈 업로드 완료율</span><b>${rate}<small>%</small></b><span class="qs-cd">${upBooks}/${totBooks}권 · ${esc(modeLabel())}</span></div>
+          <div class="qs-card"><span class="qs-cl">✍️ 연구질문</span><b>${tTot}<small>건</small></b><span class="qs-cd">선생님이 올린 연구질문</span></div>
+          <div class="qs-card"><span class="qs-cl">🙋 학생질문</span><b>${sTot}<small>건</small></b><span class="qs-cd">아이들이 올린 질문</span></div>
+          <div class="qs-card miss ${noBooks ? 'warn' : ((missBooks || emptyCls.length) ? 'warn' : 'done')}"><span class="qs-cl">${noBooks ? '⚠️ 반 책 없음' : ((missBooks || emptyCls.length) ? '⚠️ 미업로드' : '🎉 모두 업로드')}</span><b>${noBooks ? '책 0권' : ((missBooks || emptyCls.length) ? missBooks + '<small>권 남음</small>' : '완료')}</b><span class="qs-cd">${missHtml}</span></div>
+          ${noCls.length ? `<div class="qs-note">🌿 ${season && season !== '전체' ? '이 시즌 ' : ''}반이 아직 없는 고여세 선생님 ${noCls.length}명 · ${esc(noCls.join(', '))}</div>` : ''}`;
+      };
+
+      const badgeHtml = (x) => {
+        const n = modeN(x);
+        if (!n) return '<span class="qs-badge zero">—</span>';
+        let label;
+        if (mode === 'teacher') label = `✅ ${x.t}`;
+        else if (mode === 'student') label = `✅ ${x.s}`;
+        else if (x.t && x.s) label = `연${x.t}·학${x.s}`;
+        else if (x.t) label = `연${x.t}`;
+        else label = `학${x.s}`;
+        return `<span class="qs-badge has">${label}</span>`;
+      };
+
+      const drawDetail = () => {
+        if (!detailKey || !data) { detBox.innerHTML = ''; return; }
+        const sep = detailKey.lastIndexOf('|');
+        const cid = detailKey.slice(0, sep), jkey = detailKey.slice(sep + 1);
+        const c = ((data.classes) || []).find((x) => String(x.id) === cid);
+        const cc = c ? calc[cid] : null;
+        if (!c || !cc) { detBox.innerHTML = ''; return; }
+        const isExtra = jkey === 'extra';
+        const j = Number(jkey);
+        const book = isExtra ? null : cc.books[j];
+        if (!book && !isExtra) { detBox.innerHTML = ''; return; }
+        const rawItems = isExtra ? cc.extra : ((cc.byBook[j] || {}).items || []);
+        const allT = rawItems.filter((q) => q.teacher_q).length;
+        const allS = rawItems.length - allT;
+        const list = mode === 'all' ? rawItems : rawItems.filter((q) => (mode === 'teacher' ? q.teacher_q : !q.teacher_q));
+        const title = isExtra ? '목록에 없는 책의 질문' : book.title;
+        const dt = book && book.read_on ? fmtDate(book.read_on) : '';
+        const qHtml = (q) => {
+          const who = q.teacher_q
+            ? `<b class="gq-teacher">${esc(c.teacher_name || '선생님')} 선생님</b>`
+            : `<b>${esc(q.author_name || '이름 없음')}</b>`;
+          return `<div class="gq-q qs-q">
+            <div class="gq-meta">
+              <span class="tag qkind ${q.teacher_q ? 'navy' : 'green'}">${q.teacher_q ? '✍️ 교사 연구질문' : '🙋 학생질문'}</span>
+              ${who}
+              ${isExtra && q.book_title ? `<span class="tag">📖 ${esc(q.book_title)}</span>` : ''}
+              ${q.page ? `<span class="tag">📄 ${esc(goyPageLabel(q.page))}</span>` : ''}
+              ${q.session_date ? `<span>${fmtDate(q.session_date)}</span>` : ''}
+            </div>
+            <div class="gq-text">${nl2br(q.content || '')}</div>
+          </div>`;
+        };
+        detBox.innerHTML = `
+          <div class="card flat qs-detail">
+            <div class="spread wrap" style="gap:8px">
+              <div style="min-width:0">
+                <div class="tiny muted">${esc(c.name)} · ${esc(c.teacher_name || '')} 선생님</div>
+                <div class="qs-detail-title">📖 ${esc(title)}</div>
+                <div class="tiny muted">${dt ? dt + ' · ' : ''}✍️ 연구질문 ${allT}개 · 🙋 학생질문 ${allS}개${mode !== 'all' ? ` · 지금 <b>${esc(modeLabel())}</b>만 보는 중` : ''}</div>
+              </div>
+              <button type="button" class="btn sm ghost" id="qs-detail-x">닫기</button>
+            </div>
+            <div class="qs-qlist">
+              ${list.length
+                ? list.map(qHtml).join('')
+                : `<p class="small muted" style="margin:10px 0 2px">${rawItems.length
+                    ? `이 표시(${esc(modeLabel())})에 해당하는 질문은 없어요. 표시를 <b>전체</b>로 바꾸면 ${rawItems.length}건이 보여요.`
+                    : '아직 이 책에 올라온 질문이 없어요.'}</p>`}
+            </div>
+          </div>`;
+        const xb = $('#qs-detail-x', detBox);
+        if (xb) xb.addEventListener('click', () => { detailKey = ''; draw(); });
+      };
+
+      const draw = () => {
+        if (!data) {
+          sumBox.innerHTML = '';
+          detBox.innerHTML = '';
+          body.innerHTML = `<div class="card empty">⚠️ ${esc(errMsg || '현황을 불러오지 못했어요.')}</div>`;
+          return;
+        }
+        const classes = (data.classes || []).slice().sort((a, b) => {
+          const ga = qsStageOrder(qsStageGroupOf(a)), gb = qsStageOrder(qsStageGroupOf(b));
+          return ga - gb
+            || String(a.stage || a.name || '').localeCompare(String(b.stage || b.name || ''), 'ko')
+            || String(a.teacher_name || '').localeCompare(String(b.teacher_name || ''), 'ko')
+            || String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+        });
+        const shown = stage === '전체' ? classes : classes.filter((c) => qsStageGroupOf(c) === stage);
+
+        calc = {};
+        shown.forEach((c) => {
+          const books = c.books || [];
+          const byBook = books.map(() => ({ t: 0, s: 0, items: [] }));
+          const extra = [];
+          (c.questions || []).forEach((q) => {
+            let idx = -1;
+            if (q.book_id) idx = books.findIndex((b) => b.book_id && String(b.book_id) === String(q.book_id));
+            if (idx < 0) {
+              const k = qsNormTitle(q.book_title);
+              if (k) idx = books.findIndex((b) => qsNormTitle(b.title) === k);
+            }
+            if (idx < 0) extra.push(q);
+            else { if (q.teacher_q) byBook[idx].t++; else byBook[idx].s++; byBook[idx].items.push(q); }
+          });
+          calc[String(c.id)] = { books, byBook, extra };
+        });
+
+        drawChips();
+        drawSummary(shown);
+
+        if (!shown.length) {
+          body.innerHTML = `<div class="card empty"><span class="ico">🌿</span>${classes.length
+            ? '이 단계에는 고여세 반이 없어요. 다른 단계나 <b>전체</b>를 눌러 보세요.'
+            : `이 시즌에 만든 고여세 반이 아직 없어요.<br><span class="small muted">선생님들이 [내 반]에서 고여세 반을 만들면(또는 반 정보 수정에서 <b>고여세 그룹 반으로 지정</b>하면) 여기에 반·책·질문 현황이 나타납니다.</span>`}</div>`;
+          drawDetail();
+          return;
+        }
+
+        const maxBooks = shown.reduce((mx, c) => Math.max(mx, ((calc[String(c.id)] || {}).books || []).length), 0);
+        const titleKey = (c) => (((calc[String(c.id)] || {}).books) || []).map((b) => qsNormTitle(b.title)).join('|');
+        const sameTitles = maxBooks > 0 && shown.every((c) => (((calc[String(c.id)] || {}).books) || []).length === maxBooks && titleKey(c) === titleKey(shown[0]));
+        const firstBooks = maxBooks ? (((calc[String(shown[0].id)] || {}).books) || []) : [];
+
+        let head = `<tr><th class="qs-th-l qs-sticky">반 · 담당 선생님</th>`;
+        for (let j = 0; j < maxBooks; j++) {
+          head += sameTitles
+            ? `<th class="qs-th-b qs-th-title" title="${esc(firstBooks[j].title)}">${esc(firstBooks[j].title)}</th>`
+            : `<th class="qs-th-b" title="회차 순 책 ${j + 1}">회차 ${j + 1}</th>`;
+        }
+        head += '</tr>';
+
+        const rows = shown.map((c) => {
+          const cc = calc[String(c.id)] || { books: [], byBook: [], extra: [] };
+          const books = cc.books || [];
+          let ct = 0, cs = 0;
+          cc.byBook.forEach((b) => { ct += b.t; cs += b.s; });
+          cc.extra.forEach((q) => { if (q.teacher_q) ct++; else cs++; });
+          const clsN = mode === 'teacher' ? ct : mode === 'student' ? cs : ct + cs;
+          const upN = cc.byBook.filter((b) => modeN(b) > 0).length;
+          const grp = qsStageGroupOf(c);
+          let tds = '';
+          for (let j = 0; j < maxBooks; j++) {
+            const b = books[j];
+            if (!b) { tds += '<td class="qs-td qs-na"></td>'; continue; }
+            const x = cc.byBook[j] || { t: 0, s: 0, items: [] };
+            const n = modeN(x);
+            const key = `${c.id}|${j}`;
+            const on = detailKey === key;
+            const dt = b.read_on ? fmtDate(b.read_on) : '';
+            const tip = `${b.title}${dt ? ' · ' + dt : ''} · ${n ? (mode === 'teacher' ? `연구질문 ${x.t}건` : mode === 'student' ? `학생질문 ${x.s}건` : `연구질문 ${x.t}건 · 학생질문 ${x.s}건`) : '아직 질문 없음'}`;
+            tds += `<td class="qs-td"><button type="button" class="qs-cbtn ${n ? 'has' : 'zero'}${on ? ' on' : ''}" data-qs-cls="${esc(c.id)}" data-qs-j="${j}" title="${esc(tip)}">
+              ${sameTitles ? '' : `<span class="qs-bt">${esc(b.title)}</span>`}
+              <span class="qs-bd">${badgeHtml(x)}</span>
+            </button></td>`;
+          }
+          return `<tr>
+            <th class="qs-rowh qs-sticky" scope="row">
+              <span class="qs-cname">${esc(c.name)}</span>
+              <span class="qs-cmeta">👩‍🏫 <b>${esc(c.teacher_name || '선생님 미상')}</b> 선생님${grp ? ` · 🌿 ${esc(c.stage || grp)}` : ''}</span>
+              <span class="qs-csum"><b>${upN}/${books.length}권 · ${clsN}건</b></span>
+              ${!books.length ? '<span class="tiny muted">반 책 목록이 아직 없어요</span>' : ''}
+              ${cc.extra.length ? `<button type="button" class="qs-xbtn" data-qs-cls="${esc(c.id)}" data-qs-j="extra">목록 밖 책 질문 ${cc.extra.length}건</button>` : ''}
+            </th>
+            ${tds || '<td class="qs-td qs-na"></td>'}
+          </tr>`;
+        }).join('');
+
+        body.innerHTML = `
+          <p class="tiny muted qs-hint">왼쪽 고정 칸 = 반·담당 선생님(${shown.length}개 반) · 오른쪽 = 그 반의 회차별 책. ${sameTitles ? '책 제목은 위 머리글이에요.' : '반마다 책이 달라 칸 안에 책 제목을 적었어요.'} <b>옆으로 밀어</b> 나머지 회차를 보고, <b>칸을 누르면</b> 질문이 아래에 펼쳐져요.</p>
+          <div class="qs-scroll">
+            <table class="qs-table" id="qs-table" aria-label="고여세 반별 질문 업로드 현황">
+              <thead>${head}</thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>`;
+
+        $$('.qs-cbtn, .qs-xbtn', body).forEach((btn) => btn.addEventListener('click', () => {
+          const key = `${btn.dataset.qsCls}|${btn.dataset.qsJ}`;
+          detailKey = detailKey === key ? '' : key;
+          draw();
+          if (detailKey) {
+            const d = $('#qs-detail', wrap);
+            if (d && d.firstChild && d.scrollIntoView) {
+              try { d.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) { /* 무시 */ }
+            }
+          }
+        }));
+        drawDetail();
+      };
+
+      const load = async () => {
+        body.innerHTML = '<div class="empty">불러오는 중…</div>';
+        sumBox.innerHTML = '';
+        detBox.innerHTML = '';
+        try {
+          const want = (season === '' || season === '전체') ? null : season;
+          data = await rpc('goyeose_question_status', targs({ p_season: want }), 30000);
+          errMsg = '';
+        } catch (e) {
+          data = null;
+          errMsg = (e && e.message) || String(e);
+          draw();
+          return;
+        }
+        if (season === '') {
+          const bs = ((data && data.by_season) || []).filter((x) => x.season);
+          if (bs.length) { season = bs[0].season; return load(); }
+          season = '전체';
+        }
+        draw();
+      };
+
+      seasonBox.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-qs-season]');
+        if (!b) return;
+        season = b.dataset.qsSeason || '전체';
+        detailKey = '';
+        load();
+      });
+      stageBox.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-qs-stage]');
+        if (!b) return;
+        stage = b.dataset.qsStage || '전체';
+        detailKey = '';
+        draw();
+      });
+      modeBox.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-qs-mode]');
+        if (!b) return;
+        mode = b.dataset.qsMode === 'teacher' ? 'teacher' : (b.dataset.qsMode === 'student' ? 'student' : 'all');
+        detailKey = '';
+        draw();
+      });
+      const rf = $('#qs-refresh', wrap);
+      if (rf) rf.addEventListener('click', () => { detailKey = ''; load(); });
       load();
     },
   });

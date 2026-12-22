@@ -1576,3 +1576,73 @@ body.fsw-lock{overflow:hidden}
   .rq-cta{padding:9px 10px}
   .rq-cta-t b{font-size:14.5px}
 }
+
+/* ---------- 📊 고여세 질문 업로드 현황 — 대표 선생님 전용 출석부 (2026-12-22) ---------- */
+#modal-root .sheet.sheet-qstatus{width:min(1180px,100%); padding:22px 22px}
+.qs-filters{display:flex; flex-direction:column; gap:6px; margin:0 0 12px}
+.qs-frow{display:flex; align-items:flex-start; gap:8px}
+.qs-flabel{flex:none; width:34px; padding-top:5px; font-size:12px; color:var(--muted)}
+.qs-frow .chips{gap:6px}
+.qs-summary{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:0 0 12px}
+.qs-card{display:flex; flex-direction:column; gap:1px; padding:10px 12px; border:1px solid var(--line); border-radius:14px; background:#FFFDF8; min-width:0}
+.qs-card .qs-cl{font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.qs-card>b{font-family:'Jua',sans-serif; font-weight:400; font-size:22px; line-height:1.2; color:var(--navy)}
+.qs-card>b small{font-size:12px; color:var(--muted); margin-left:2px; font-family:'Gowun Dodum',sans-serif}
+.qs-card .qs-cd{font-size:11.5px; color:var(--muted); line-height:1.45; overflow-wrap:anywhere}
+.qs-card .qs-cd b{color:var(--navy-2); font-weight:700}
+.qs-card.upload{border-color:var(--gold-2); background:#FFF9EC}
+.qs-card.warn{border-color:#E8C7A2; background:#FFF7F0}
+.qs-card.done{border-color:#BFD8C3; background:#F4FAF4}
+.qs-note{grid-column:1/-1; padding:7px 11px; border:1px dashed var(--line); border-radius:11px; background:#FBF8F1; font-size:12px; color:#6E6757; overflow-wrap:anywhere}
+.qs-hint{margin:0 0 6px; line-height:1.55}
+.qs-scroll{overflow-x:auto; -webkit-overflow-scrolling:touch; max-width:100%; border:1px solid var(--line); border-radius:14px; background:var(--paper)}
+.qs-table{border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:13px}
+.qs-table th, .qs-table td{border-bottom:1px solid var(--line); border-right:1px solid #EEE6D5; vertical-align:middle}
+.qs-table tr:last-child th, .qs-table tr:last-child td{border-bottom:0}
+.qs-table th:last-child, .qs-table td:last-child{border-right:0}
+.qs-th-l{font-size:12px; font-weight:400; color:var(--muted); padding:8px 10px; background:#F7F2E7; white-space:nowrap; text-align:left}
+.qs-th-b{font-size:12px; font-weight:400; color:var(--muted); padding:8px 6px; background:#F7F2E7; text-align:center; min-width:120px; max-width:120px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.qs-th-b.qs-th-title{white-space:normal; font-size:12px; line-height:1.35; color:var(--navy-2); overflow-wrap:anywhere}
+.qs-table .qs-sticky{position:sticky; left:0; z-index:2; background:#FFFDF8; border-right:1px solid var(--line)}
+.qs-table thead .qs-sticky{background:#F7F2E7}
+.qs-rowh{min-width:164px; max-width:182px; width:174px; padding:9px 10px; white-space:normal; text-align:left; font-weight:400}
+.qs-cname{display:block; font-family:'Jua',sans-serif; font-weight:400; font-size:14px; line-height:1.35; color:var(--navy); overflow-wrap:anywhere}
+.qs-cmeta{display:block; margin-top:2px; font-size:12px; color:var(--muted); overflow-wrap:anywhere}
+.qs-cmeta b{color:#8A6520; font-weight:700}
+.qs-csum{display:inline-block; margin-top:4px; padding:1px 8px; border-radius:999px; font-size:11.5px; background:var(--ivory-2); color:var(--navy-2); white-space:nowrap}
+.qs-csum b{font-weight:700}
+.qs-xbtn{display:block; margin-top:4px; padding:0; border:0; background:none; font:inherit; font-size:11.5px; color:#8A6520; text-decoration:underline; text-underline-offset:2px; cursor:pointer}
+.qs-td{padding:5px 5px; background:#FFFDF8}
+.qs-td.qs-na{background:#FBF8F1}
+.qs-cbtn{display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:4px; width:110px; min-height:58px; padding:6px 7px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font:inherit; text-align:left; cursor:pointer; transition:border-color .12s, background .12s}
+.qs-cbtn:hover{border-color:var(--gold-2); background:#FFFCF3}
+.qs-cbtn.on{border-color:var(--gold); background:#FFF6E2}
+.qs-cbtn .qs-bt{font-size:11.5px; line-height:1.35; color:var(--ink); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+.qs-cbtn.has{border-color:#C9DDCC; background:#F5FBF5}
+.qs-cbtn.has:hover{border-color:var(--green)}
+.qs-cbtn.has.on{border-color:var(--gold); background:#FFF6E2}
+.qs-bd{display:block}
+.qs-badge{display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.6; white-space:nowrap}
+.qs-badge.has{background:var(--navy); color:#fff}
+.qs-badge.zero{background:transparent; color:#B9B2A2; font-weight:400}
+.qs-detail{margin-top:12px; border:1px solid var(--gold-2); background:#FFFDF8; padding:14px 16px}
+.qs-detail-title{font-size:18px; font-family:'Jua',sans-serif; color:var(--navy); overflow-wrap:anywhere; line-height:1.35}
+.qs-qlist{margin-top:8px; border-top:1px solid var(--line)}
+.qs-q .gq-meta{margin-top:8px}
+.qs-qwho{font-size:13.5px; color:var(--navy)}
+@media (max-width:900px){
+  .qs-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:560px){
+  #modal-root .sheet.sheet-qstatus{padding:16px 12px}
+  .qs-summary{grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px}
+  .qs-card.miss{grid-column:1/-1}
+  .qs-flabel{width:30px; font-size:11px}
+  .qs-rowh{min-width:128px; max-width:138px; width:132px; padding:8px 8px}
+  .qs-cname{font-size:13px}
+  .qs-cmeta{font-size:11px}
+  .qs-cbtn{width:92px; min-height:54px; padding:5px 6px}
+  .qs-th-b{min-width:102px; max-width:102px; padding:7px 4px}
+  .qs-detail{padding:12px 12px}
+  .qs-detail-title{font-size:16px}
+}

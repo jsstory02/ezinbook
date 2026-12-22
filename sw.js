@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v85)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v86)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -29,9 +29,13 @@
 
    v85 — 🔔 승인 대기 알림·배지: 승인 필요한 선생님(대표 선생님)과 반별 학생을 '선생님 관리' 버튼·
          반 카드·명단 탭·상단 배너로 표시하고, 새로 생기면 팝업·브라우저 알림으로 알립니다
-         (app.js v119 · styles.css v79) */
+         (app.js v119 · styles.css v79)
 
-const CACHE = 'munhwa-bookclub-v85';
+   v86 — 📊 고여세 질문 업로드 현황: 대표 선생님(관리자) 전용 출석부 — 고여세 반·담당 선생님별로
+         단계의 책마다 연구질문·학생질문 업로드 여부와 건수, 칸을 누르면 질문 목록
+         (app.js v120 · styles.css v80 · 서버 RPC goyeose_question_status) */
+
+const CACHE = 'munhwa-bookclub-v86';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
