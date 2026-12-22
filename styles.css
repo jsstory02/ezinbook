@@ -418,6 +418,44 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
   .sa-main b{font-size:15px}
 }
 
+/* ---------- 🔔 승인 대기 배지 · 배너 ---------- */
+.nbadge{
+  display:inline-flex; align-items:center; justify-content:center;
+  min-width:18px; height:18px; padding:0 5px; border-radius:999px;
+  background:var(--rose); color:#fff; font-family:'Gowun Dodum', Pretendard, sans-serif;
+  font-size:11px; font-weight:700; line-height:1; letter-spacing:0; vertical-align:1px;
+}
+.nbadge[hidden]{display:none !important}
+.btn .nbadge{margin-left:6px}
+.chip .nbadge{margin-left:5px}
+.approval-slot[hidden]{display:none !important}
+.approval-banner{
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+  background:#FDF1EF; border:1px solid #E7C4BF; border-radius:14px;
+  padding:9px 12px; margin:0 0 12px; font-size:14px; color:var(--navy);
+}
+.approval-banner .ab-lead{font-weight:700; color:var(--rose); white-space:nowrap}
+.approval-banner .ab-dot{color:#C9A8A3}
+.approval-banner .ab-go{
+  display:inline-flex; align-items:center; gap:4px; min-height:30px;
+  border:1px solid #DFB6B0; background:#fff; color:var(--navy);
+  border-radius:999px; padding:4px 11px; font-size:13px; font-weight:700; line-height:1.3;
+}
+.approval-banner .ab-go b{color:var(--rose); font-weight:700}
+.approval-banner .ab-go:hover{background:#FBEDEB; border-color:var(--rose)}
+.approval-banner .ab-hint{margin-left:auto; font-size:12px; color:var(--muted); white-space:nowrap}
+@media(max-width:560px){ .approval-banner .ab-hint{display:none} }
+.approval-pill{
+  display:inline-block; align-self:flex-start; white-space:nowrap;
+  background:#F6E4E2; color:var(--rose); border:1px solid #EBCBC7;
+  border-radius:999px; padding:3px 11px; font-size:12.5px; font-weight:700; line-height:1.4;
+}
+.approval-pill b{font-weight:700}
+.approval-pill[hidden]{display:none !important}
+/* 승인 대기 팝업 카드 (제출 알림 카드와 같은 자리) */
+.sa-card.ap-card{pointer-events:auto; border-color:#E7C4BF; border-left-color:var(--rose)}
+.sa-kind.ap{background:#F6E4E2; color:var(--rose)}
+
 /* 알림에서 '바로 보기'로 들어온 글 — 잠깐 빛나게 */
 .witem.alert-hit{animation:alertHit 1.5s ease 3; border-radius:12px}
 @keyframes alertHit{

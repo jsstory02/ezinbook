@@ -886,6 +886,8 @@ function renderTopbar(active) {
 function logoutTeacher() {
   stopSubmitWatch();
   alertWatch.cards = [];
+  approvalState.popup = null;
+  approvalState.teachers = [];
   renderAlertCards();
   clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render();
 }
@@ -1052,6 +1054,13 @@ const alertWatch = {
   pushSynced: false,   // 이번 화면에서 푸시 구독을 서버와 한 번 맞췄는지
   pushOk: false,       // 이 기기의 웹 푸시 구독이 서버에 저장돼 있는지
   cards: [],    // 지금 떠 있는 알림 카드(최신이 앞)
+  approvals: { teachers: {}, students: {} },   // 이미 알린 승인 대기 교사 id · 반별 학생 건수
+};
+
+/* 🔔 승인 대기 — 교사(대표 선생님만)와 반별 학생 중 승인을 기다리는 건수 */
+const approvalState = {
+  teachers: [],   // 승인 대기 선생님 목록 (teacher_admin_list 중 is_approved=false)
+  popup: null,    // 상단에 떠 있는 승인 대기 팝업(닫거나 처리하면 지움)
 };
 
 /* 이 기기의 브라우저 알림 권한: 'granted' | 'denied' | 'default' | 'unsupported' */
@@ -1255,6 +1264,7 @@ async function toggleSubmitAlert() {
   if (!next) {
     stopSubmitWatch();
     alertWatch.cards = [];
+    approvalState.popup = null;
     renderAlertCards();
     paintAlertToggles();
     /* 이 기기의 푸시만 끕니다 — 브라우저 구독 해제 + 서버에서 이 endpoint 한 줄만 삭제 */
@@ -1307,6 +1317,7 @@ function startSubmitWatch() {
   alertWatch.startedAt = Date.now();
   alertWatch.counts = {};
   alertWatch.seen = {};
+  alertWatch.approvals = { teachers: {}, students: {} };
   alertWatch.lastPoll = 0;
   pollSubmissions(true);            // 지금 글 수를 기준선으로 잡습니다(이때는 알리지 않음)
   alertWatch.timer = setInterval(() => pollSubmissions(false), ALERT_POLL_MS);
@@ -1331,9 +1342,13 @@ function syncSubmitWatch() {
   else {
     stopSubmitWatch();
     /* 로그아웃했는데 지난 알림 카드가 남아 있으면 지웁니다(누를 수 없는 카드). */
-    if (!store.teacher && alertWatch.cards.length) {
-      alertWatch.cards = [];
-      renderAlertCards();
+    if (!store.teacher) {
+      approvalState.teachers = [];
+      if (alertWatch.cards.length || approvalState.popup) {
+        alertWatch.cards = [];
+        approvalState.popup = null;
+        renderAlertCards();
+      }
     }
   }
   paintAlertToggles();
@@ -1372,6 +1387,7 @@ async function pollSubmissions(first) {
     const classes = await rpc('class_list', targs(), 12000);
     if (!Array.isArray(classes)) return;
     store.classes = classes;   // 반 목록도 조용히 최신으로 (새 반·이름·글 수)
+    await checkApprovals(classes);   // 승인 대기 교사·학생이 새로 생기면 알림
     const grown = [];
     classes.forEach((c) => {
       if (!c || !c.id) return;
@@ -1449,6 +1465,9 @@ function alertRoot() {
   root.addEventListener('click', (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
+    const apGo = t.closest('[data-ap-go]');
+    if (apGo) { approvalState.popup = null; renderAlertCards(); goApprovalTarget(apGo.dataset.apGo); return; }
+    if (t.closest('[data-ap-close]')) { approvalState.popup = null; renderAlertCards(); return; }
     if (t.closest('[data-sa-clear]')) {
       alertWatch.cards = [];
       renderAlertCards();
@@ -1492,14 +1511,37 @@ function pushSubmitAlerts(items) {
 function renderAlertCards() {
   const root = alertRoot();
   const list = alertWatch.cards;
-  if (!list.length) {
+  const ap = approvalState.popup;
+  if (!list.length && !ap) {
     root.hidden = true;
     root.innerHTML = '';
     return;
   }
   root.hidden = false;
+  const apParts = ap ? approvalParts(ap.teachers, ap.students) : [];
+  const apDetail = [];
+  if (ap) {
+    if (ap.names && ap.names.length) apDetail.push(`${ap.names.join(', ')} 선생님 가입 승인`);
+    if (ap.classNames && ap.classNames.length) apDetail.push(`${ap.classNames.join(', ')} 학생 승인`);
+  }
+  const apHTML = ap ? `
+    <article class="sa-card ap-card" role="status">
+      <div class="sa-top">
+        <span class="sa-class">🔔 승인 대기</span>
+        <span class="sa-kind ap">승인 필요</span>
+        <span class="sa-time">${esc(alertClock(ap.at))}</span>
+      </div>
+      <div class="sa-main"><b>${esc(apParts.join(' · '))}</b> 승인을 기다리고 있어요</div>
+      ${apDetail.length ? `<p class="sa-prev">${esc(apDetail.join(' · '))}</p>` : ''}
+      <div class="sa-acts">
+        ${ap.teachers > 0 && isListAdmin() ? '<button type="button" class="btn sm primary" data-ap-go="teachers">선생님 승인</button>' : ''}
+        ${ap.students > 0 ? '<button type="button" class="btn sm primary" data-ap-go="students">학생 승인</button>' : ''}
+        <button type="button" class="btn sm ghost" data-ap-close>닫기</button>
+      </div>
+    </article>` : '';
   root.innerHTML = `
-    <div class="sa-head">
+    ${apHTML}
+    ${list.length ? `<div class="sa-head">
       <b>🔔 새 제출 ${list.length}건</b>
       <button type="button" class="sa-closeall" data-sa-clear>모두 닫기</button>
     </div>
@@ -1518,7 +1560,7 @@ function renderAlertCards() {
             <button type="button" class="btn sm ghost" data-sa-close="${esc(a.id)}">닫기</button>
           </div>
         </article>`).join('')}
-    </div>`;
+    </div>` : ''}`;
 }
 
 /* ---- 브라우저(OS) 알림 ---- */
@@ -1545,6 +1587,183 @@ async function notifyBrowserAlerts(items) {
     if (reg && reg.showNotification) { await reg.showNotification(title, opts); return; }
     new Notification(title, opts);
   } catch (e) { /* 브라우저 알림을 못 띄워도 앱 안 팝업은 그대로 뜹니다 */ }
+}
+
+/* ============================================================
+   🔔 승인 대기 알림·배지 — 승인 필요한 선생님(대표 선생님만)과 학생
+   ------------------------------------------------------------
+   · '내 반' 화면의 상단 배너 · 반 카드 · 명단 탭 · 선생님 관리 버튼 배지
+   · 이 기기 알림이 켜져 있으면 7초 폴링에서 새 승인 대기 교사·학생을 감지해
+     위쪽 팝업 카드와 (허용 시) 브라우저 알림으로 알립니다.
+   · 같은 승인 건은 교사 id · 반별 대기 건수로 한 번만 알립니다(중복 억제).
+   ============================================================ */
+function approvalParts(tCount, sCount) {
+  const parts = [];
+  if (tCount > 0) parts.push(`선생님 ${tCount}명`);
+  if (sCount > 0) parts.push(`학생 ${sCount}명`);
+  return parts;
+}
+function pendingClasses() {
+  return (store.classes || []).filter((c) => c && Number(c.pending_count) > 0);
+}
+function pendingStudentTotal() {
+  return pendingClasses().reduce((n, c) => n + (Number(c.pending_count) || 0), 0);
+}
+function approvalBannerHTML() {
+  const t = isListAdmin() ? approvalState.teachers.length : 0;
+  const s = pendingStudentTotal();
+  if (!t && !s) return '';
+  const bits = [];
+  if (t) bits.push(`<button type="button" class="ab-go" data-approval-go="teachers" aria-label="승인 대기 선생님 ${t}명 확인">선생님 <b>${t}명</b> →</button>`);
+  if (s) bits.push(`<button type="button" class="ab-go" data-approval-go="students" aria-label="승인 대기 학생 ${s}명 확인">학생 <b>${s}명</b> →</button>`);
+  return `<div class="approval-banner" role="status" aria-live="polite">
+      <span class="ab-lead">🔔 승인 대기:</span>
+      ${bits.join('<span class="ab-dot" aria-hidden="true">·</span>')}
+      <span class="ab-hint">눌러서 바로 확인</span>
+    </div>`;
+}
+function approvalAdminLabelInner(label) {
+  const n = isListAdmin() ? approvalState.teachers.length : 0;
+  return `${esc(label)}${n > 0 ? ` <span class="nbadge" aria-label="승인 대기 선생님 ${n}명">${n}</span>` : ''}`;
+}
+function paintApprovalUI() {
+  $$('[data-approval-admin-label]').forEach((el) => {
+    el.innerHTML = approvalAdminLabelInner(el.dataset.approvalAdminLabel || '👥 선생님 관리');
+  });
+  $$('[data-approval-banner]').forEach((el) => {
+    const html = approvalBannerHTML();
+    el.innerHTML = html;
+    el.hidden = !html;
+  });
+  $$('[data-class-pending]').forEach((el) => {
+    const c = (store.classes || []).find((x) => x && x.id === el.dataset.classPending);
+    const n = c ? Number(c.pending_count) || 0 : 0;
+    el.hidden = !(n > 0);
+    if (n > 0) el.innerHTML = `⏳ 승인 대기 <b>${n}</b>명`;
+  });
+  $$('[data-roster-badge]').forEach((el) => {
+    const c = (store.classes || []).find((x) => x && x.id === el.dataset.rosterBadge);
+    const n = c ? Number(c.pending_count) || 0 : 0;
+    el.hidden = !(n > 0);
+    el.textContent = n > 0 ? String(n) : '';
+  });
+}
+function goApprovalTarget(kind) {
+  if (kind === 'teachers' && isListAdmin()) { openTeacherAdmin(); return; }
+  const pend = pendingClasses();
+  if (!pend.length) { toast('지금은 승인 대기 중인 학생이 없어요'); return; }
+  const h = `#/teacher/class/${pend[0].id}?tab=roster`;
+  if (location.hash === h) render(); else location.hash = h;
+}
+/* 선생님 관리 목록을 받은 직후 — 대기 중인 선생님만 추려 배지·배너를 맞춥니다.
+   markSeen=true 이면 이미 화면에서 본 대기 교사로 기록해 다음 폴링에서 또 알리지 않습니다. */
+function applyAdminTeacherList(list, markSeen) {
+  if (!Array.isArray(list)) return;
+  approvalState.teachers = list.filter((x) => x && !x.is_approved);
+  const live = {};
+  approvalState.teachers.forEach((x) => {
+    live[x.id] = true;
+    if (markSeen && alertWatch.approvals) alertWatch.approvals.teachers[x.id] = true;
+  });
+  if (alertWatch.approvals) {
+    Object.keys(alertWatch.approvals.teachers).forEach((id) => { if (!live[id]) delete alertWatch.approvals.teachers[id]; });
+  }
+  syncApprovalPopup();
+  paintApprovalUI();
+}
+/* 팝업이 떠 있는 동안 승인해서 건수가 줄면 팝업 내용도 맞추고, 둘 다 0이면 닫습니다. */
+function syncApprovalPopup() {
+  const p = approvalState.popup;
+  if (!p) return;
+  p.teachers = isListAdmin() ? approvalState.teachers.length : 0;
+  p.students = pendingStudentTotal();
+  if (!p.teachers && !p.students) approvalState.popup = null;
+  renderAlertCards();
+}
+/* 학생을 허락·거절해 그 반의 승인 대기 수가 줄었을 때 — 카드·탭 배지와 중복 기록을 맞춥니다. */
+function noteClassPendingChanged(classId, nextCount) {
+  const n = Math.max(0, Number(nextCount) || 0);
+  const c = (store.classes || []).find((x) => x && x.id === classId);
+  if (c) c.pending_count = n;
+  if (alertWatch.approvals) {
+    if (n <= 0) delete alertWatch.approvals.students[classId];
+    else alertWatch.approvals.students[classId] = n;
+  }
+  syncApprovalPopup();
+  paintApprovalUI();
+}
+async function checkApprovals(classes) {
+  if (!store.teacher) return;
+  let pendingTeachers = null;
+  if (isListAdmin()) {
+    try {
+      const list = await rpc('teacher_admin_list', targs(), 12000);
+      if (Array.isArray(list)) pendingTeachers = list.filter((x) => x && !x.is_approved);
+    } catch (e) { pendingTeachers = null; }
+  }
+  const seenT = alertWatch.approvals.teachers;
+  const seenS = alertWatch.approvals.students;
+  const newTeachers = [];
+  const newStudents = [];
+  if (pendingTeachers) {
+    approvalState.teachers = pendingTeachers;
+    const live = {};
+    pendingTeachers.forEach((x) => {
+      live[x.id] = true;
+      if (!seenT[x.id]) newTeachers.push(x);
+      seenT[x.id] = true;
+    });
+    Object.keys(seenT).forEach((id) => { if (!live[id]) delete seenT[id]; });
+  }
+  (classes || []).forEach((c) => {
+    if (!c || !c.id) return;
+    const n = Number(c.pending_count) || 0;
+    const prev = Number(seenS[c.id]) || 0;
+    if (n > prev) newStudents.push({ cls: c, add: n - prev });
+    if (n <= 0) delete seenS[c.id];
+    else seenS[c.id] = n;
+  });
+  paintApprovalUI();
+  if (!newTeachers.length && !newStudents.length) return;
+  showApprovalAlert(newTeachers, newStudents);
+}
+function showApprovalAlert(newTeachers, newStudents) {
+  const t = isListAdmin() ? approvalState.teachers.length : 0;
+  const s = pendingStudentTotal();
+  const firstStCls = pendingClasses()[0];
+  approvalState.popup = {
+    teachers: t,
+    students: s,
+    names: newTeachers.map((x) => String(x.name || '').trim()).filter(Boolean),
+    classNames: Array.from(new Set(newStudents.map((x) => classNick(x.cls.name)))),
+    at: Date.now(),
+    url: (t > 0 || !firstStCls) ? '#/teacher' : `#/teacher/class/${firstStCls.id}?tab=roster`,
+  };
+  renderAlertCards();
+  notifyApprovalBrowser(approvalState.popup);
+}
+async function notifyApprovalBrowser(p) {
+  if (!p) return;
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const parts = approvalParts(p.teachers, p.students);
+    if (!parts.length) return;
+    const detail = [];
+    if (p.names && p.names.length) detail.push(`${p.names.join(', ')} 선생님 가입 승인`);
+    if (p.classNames && p.classNames.length) detail.push(`${p.classNames.join(', ')} 학생 승인`);
+    const title = `🔔 승인 대기 — ${parts.join(' · ')}`;
+    const opts = {
+      body: detail.join(' · ') || '눌러서 바로 확인',
+      tag: `approval-${p.url}-${p.at}`,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/favicon-64.png',
+      data: { url: p.url || '#/teacher' },
+    };
+    let reg = null;
+    try { reg = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null; } catch (e) { reg = null; }
+    if (reg && reg.showNotification) { await reg.showNotification(title, opts); return; }
+    new Notification(title, opts);
+  } catch (e) { /* 브라우저 알림을 못 띄워도 앱 안 팝업은 그대로 */ }
 }
 
 /* ---------------- router ---------------- */
@@ -1728,8 +1947,14 @@ async function viewTeacherHome() {
   renderTopbar('classes');
   await syncTeacherFlags();
   if (!store.teacher) return;
-  const classes = await rpc('class_list', targs());
+  /* 대표 선생님은 승인 대기 선생님 목록도 함께 받아 배지·배너에 씁니다. */
+  const [classes, adminList] = await Promise.all([
+    rpc('class_list', targs()),
+    isListAdmin() ? rpc('teacher_admin_list', targs(), 12000).catch(() => null) : Promise.resolve(null),
+  ]);
   store.classes = classes;
+  if (adminList) applyAdminTeacherList(adminList, false);
+  else if (!isListAdmin()) approvalState.teachers = [];
   /* [내 북클럽]과 [고여세 독서모임]을 나눠 봅니다. 기존 반은 모두 내 북클럽에 그대로 있고,
      반 정보 수정에서 '고여세 그룹 반으로 지정'을 켜면 고여세 쪽으로 옮겨집니다. */
   const mine = classes.filter((c) => !c.is_goyeose);
@@ -1753,7 +1978,7 @@ async function viewTeacherHome() {
         <div><b>${c.writing_count}</b>질문·글</div>
         <div><b>${c.quiz_count}</b>퀴즈</div>
       </div>
-      ${Number(c.pending_count) > 0 ? `<div class="tag gold" style="margin-top:8px">⏳ 승인을 기다리는 학생 ${c.pending_count}명</div>` : ''}
+      <div class="approval-pill" data-class-pending="${esc(c.id)}" hidden></div>
       <div class="tiny muted" style="margin-top:8px">📚 학생에게 보여줄 책: ${visibleStagesLabel(c.visible_stages)}</div>
     </a>`;
 
@@ -1765,12 +1990,12 @@ async function viewTeacherHome() {
       </div>
       <div class="row wrap">
         ${alertToggleHTML('big')}
-        ${isListAdmin() ? '<button class="btn ghost sm" id="btn-teacher-admin">👥 선생님 관리</button>' : ''}
+        ${isListAdmin() ? `<button class="btn ghost sm" id="btn-teacher-admin"><span data-approval-admin-label="👥 선생님 관리"></span></button>` : ''}
         <button class="btn ghost sm" id="btn-teacher-set">선생님 설정</button>
         <button class="btn primary" id="btn-new-class">+ 새 반 만들기</button>
       </div>
     </div>
-    <p class="tiny muted" id="alert-hint" style="margin:-6px 0 14px"></p>
+    <div class="approval-slot" data-approval-banner hidden></div>
     <div class="chips" id="th-tabs" style="margin:0 0 14px">
       <button type="button" class="chip" data-thtab="mine">🏫 내 북클럽 <b>${mine.length}</b></button>
       <button type="button" class="chip" data-thtab="goyeose">🌿 고여세 독서모임 <b>${goy.length}</b></button>
@@ -1832,6 +2057,7 @@ async function viewTeacherHome() {
     $$('[data-copy]', box).forEach((b) => b.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation(); copyText(b.dataset.copy);
     }));
+    paintApprovalUI();
   };
   $$('#th-tabs [data-thtab]', $('#view')).forEach((b) => b.addEventListener('click', () => {
     tab = b.dataset.thtab === 'goyeose' ? 'goyeose' : 'mine';
@@ -1844,6 +2070,7 @@ async function viewTeacherHome() {
   if (setBtn) setBtn.addEventListener('click', openTeacherSettings);
   const adminBtn = $('#btn-teacher-admin');
   if (adminBtn) adminBtn.addEventListener('click', openTeacherAdmin);
+  paintApprovalUI();
   paintAlertToggles();
 }
 
@@ -1867,6 +2094,7 @@ function openTeacherAdmin() {
         let list = [];
         try { list = await rpc('teacher_admin_list', targs()) || []; }
         catch (e) { body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+        applyAdminTeacherList(list, true);
         const pending = list.filter((x) => !x.is_approved).length;
         body.innerHTML = `
           <p class="tiny muted" style="margin:0 0 8px">전체 ${list.length}명 · 승인 대기 <b>${pending}</b>명</p>
@@ -2001,13 +2229,14 @@ function openTeacherSettings() {
     ${isListAdmin() ? `<div class="card flat" style="background:#F4F8F1;border:1px solid #DDE8D5;margin-top:12px">
       <b class="small">👥 선생님 관리</b>
       <p class="tiny muted" style="margin:4px 0 0">새로 가입한 선생님을 승인하고, 고여세 테이블리더 권한을 켜고 끕니다.</p>
-      <button type="button" class="btn sm primary" id="t-admin" style="margin-top:8px">선생님 명단 · 승인 관리</button>
+      <button type="button" class="btn sm primary" id="t-admin" style="margin-top:8px"><span data-approval-admin-label="👥 선생님 명단 · 승인 관리"></span></button>
     </div>` : ''}
     <div class="center" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
       <button type="button" class="linkbtn small" id="t-delete" style="color:#9A5A52">계정 탈퇴</button>
       <div class="tiny muted">탈퇴해도 아이들의 질문·글은 보관돼요. 선생님 개인 자료(퀴즈·수업 자료·개인 목록)만 정리됩니다.</div>
     </div>`, {
     onMount(wrap, close) {
+      paintApprovalUI();
       $('#t-logout', wrap).addEventListener('click', () => { close(); clearCatalogCache(); saveTeacher(null); location.hash = '#/'; render(); });
       const tAdmin = $('#t-admin', wrap);
       if (tAdmin) tAdmin.addEventListener('click', () => { close(); openTeacherAdmin(); });
@@ -3072,6 +3301,7 @@ function openNewClass(goyeose) {
 async function viewClass(classId, query) {
   renderTopbar('classes');
   let classes = store.classes || await rpc('class_list', targs());
+  store.classes = classes;
   let cls = classes.find((c) => c.id === classId);
   if (!cls) {
     /* 🔔 알림에서 막 만든 반으로 바로 올 때처럼 목록이 낡아 있으면 한 번 새로 받아 봅니다. */
@@ -3112,7 +3342,7 @@ async function viewClass(classId, query) {
     <div class="chips" style="margin:16px 0">
       <a class="chip ${tab === 'notice' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=notice">📢 공지</a>
       <a class="chip ${tab === 'writings' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=writings">✍️ 질문·글 ${cls.writing_count}</a>
-      <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}${Number(cls.pending_count) > 0 ? ` <span class="tag gold">⏳${cls.pending_count}</span>` : ''}</a>
+      <a class="chip ${tab === 'roster' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=roster">🙋 명단 ${cls.student_count}<span class="nbadge" data-roster-badge="${esc(cls.id)}" hidden></span></a>
       <a class="chip ${tab === 'quiz' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=quiz">⚡ 퀴즈</a>
       <a class="chip ${tab === 'books' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=books">📚 읽은 책</a>
       <a class="chip ${tab === 'journal' ? 'on' : ''}" href="#/teacher/class/${classId}?tab=journal">📝 수업일지</a>
@@ -3125,6 +3355,7 @@ async function viewClass(classId, query) {
   $('#edit-class').addEventListener('click', () => openClassEdit(cls));
   const visBtn = $('#edit-vis');
   if (visBtn) visBtn.addEventListener('click', () => openStudentVisibility(cls));
+  paintApprovalUI();
   paintAlertToggles();
 
   const body = $('#tab-body');
@@ -7471,6 +7702,7 @@ async function classRoster(body, cls) {
     busy(b, true);
     try {
       await rpc('teacher_student_approve', targs({ p_class_id: cls.id, p_student_id: b.dataset.approve, p_approve: true }));
+      noteClassPendingChanged(cls.id, (Number(cls.pending_count) || 0) - 1);
       toast(`${b.dataset.name} 학생을 들여보냈어요`); render();
     } catch (e) { toast(e.message, 'err'); busy(b, false); }
   }));
@@ -7479,6 +7711,7 @@ async function classRoster(body, cls) {
     busy(b, true);
     try {
       await rpc('teacher_student_approve', targs({ p_class_id: cls.id, p_student_id: b.dataset.reject, p_approve: false }));
+      noteClassPendingChanged(cls.id, (Number(cls.pending_count) || 0) - 1);
       toast('신청을 거절했어요'); render();
     } catch (e) { toast(e.message, 'err'); busy(b, false); }
   }));
@@ -12269,6 +12502,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (permBtn) { e.preventDefault(); askAlertPermission(); return; }
     const t = e.target.closest && e.target.closest('[data-alert-toggle]');
     if (t) { e.preventDefault(); toggleSubmitAlert(); return; }
+    const apBtn = e.target.closest && e.target.closest('[data-approval-go]');
+    if (apBtn) { e.preventDefault(); goApprovalTarget(apBtn.dataset.approvalGo); return; }
     const b = e.target.closest && e.target.closest('[data-logout]');
     if (!b) return;
     e.preventDefault();

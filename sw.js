@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v84)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v85)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -25,9 +25,13 @@
    v83 — 🗂️ 회차 자료·회차 기본 자료·고여세 반 단계 아이콘을 화투패에서 서류함(🗂️)으로 교체 (app.js v117 · styles.css v77)
 
    v84 — 🔔 이 기기 알림 켜짐/꺼짐 토글 수정: 누른 즉시 표시가 바뀌고 언제든 다시 켜고 끌 수 있음.
-         기기(폰·패드·컴퓨터)마다 따로 — 이 기기 endpoint 구독만 켜고 끕니다 (app.js v118 · styles.css v78) */
+         기기(폰·패드·컴퓨터)마다 따로 — 이 기기 endpoint 구독만 켜고 끕니다 (app.js v118 · styles.css v78)
 
-const CACHE = 'munhwa-bookclub-v84';
+   v85 — 🔔 승인 대기 알림·배지: 승인 필요한 선생님(대표 선생님)과 반별 학생을 '선생님 관리' 버튼·
+         반 카드·명단 탭·상단 배너로 표시하고, 새로 생기면 팝업·브라우저 알림으로 알립니다
+         (app.js v119 · styles.css v79) */
+
+const CACHE = 'munhwa-bookclub-v85';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
