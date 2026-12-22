@@ -22,7 +22,7 @@
     url: 'https://lijwolhwjbbsokodzrzm.supabase.co',
     anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxpandvbGh3amJic29rb2R6cnptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2NzUxNDAsImV4cCI6MjExMjI1MTE0MH0.LASjXZL6b9E_iy83wkVlIyx5_wgoiLg_pdjRTwJDDhc'
   };
-  var QSTATE = { state: 'loading', viewOnly: false, isAdmin: false };
+  var QSTATE = { state: 'loading', viewOnly: false, isAdmin: false, truncated: false, total: 0 };
 
   function readTeacher() {
     try { return JSON.parse(localStorage.getItem('ijiin.teacher') || 'null'); } catch (e) { return null; }
@@ -146,8 +146,14 @@
     var on = QSTATE.state === 'ok' && QSTATE.viewOnly && active === 'q';
     document.body.classList.toggle('ro-print-guard', !!on);
   }
+  function hideQuestionTrunc() {
+    var tn = $('#q-trunc');
+    if (tn) { tn.hidden = true; tn.textContent = ''; }
+    QSTATE.truncated = false;
+  }
   function showQuestionLoginPrompt() {
     showQuestionFilters(false);
+    hideQuestionTrunc();
     $('#q-count').textContent = '';
     $('#q-body').innerHTML = '<div class="empty q-login">🔒 질문 아카이브는 <b>선생님 로그인</b> 후 볼 수 있어요.' +
       '<span class="tiny">북클럽 앱에서 선생님으로 로그인한 브라우저에서 열면 그대로 보입니다.</span>' +
@@ -156,12 +162,35 @@
   }
   function showQuestionError(msg) {
     showQuestionFilters(false);
+    hideQuestionTrunc();
     $('#q-count').textContent = '';
     var m = String(msg || '질문을 불러오지 못했어요.');
     $('#q-body').innerHTML = '<div class="empty">⚠️ ' + esc(m) +
       '<br><span class="tiny">선생님 로그인이 풀렸다면 북클럽 앱에서 다시 로그인해 주세요.</span>' +
       '<br><a class="go-login" href="/#/teacher/login">북클럽 앱 열기 →</a></div>';
     syncPrintGuard();
+  }
+  /* 서버 페이지 나눔(goyeose_question_board[p_limit·p_offset] — 2026-12-22 SQL) 대응.
+     · 운영진(is_admin): p_limit 5000 한 번으로 전체(1,880건)를 받습니다.
+     · 일반 선생님: 50건씩 이어 받아 서버 상한(200건)까지. 그 뒤 truncated 면 안내 문구.
+     · 예전 RPC(p_limit 없음)면 응답에 total 이 없으니 받은 그대로 돌려줍니다. */
+  function fetchQuestionBoard(teacher, isAdmin) {
+    var base = { p_name: teacher.name, p_code: teacher.code };
+    if (isAdmin) {
+      return rpc('goyeose_question_board', Object.assign({ p_limit: 5000, p_offset: 0 }, base))
+        .catch(function () { return rpc('goyeose_question_board', base); });
+    }
+    var all = [];
+    function next(off) {
+      return rpc('goyeose_question_board', Object.assign({ p_limit: 50, p_offset: off }, base)).then(function (r) {
+        if (!r || !Object.prototype.hasOwnProperty.call(r, 'total')) return r;   /* 예전 RPC */
+        var part = r.items || [];
+        all = all.concat(part);
+        if (r.has_more && part.length && all.length < 3000) return next(off + part.length);
+        return Object.assign({}, r, { items: all });
+      });
+    }
+    return next(0).catch(function () { return rpc('goyeose_question_board', base); });
   }
   function loadQuestionArchive() {
     var teacher = readTeacher();
@@ -176,9 +205,11 @@
       if (info.is_approved === false) throw new Error('가입 승인을 기다리고 있어요. 승인 후 볼 수 있어요.');
       QSTATE.isAdmin = !!info.is_admin;
       QSTATE.viewOnly = !info.is_admin;
-      return rpc('goyeose_question_board', { p_name: teacher.name, p_code: teacher.code });
+      return fetchQuestionBoard(teacher, QSTATE.isAdmin);
     }).then(function (res) {
       var raw = (res && res.items) || [];
+      QSTATE.truncated = !!(res && res.truncated);
+      QSTATE.total = (res && res.total != null) ? res.total : raw.length;
       /* 자료실의 질문 아카이브는 카페에서 모은 질문(source='cafe')만 보여 줍니다. */
       DATA.questions = raw.filter(function (x) { return (x.source || 'cafe') === 'cafe'; }).map(function (x) {
         return {
@@ -191,6 +222,13 @@
       });
       QSTATE.state = 'ok';
       showQuestionFilters(true);
+      var tn = $('#q-trunc');
+      if (tn) {
+        tn.hidden = !QSTATE.truncated;
+        tn.textContent = QSTATE.truncated
+          ? '전체 ' + nf(QSTATE.total) + '건 중 최근 ' + nf(raw.length) + '건만 불러왔어요. 지난 질문은 북클럽 앱의 고여세 질문 모아 보기에서 시즌을 골라 찾아볼 수 있어요.'
+          : '';
+      }
       applyQuestionGuard();
       renderQuestions();
       syncPrintGuard('q');
