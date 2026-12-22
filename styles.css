@@ -335,20 +335,32 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .toast.err{background:var(--rose)}
 @keyframes pop{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
 
-/* ---------- 🔔 제출 알림 — 켜짐/꺼짐 단추 ---------- */
+/* ---------- 🔔 제출 알림 — 이 기기 켜짐/꺼짐 토글 ---------- */
 .alert-toggle{
-  display:inline-flex; align-items:center; gap:5px; font-weight:700; white-space:nowrap;
-  border-radius:999px; padding:7px 12px; min-height:34px;
+  display:inline-flex; align-items:center; gap:6px; font-weight:700; white-space:nowrap;
+  border-radius:999px; padding:5px 12px 5px 8px; min-height:34px; box-shadow:none;
 }
+.alert-toggle:hover{transform:none; box-shadow:none}
+.alert-toggle .at-sw{
+  position:relative; width:30px; height:18px; border-radius:999px; flex:0 0 auto;
+  background:#D9CDB6; transition:background .15s ease;
+}
+.alert-toggle .at-sw::after{
+  content:''; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%;
+  background:#fff; transition:left .15s ease;
+}
+.alert-toggle.on .at-sw{background:var(--gold)}
+.alert-toggle.on .at-sw::after{left:14px}
 .alert-toggle .at-ico{font-size:14px; line-height:1}
 .alert-toggle.on{background:#FFF6E3; border-color:var(--gold-2); color:#8A6520}
 .alert-toggle.on:hover{background:#FCEFD4; border-color:var(--gold)}
-.alert-toggle.off{background:#fff; border-color:var(--line); color:var(--muted); box-shadow:none}
+.alert-toggle.off{background:#fff; border-color:var(--line); color:var(--muted)}
 .alert-toggle.off:hover{color:var(--navy-2); border-color:#D9CDB6}
-.alert-toggle.big{padding:8px 14px; min-height:38px; font-size:14px}
+.alert-toggle.big{padding:6px 14px 6px 10px; min-height:38px; font-size:14px}
 /* 상단바 단추는 폰에서 종만 남겨 좁은 줄에 끼지 않게 합니다. */
 @media(max-width:620px){
-  .alert-toggle.top{padding:7px 9px}
+  .alert-toggle.top{padding:6px 9px}
+  .alert-toggle.top .at-sw,
   .alert-toggle.top .atlabel{display:none}
 }
 

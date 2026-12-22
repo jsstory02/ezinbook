@@ -1031,9 +1031,11 @@ function renderTabbar(active, role) {
      (DB는 그대로 두고 이미 있는 RPC 만 씁니다.)
    · 화면 위쪽에 팝업 카드가 뜨고(브라우저 알림 권한이 없어도 뜹니다),
      브라우저 알림을 켜 두면 다른 창·탭을 보고 있을 때도 함께 뜹니다.
-   · 상단바·내 반·반 화면의 🔔 알림 켜짐/꺼짐 단추로 켜고 끕니다(기기에 저장).
+   · 상단바·내 반·반 화면의 '이 기기 알림' 단추로 켜고 끕니다.
+     → 이 기기(브라우저)의 localStorage 와 이 기기의 푸시 구독(endpoint) 하나만 바꿉니다.
+       폰·패드·컴퓨터는 각각 따로 켜고 꺼요 (한 기기에서 꺼도 다른 기기 알림은 그대로).
    ============================================================ */
-const ALERT_KEY = 'ijiin.submitAlert';   // '0' 이면 꺼짐 · 그 밖에는 켜짐(기본)
+const ALERT_KEY = 'ijiin.submitAlert';   // 이 기기에만 저장 — '0' 이면 꺼짐 · 그 밖에는 켜짐(기본)
 const ALERT_POLL_MS = 7000;              // 7초마다 새 글 확인
 const ALERT_MAX_CARDS = 12;              // 한꺼번에 쌓일 때 화면에 남길 카드 수
 
@@ -1048,8 +1050,15 @@ const alertWatch = {
   names: {},    // class_id → 반 이름
   seen: {},     // 이미 알린 writing id
   pushSynced: false,   // 이번 화면에서 푸시 구독을 서버와 한 번 맞췄는지
+  pushOk: false,       // 이 기기의 웹 푸시 구독이 서버에 저장돼 있는지
   cards: [],    // 지금 떠 있는 알림 카드(최신이 앞)
 };
+
+/* 이 기기의 브라우저 알림 권한: 'granted' | 'denied' | 'default' | 'unsupported' */
+function alertPerm() {
+  if (!('Notification' in window)) return 'unsupported';
+  try { return Notification.permission || 'default'; } catch (e) { return 'unsupported'; }
+}
 
 function alertEnabled() {
   try { return localStorage.getItem(ALERT_KEY) !== '0'; } catch (e) { return true; }
@@ -1067,43 +1076,75 @@ function alertPreview(text) {
   return s.length > 90 ? `${s.slice(0, 90)}…` : s;
 }
 
-/* ---- 켜고 끄는 단추 (상단바 · 내 반 · 반 화면) ---- */
+/* ---- 켜고 끄는 단추 (상단바 · 내 반 · 반 화면) ----
+   이 기기(브라우저)에만 저장하는 알림이라 글자에 '이 기기'를 붙입니다.
+   폰에서 꺼도 패드·컴퓨터 알림은 그대로라는 걸 누르기 전에 알 수 있게. */
+function alertToggleLabel(on) { return `이 기기 알림 ${on ? '켜짐' : '꺼짐'}`; }
+function alertToggleTitle(on) {
+  return on
+    ? '이 기기에서만 알림이 켜져 있어요. 눌러서 끕니다. (폰·패드·컴퓨터 각각 따로 설정)'
+    : '이 기기 알림이 꺼져 있어요. 눌러서 켭니다. (폰·패드·컴퓨터 각각 따로 설정)';
+}
+function alertToggleInner(on) {
+  return `<span class="at-sw" aria-hidden="true"></span><span class="at-ico">${on ? '🔔' : '🔕'}</span><span class="atlabel">${alertToggleLabel(on)}</span>`;
+}
 function alertToggleHTML(extra) {
   const on = alertEnabled();
   return `<button type="button" class="btn sm alert-toggle ${on ? 'on' : 'off'}${extra ? ` ${extra}` : ''}" data-alert-toggle
-    title="${on ? '새 질문·글이 올라오면 바로 알려 드려요. 눌러서 끕니다.' : '알림이 꺼져 있어요. 눌러서 켭니다.'}">
-    <span class="at-ico">${on ? '🔔' : '🔕'}</span><span class="atlabel">알림 ${on ? '켜짐' : '꺼짐'}</span></button>`;
+    role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${alertToggleLabel(on)}"
+    title="${alertToggleTitle(on)}">${alertToggleInner(on)}</button>`;
 }
 function paintAlertToggles() {
   const on = alertEnabled();
+  const perm = alertPerm();
   $$('[data-alert-toggle]').forEach((b) => {
     b.classList.toggle('on', on);
     b.classList.toggle('off', !on);
-    b.innerHTML = `<span class="at-ico">${on ? '🔔' : '🔕'}</span><span class="atlabel">알림 ${on ? '켜짐' : '꺼짐'}</span>`;
-    b.title = on ? '새 질문·글이 올라오면 바로 알려 드려요. 눌러서 끕니다.' : '알림이 꺼져 있어요. 눌러서 켭니다.';
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.setAttribute('aria-label', alertToggleLabel(on));
+    b.innerHTML = alertToggleInner(on);
+    b.title = alertToggleTitle(on);
   });
   const hint = document.getElementById('alert-hint');
   if (hint) {
     let tail = '';
     if (on) {
-      const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
       if (perm === 'default') tail = ' <button type="button" class="linkbtn" data-alert-perm>브라우저 알림도 함께 켜기</button>';
-      else if (perm === 'denied') tail = ' <span class="muted">· 브라우저 알림은 차단되어 있어 앱 안 팝업으로만 알려 드려요</span>';
-      else if (perm === 'granted') tail = pushSupported()
-        ? ' <span class="muted">· 폰을 닫아도 오는 알림까지 켜져 있어요</span>'
-        : ' <span class="muted">· 브라우저 알림까지 켜져 있어요</span>';
+      else if (perm === 'denied') tail = ' <span class="muted">· 브라우저 알림은 차단돼 있어 앱 안 팝업으로만 알려 드려요.</span> <button type="button" class="linkbtn" data-alert-help>차단 푸는 방법</button>';
+      else if (perm === 'granted') tail = alertWatch.pushOk
+        ? ' <span class="muted">· 이 기기에서 폰을 닫아도 오는 알림까지 켜져 있어요.</span>'
+        : ' <span class="muted">· 이 기기의 브라우저 알림까지 켜져 있어요.</span>';
     }
     hint.innerHTML = (on
-      ? '🔔 알림 켜짐 — 아이들이 질문·글을 올리면 몇 초 안에 위쪽에 팝업으로 떠요.'
-      : '🔕 알림 꺼짐 — 알림을 켜면 새 질문·글이 올라올 때 바로 알려 드려요.') + tail;
+      ? '🔔 이 기기 알림 켜짐 — 아이들이 질문·글을 올리면 몇 초 안에 위쪽에 팝업으로 떠요.'
+      : '🔕 이 기기 알림 꺼짐 — 눌러서 켜면 새 질문·글이 올라올 때 알려 드려요. 다른 기기 알림은 그대로예요.') + tail;
   }
+}
+
+/* 브라우저가 알림을 차단(denied)해 둔 기기 — 허용으로 바꾸는 길을 짧게 안내합니다. */
+function openAlertPermHelp() {
+  modal(`
+    <h2 style="margin-bottom:6px">🔔 브라우저 알림 허용 방법</h2>
+    <p class="small muted" style="margin:0 0 14px">이 기기는 브라우저 알림이 <b>차단</b>되어 있어요. 앱을 열고 있을 때는 위쪽 팝업으로 알려 드리고, <b>폰을 닫아도 오는 알림</b>을 받으려면 아래처럼 허용으로 바꿔 주세요.</p>
+    <div class="card flat tight" style="margin:0 0 10px">
+      <b>📱 삼성 인터넷</b>
+      <p class="small" style="margin:6px 0 0">주소창 왼쪽 <b>자물쇠(또는 ☰) → 사이트 설정·권한 → 알림 → 허용</b><br>
+      (안 보이면 폰 <b>설정 → 애플리케이션 → 삼성 인터넷 → 알림</b>도 켜 주세요)</p>
+    </div>
+    <div class="card flat tight" style="margin:0 0 10px">
+      <b>🌐 크롬</b>
+      <p class="small" style="margin:6px 0 0">주소창 왼쪽 <b>자물쇠 → 권한 → 알림 → 허용</b></p>
+    </div>
+    <p class="tiny muted" style="margin:0 0 14px">허용으로 바꾼 뒤 이 창을 닫고 <b>이 기기 알림</b>을 껐다가 다시 켜면, 폰을 닫아도 오는 알림까지 붙어요.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="btn primary" data-close>확인</button>
+    </div>`);
 }
 
 /* ---------- 🔔 서버 웹 푸시 (앱을 닫아도 폰으로 오는 알림) ----------
    앱 안 팝업(pollSubmissions)은 앱이 떠 있을 때만 뜹니다. 창을 닫아도 오도록
    서비스 워커에 푸시 구독을 만들어 서버(teacher_push_subscribe)에 저장합니다.
    브라우저가 push 를 지원하지 않거나 권한이 없으면 조용히 넘어가고, 앱 안 팝업은 그대로. */
-let pushSyncBusy = false;
 function pushSupported() {
   return !!(('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window));
 }
@@ -1127,18 +1168,28 @@ async function pushSwReg() {
     ]);
   } catch (e) { return null; }
 }
-/* enable=true: 구독 만들고 서버에 저장 / false: 구독 지우고 서버에서도 지움 */
-async function syncPushSubscription(enable) {
-  if (!store.teacher || !pushSupported()) return { ok: false, reason: 'unsupported' };
-  if (pushSyncBusy) return { ok: false, reason: 'busy' };
+/* 켜기·끄기는 부른 순서대로 하나씩 처리합니다.
+   껐다 켜기를 빠르게 눌러도 구독 해제·등록이 엇갈리지 않게(예전에는 처리 중이면
+   'busy'로 그냥 넘어가 다시 켜도 구독이 붙지 않을 수 있었습니다). */
+let pushSyncChain = Promise.resolve();
+function syncPushSubscription(enable) {
+  const run = () => syncPushSubscriptionNow(enable);
+  pushSyncChain = pushSyncChain.then(run, run);
+  return pushSyncChain;
+}
+/* enable=true: 이 기기 구독 만들고 서버에 저장 / false: 이 기기 구독 지우고 서버에서도 지움
+   서버 RPC(teacher_push_subscribe/unsubscribe)는 endpoint 하나만 다루므로
+   폰·패드·컴퓨터가 서로 영향을 주지 않습니다. */
+async function syncPushSubscriptionNow(enable) {
+  if (!store.teacher || !pushSupported()) { alertWatch.pushOk = false; return { ok: false, reason: 'unsupported' }; }
   /* 로그아웃 직후에도 서버 정리가 되도록 이름·코드를 지금 값으로 붙잡아 둡니다 */
   const who = targs();
-  pushSyncBusy = true;
   try {
     const reg = await pushSwReg();
-    if (!reg || !reg.pushManager) return { ok: false, reason: 'no-sw' };
+    if (!reg || !reg.pushManager) { alertWatch.pushOk = false; return { ok: false, reason: 'no-sw' }; }
     let sub = await reg.pushManager.getSubscription();
     if (!enable) {
+      alertWatch.pushOk = false;
       if (sub) {
         const endpoint = sub.endpoint;
         try { await sub.unsubscribe(); } catch (e) { /* 이미 버려진 구독 */ }
@@ -1146,7 +1197,8 @@ async function syncPushSubscription(enable) {
       }
       return { ok: true, off: true };
     }
-    if (!('Notification' in window) || Notification.permission !== 'granted') {
+    if (alertPerm() !== 'granted') {
+      alertWatch.pushOk = false;
       return { ok: false, reason: 'permission' };
     }
     if (!sub) {
@@ -1162,12 +1214,11 @@ async function syncPushSubscription(enable) {
       p_endpoint: j.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth,
       p_ua: (navigator.userAgent || '').slice(0, 300),
     }), 12000);
+    alertWatch.pushOk = true;
     return { ok: true, on: true };
   } catch (e) {
     /* 권한 거부·브라우저 미지원·서버 오류 — 앱 안 팝업만 계속 씁니다 */
     return { ok: false, reason: (e && e.message) || 'error' };
-  } finally {
-    pushSyncBusy = false;
   }
 }
 
@@ -1177,20 +1228,27 @@ async function askAlertPermission() {
     toast('이 브라우저는 알림을 지원하지 않아요. 앱 안 팝업으로 알려 드릴게요.');
     return;
   }
-  try {
-    const p = await Notification.requestPermission();
-    if (p === 'granted') {
-      const pr = await syncPushSubscription(true);
-      toast(pr.ok ? '🔔 폰을 닫아도 오는 알림까지 켰어요.' : '🔔 브라우저 알림도 함께 켰어요.');
-    } else {
-      toast('앱 안 팝업으로 알려 드릴게요. (브라우저 알림은 꺼져 있어요)');
-    }
-  } catch (e) {
-    toast('브라우저 알림을 켜지 못했어요. 앱 안 팝업으로 알려 드릴게요.');
+  let p = alertPerm();
+  if (p === 'default') {
+    try { p = await Notification.requestPermission(); } catch (e) { p = 'default'; }
   }
   paintAlertToggles();
+  if (p === 'granted') {
+    const pr = await syncPushSubscription(true);
+    paintAlertToggles();
+    toast(pr && pr.ok ? '🔔 이 기기에서 폰을 닫아도 오는 알림까지 켰어요.' : '🔔 이 기기의 브라우저 알림도 함께 켰어요.');
+  } else if (p === 'denied') {
+    toast('브라우저 알림이 차단돼 있어요. 허용으로 바꾸는 방법을 열어 드릴게요.');
+    openAlertPermHelp();
+  } else {
+    toast('앱 안 팝업으로 알려 드릴게요. (브라우저 알림은 꺼져 있어요)');
+  }
 }
 
+/* 이 기기 알림 켜기/끄기.
+   핵심: 저장·화면 표시는 누른 즉시 끝냅니다. 권한 창(requestPermission)이나 서버 응답을
+   기다린 뒤에 화면을 다시 그리면, 권한 창이 끝나지 않는 기기(삼성 인터넷 등)에서
+   단추가 '꺼짐'에 멈춰 다시 켤 수 없게 됩니다(2026-12-22 고친 문제). */
 async function toggleSubmitAlert() {
   const next = !alertEnabled();
   try { localStorage.setItem(ALERT_KEY, next ? '1' : '0'); } catch (e) { /* 저장이 막혀도 이번에는 적용 */ }
@@ -1199,33 +1257,47 @@ async function toggleSubmitAlert() {
     alertWatch.cards = [];
     renderAlertCards();
     paintAlertToggles();
-    /* 폰으로 오던 푸시도 함께 끕니다 (브라우저 구독 해제 + 서버 정리) */
+    /* 이 기기의 푸시만 끕니다 — 브라우저 구독 해제 + 서버에서 이 endpoint 한 줄만 삭제 */
     syncPushSubscription(false).catch(() => {});
-    toast('🔕 알림을 껐어요');
+    toast('🔕 이 기기 알림을 껐어요');
     return;
   }
-  /* 켤 때 브라우저 알림 권한이 아직 정해지지 않았으면 이 클릭에서 함께 물어봅니다.
-     거부돼도 앱 안 팝업은 그대로 뜹니다. */
-  let said = false;
-  if ('Notification' in window && Notification.permission === 'default') {
-    try {
-      const p = await Notification.requestPermission();
-      toast(p === 'granted'
-        ? '🔔 알림을 켰어요. 브라우저 알림도 함께 받아요.'
-        : '🔔 알림을 켰어요. 앱 안 팝업으로 알려 드릴게요.');
-      said = true;
-    } catch (e) { /* 권한 창을 못 띄우면 앱 안 팝업만 */ }
-  } else if ('Notification' in window && Notification.permission === 'denied') {
-    toast('🔔 알림을 켰어요. 브라우저 알림은 브라우저 설정에서 켤 수 있어요.');
-    said = true;
-  }
   alertWatch.counts = {};          // 켤 때의 글 수를 새 기준선으로
+  alertWatch.pushSynced = true;    // 아래에서 이 기기 구독을 직접 맞춥니다
   startSubmitWatch();
-  paintAlertToggles();
-  /* 브라우저 알림까지 허용돼 있으면 창을 닫아도 오는 푸시도 함께 켭니다 */
-  const pr = await syncPushSubscription(true);
-  if (pr && pr.ok) { paintAlertToggles(); toast('🔔 알림을 켰어요 · 폰을 닫아도 알림이 와요'); return; }
-  if (!said) toast('🔔 알림을 켰어요');
+  paintAlertToggles();             // 켜짐 표시는 먼저! (권한 창을 기다리지 않음)
+
+  const perm = alertPerm();
+  if (perm === 'default') {
+    /* 권한 창은 이 클릭(사용자 손짓) 안에서 바로 물어봅니다. 거부돼도 앱 안 팝업은 그대로. */
+    let p = 'default';
+    try { p = await Notification.requestPermission(); } catch (e) { p = 'default'; }
+    /* 창을 보고 있는 동안 다시 눌러 꺼 버렸을 수 있으니 지금 상태를 다시 봅니다 */
+    if (!alertEnabled()) { paintAlertToggles(); syncPushSubscription(false).catch(() => {}); return; }
+    paintAlertToggles();
+    if (p === 'granted') {
+      const pr = await syncPushSubscription(true);
+      if (!alertEnabled()) { paintAlertToggles(); syncPushSubscription(false).catch(() => {}); return; }
+      paintAlertToggles();
+      toast(pr && pr.ok ? '🔔 이 기기 알림을 켰어요 · 폰을 닫아도 알림이 와요' : '🔔 이 기기 알림을 켰어요');
+      return;
+    }
+    toast(p === 'denied'
+      ? '🔔 이 기기 알림을 켰어요. 브라우저 알림은 차단돼 있어 앱 안 팝업으로 알려 드려요.'
+      : '🔔 이 기기 알림을 켰어요. 앱 안 팝업으로 알려 드려요.');
+    return;
+  }
+  if (perm === 'granted') {
+    /* 브라우저 알림까지 허용돼 있으면 창을 닫아도 오는 푸시도 이 기기만 켭니다 */
+    const pr = await syncPushSubscription(true);
+    if (!alertEnabled()) { paintAlertToggles(); syncPushSubscription(false).catch(() => {}); return; }
+    paintAlertToggles();
+    toast(pr && pr.ok ? '🔔 이 기기 알림을 켰어요 · 폰을 닫아도 알림이 와요' : '🔔 이 기기 알림을 켰어요');
+    return;
+  }
+  toast(perm === 'denied'
+    ? '🔔 이 기기 알림을 켰어요. 브라우저 알림이 차단돼 있어 앱 안 팝업으로만 알려 드려요.'
+    : '🔔 이 기기 알림을 켰어요');
 }
 
 /* ---- 새 글 확인 (탭이 백그라운드여도) ---- */
@@ -1243,7 +1315,8 @@ function startSubmitWatch() {
      (한 번만 — startSubmitWatch 는 켜져 있는 동안 다시 돌지 않습니다) */
   if (!alertWatch.pushSynced) {
     alertWatch.pushSynced = true;
-    syncPushSubscription(true).catch(() => {});
+    /* 권한이 'granted' 일 때만 이 기기의 구독을 맞추고, 결과를 안내 줄에 반영합니다 */
+    if (alertPerm() === 'granted') syncPushSubscription(true).then(() => paintAlertToggles()).catch(() => {});
   }
 }
 function stopSubmitWatch() {
@@ -1251,6 +1324,7 @@ function stopSubmitWatch() {
   alertWatch.timer = null;
   stopAlertWorker();
   alertWatch.running = false;
+  alertWatch.pushSynced = false;
 }
 function syncSubmitWatch() {
   if (store.teacher && alertEnabled()) startSubmitWatch();
@@ -12189,6 +12263,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // 로그아웃 버튼은 상단바·학생 홈 어디에 있든 화면을 다시 그려도 계속 동작하도록
   //(버튼마다 리스너를 붙이지 않고) 한 곳에서 받습니다.
   document.addEventListener('click', (e) => {
+    const helpBtn = e.target.closest && e.target.closest('[data-alert-help]');
+    if (helpBtn) { e.preventDefault(); openAlertPermHelp(); return; }
     const permBtn = e.target.closest && e.target.closest('[data-alert-perm]');
     if (permBtn) { e.preventDefault(); askAlertPermission(); return; }
     const t = e.target.closest && e.target.closest('[data-alert-toggle]');
