@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v91)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v93)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -61,9 +61,13 @@
          운영진 1회 호출·120건씩 더 보기 · 글 사진 업로드 전 자동 축소 · 화면 꺼짐 시 폴링 정지·
          운영진 승인 확인 45초 간격 · 모달 안드로이드 뒤로가기·Esc 닫기 · 황금 버튼 대비·muted 색 ·
          명단 카드형 · 제출 알림 접힘 바 · 공지 탭 공지 먼저·쓰기 폼 접힘 · confirm → 앱 모달 ·
-         오류 화면 다시 시도 · AI 손글씨 안내 · JSZip 동적 로드 (app.js v125 · styles.css v85) */
+         오류 화면 다시 시도 · AI 손글씨 안내 · JSZip 동적 로드 (app.js v125 · styles.css v85)
 
-const CACHE = 'munhwa-bookclub-v92';
+   v93 — 🔄 반을 옮겨도 개인 기록 유지: 반 옮기기(teacher_student_move · person_key) 후에도
+         이전 반 질문·글쓰기·읽은 책이 학생 화면(내 문집 · 우리 반 책 · 책 상세)과
+         선생님 '학생 기록' 화면에 '이전 반 · ○○' 이름표와 함께 보입니다 (app.js v126) */
+
+const CACHE = 'munhwa-bookclub-v93';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

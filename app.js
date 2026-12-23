@@ -3959,6 +3959,7 @@ function writingItemHTML(w, i, o) {
         <span class="wnum">${i + 1}</span>
         ${opts.showStudent ? `<span class="wstudent">${esc(w.student_name || '이름 없음')}</span>` : ''}
         ${kindBadgeHTML(w)}
+        ${opts.showClass && w.class_label ? `<span class="tag cls" title="이 글의 반">${esc(w.class_label)}</span>` : ''}
         ${isResearchQuestionWriting(w) ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
         ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
         ${w.round ? `<span>${esc(w.round)}</span>` : ''}
@@ -4168,7 +4169,7 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   ${kindBadgeHTML(w)}
                   ${isResearchQuestionWriting(w) ? '<span class="tag research">&lt;연구질문&gt;</span>' : ''}
                   ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
-                  ${o.showClass && w.class_label ? `<span class="tag cls">${esc(w.class_label)}</span>` : ''}
+                  ${o.showClass && w.class_label ? `<span class="tag cls" title="이 글의 반">${esc(w.class_label)}</span>` : ''}
                   ${w.round && !roundDup(w) ? `<span>${esc(w.round)}</span>` : ''}
                   ${w.session_date ? `<span>${fmtDate(w.session_date)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
                   ${w.page ? `<span>· ${esc(w.page)}</span>` : ''}
@@ -8352,6 +8353,54 @@ async function classWritings(body, cls, query) {
   if (!startBook && qBookTitle) filterState.book = qBookTitle;
   if (qStudent) filterState.student = qStudent;
   if (qYear) filterState.year = qYear;
+  /* 학생을 걸러 볼 때(명단 → 학생 이름)는 그 학생이 이전 반에서 남긴 질문·글도 함께 보여 줍니다.
+     서버 teacher_student_record 가 person_key 로 이어진 반 글만 골라 주므로
+     같은 이름의 다른 학생(예: 사기꾼 반의 다른 서우)은 섞이지 않습니다. */
+  const histByStudent = {};     /* 학생 이름 → 다른 반 글 (class_label 포함) */
+  const histLoading = {};
+  const allHist = () => [].concat(...Object.keys(histByStudent).map((k) => histByStudent[k] || []));
+  const findW = (id) => writings.find((x) => String(x.id) === String(id))
+    || allHist().find((x) => String(x.id) === String(id));
+  const loadHist = async (name) => {
+    if (!name || isNonStudentName(name)) return [];
+    if (histByStudent[name]) return histByStudent[name];
+    if (histLoading[name]) return histLoading[name];
+    histLoading[name] = (async () => {
+      try {
+        const rows = await rpc('teacher_student_record', targs({ p_class_id: cls.id, p_student: name }), 20000);
+        histByStudent[name] = (rows || [])
+          .filter((w) => String(w.class_id) !== String(cls.id))
+          .map((w) => Object.assign({}, w, { class_label: '이전 반 · ' + classNick(w.class_name || '') }));
+      } catch (e) { histByStudent[name] = []; }
+      delete histLoading[name];
+      return histByStudent[name];
+    })();
+    return histLoading[name];
+  };
+  /* 이전 반 책·해도 거르기 칸에 고를 수 있게 칸 목록을 다시 맞춥니다 */
+  const syncFilterOptions = () => {
+    const all = writings.concat(allHist());
+    const bsel = $('#f-book', body);
+    if (bsel) {
+      const cur = bsel.value;
+      const names = Array.from(new Set(all.map((w) => w.book_title).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+      bsel.innerHTML = '<option value="">모든 책</option>' + names.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+      bsel.value = cur;
+    }
+    const ysel = $('#f-year', body);
+    if (ysel) {
+      const cur = ysel.value;
+      const ys = Array.from(new Set(all.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y))))
+        .sort((a, b) => b.localeCompare(a));
+      ysel.innerHTML = '<option value="">모든 해</option>' + ys.map((y) => `<option value="${y}">${y}년</option>`).join('');
+      ysel.value = cur;
+    }
+  };
+  const loadHistAndDraw = (name) => {
+    if (!name) { draw(); return; }
+    draw();
+    loadHist(name).then(() => { syncFilterOptions(); if (filterState.student === name) draw(); });
+  };
   const years = Array.from(new Set(writings.map((w) => String(dateSortValue(w)).slice(0, 4)).filter((y) => /^\d{4}$/.test(y))))
     .sort((a, b) => b.localeCompare(a));
   // 보기 방식: 책별 · 날짜별 · 학생별 — 책을 골라 들어왔거나 group=date 면 날짜별로 시작합니다.
@@ -8470,13 +8519,14 @@ async function classWritings(body, cls, query) {
     const nm = filterState.student;
     const r = (nm && !isNonStudentName(nm)) ? roster.find((x) => x.name === nm) : null;
     if (!r) { box.innerHTML = ''; return; }
-    const mine = writings.filter((w) => w.student_name === nm).length;
+    const histRows = histByStudent[nm] || [];
+    const mine = writings.concat(histRows).filter((w) => w.student_name === nm).length;
     box.innerHTML = `
       <div class="card tight ts-head">
         <div class="ts-head-t">
           <div class="tiny muted">👤 학생 기록</div>
           <b class="ts-head-name">${esc(nm)}</b>
-          <span class="ts-head-n">질문·글 ${mine}편</span>
+          <span class="ts-head-n">질문·글 ${mine}편${histRows.length ? ` <span class="tiny muted">· 이전 반 ${histRows.length}편 포함</span>` : ''}</span>
         </div>
         <button type="button" class="btn primary ts-open" id="f-tsubmit">+ 질문·글 대신 올리기</button>
       </div>`;
@@ -8490,7 +8540,7 @@ async function classWritings(body, cls, query) {
   };
 
   const commentFor = async (wid) => {
-    const w = writings.find((x) => x.id === wid);
+    const w = findW(wid);
     if (!w) return;
     /* 차수별 코멘트 이력은 수정본 이력(writing_versions)에 함께 담겨 있습니다.
        못 받아와도 지금 코멘트만으로 쓸 수 있게 그냥 넘어갑니다. */
@@ -8546,7 +8596,7 @@ async function classWritings(body, cls, query) {
   };
 
   const editFor = async (wid) => {
-    const w = writings.find((x) => x.id === wid);
+    const w = findW(wid);
     if (!w) return;
     let classBooks = [];
     try { classBooks = await rpc('class_books_list', targs({ p_class_id: cls.id })); } catch (e) { classBooks = []; }
@@ -8649,6 +8699,7 @@ async function classWritings(body, cls, query) {
             }));
             const idx = writings.findIndex((x) => x.id === wid);
             if (idx >= 0) writings[idx] = Object.assign({}, writings[idx], r);
+            else { const hw = findW(wid); if (hw) Object.assign(hw, r); }
             close();
             toast(r && r.bumped ? `${verLabel(r.version)}으로 올려 저장했어요` : '수정했어요');
             draw();
@@ -8660,6 +8711,7 @@ async function classWritings(body, cls, query) {
             await rpc('writing_delete', targs({ p_writing_id: wid }));
             const idx = writings.findIndex((x) => x.id === wid);
             if (idx >= 0) writings.splice(idx, 1);
+            else Object.keys(histByStudent).forEach((k) => { histByStudent[k] = (histByStudent[k] || []).filter((x) => String(x.id) !== String(wid)); });
             close();
             toast('지웠어요');
             draw();
@@ -8673,7 +8725,7 @@ async function classWritings(body, cls, query) {
      초안 → 1차 수정 → … → 지금 을 페이지처럼 한 장씩 넘기고,
      그 판이 어떤 선생님 코멘트 뒤에 쓴 글인지 위에 함께 보여 줍니다. */
   const versionsFor = async (wid) => {
-    const w = writings.find((x) => x.id === wid) || {};
+    const w = findW(wid) || {};
     let d;
     try { d = await rpc('writing_versions', targs({ p_writing_id: wid })); }
     catch (e) { toast(e.message, 'err'); return; }
@@ -8789,11 +8841,11 @@ async function classWritings(body, cls, query) {
     $$('[data-student]', root).forEach((btn) => btn.addEventListener('click', () => {
       filterState.student = btn.dataset.student;
       const sel = $('#f-student', body); if (sel) sel.value = filterState.student;
-      draw();
+      loadHistAndDraw(filterState.student);
     }));
     $$('[data-comment]', root).forEach((btn) => btn.addEventListener('click', () => commentFor(btn.dataset.comment)));
     $$('[data-wedit]', root).forEach((btn) => btn.addEventListener('click', () => {
-      const w = writings.find((x) => String(x.id) === String(btn.dataset.wedit));
+      const w = findW(btn.dataset.wedit);
       /* 선생님이 올린 연구질문은 전용 창으로 — 고여세 반이면 아카이브와 같은 내용으로 고쳐집니다 */
       if (w && isResearchQuestionWriting(w)) {
         openResearchQuestionForm({
@@ -8826,7 +8878,8 @@ async function classWritings(body, cls, query) {
 
   const draw = () => {
     paintStudentHead();
-    const list = writings.filter((w) => {
+    const extra = filterState.student ? (histByStudent[filterState.student] || []) : [];
+    const list = (extra.length ? writings.concat(extra) : writings).filter((w) => {
       if (filterState.student && w.student_name !== filterState.student) return false;
       if (filterState.kind && w.kind !== filterState.kind) return false;
       if (filterState.bookId && String(w.book_id) !== filterState.bookId) return false;
@@ -8858,7 +8911,7 @@ async function classWritings(body, cls, query) {
     if (groupMode === 'date') {
       if (countEl) countEl.textContent = `${list.length}편 · 날짜 ${groupByDate(list).length}일`;
       if (foldBtn) foldBtn.classList.add('hide');
-      wl.innerHTML = `<div class="stack">${dateGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort })}</div>`;
+      wl.innerHTML = `<div class="stack">${dateGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort, showClass: true })}</div>`;
       bindItemEvents(wl);
       return;
     }
@@ -8866,7 +8919,7 @@ async function classWritings(body, cls, query) {
     if (groupMode === 'student') {
       if (countEl) countEl.textContent = `${list.length}편 · 학생 ${groupByStudent(list).length}명`;
       if (foldBtn) foldBtn.classList.add('hide');
-      wl.innerHTML = `<div class="stack">${studentGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort })}</div>`;
+      wl.innerHTML = `<div class="stack">${studentGroupsHTML(list, { deletable: true, teach: true, itemOrder: itemSort, showClass: true })}</div>`;
       bindItemEvents(wl);
       return;
     }
@@ -8892,7 +8945,7 @@ async function classWritings(body, cls, query) {
       };
     }
     const isCollapsed = (b) => !expanded.has(b.key) && !autoOpen.has(b.key);
-    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, isCollapsed(b), { deletable: true, teach: true, itemOrder: itemSort })).join('');
+    wl.innerHTML = books.map((b, bi) => bookGroupHTML(b, bi, isCollapsed(b), { deletable: true, teach: true, itemOrder: itemSort, showClass: true })).join('');
     $$('[data-bk]', wl).forEach((btn) => btn.addEventListener('click', () => {
       const key = books[Number(btn.dataset.bk)].key;
       if (expanded.has(key) || autoOpen.has(key)) { expanded.delete(key); autoOpen.delete(key); }
@@ -8946,7 +8999,7 @@ async function classWritings(body, cls, query) {
   $('#f-year', body).addEventListener('change', (e) => { filterState.year = e.target.value; draw(); });
 
   $('#f-q', body).addEventListener('input', debounce((e) => { filterState.q = e.target.value.trim(); draw(); }, 180));
-  $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; draw(); });
+  $('#f-student', body).addEventListener('change', (e) => { filterState.student = e.target.value; loadHistAndDraw(filterState.student); });
   $('#f-kind', body).addEventListener('change', (e) => { filterState.kind = e.target.value; draw(); });
   $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
   const goyBtn = $('#f-goyeose', body);
@@ -8971,6 +9024,8 @@ async function classWritings(body, cls, query) {
     },
   }));
   draw();
+  /* 명단에서 학생 이름을 눌러 들어왔으면 그 학생의 이전 반 기록도 곧 붙여 그립니다 */
+  if (filterState.student) loadHistAndDraw(filterState.student);
 
   /* 🔔 알림의 '바로 보기'로 들어오면 그 글을 화면 가운데로 끌어와 잠깐 빛나게 합니다. */
   const qW = (query && query.get('w')) || '';
@@ -9123,7 +9178,22 @@ async function classRoster(body, cls) {
 }
 
 /* 명단의 학생을 다른 반으로 옮기거나, 두 반에 함께 넣습니다.
-   질문·글은 반과 학생 이름으로 저장되어 있어서 어느 쪽이든 원래 반에 그대로 남습니다. */
+   서버 RPC teacher_student_move 가 같은 사람 열쇠(person_key)를 이어 주어서,
+   옛 반에서 쓴 질문·글쓰기·읽은 책 목록이 새 반의 학생 화면과 선생님 '학생 기록' 화면에
+   (이전 반 이름표와 함께) 그대로 따라옵니다. */
+async function studentMove(oldId, targetId, mode, name) {
+  try {
+    return await rpc('teacher_student_move', targs({
+      p_student_id: oldId, p_target_class_id: targetId, p_mode: mode === 'both' ? 'both' : 'move',
+    }));
+  } catch (e) {
+    /* 아직 새 함수가 없는 DB(예전 함수만 있을 때)만 예전 두 단계로 */
+    if (!/could not find the function|schema cache|does not exist/i.test(String((e && e.message) || ''))) throw e;
+    await rpc('student_add', targs({ p_class_id: targetId, p_student: name }));
+    if (mode !== 'both') await rpc('student_remove', targs({ p_student_id: oldId }));
+    return { ok: true, mode: mode === 'both' ? 'both' : 'move' };
+  }
+}
 async function openStudentMove(cls, st) {
   let classes = store.classes;
   if (!classes) {
@@ -9157,7 +9227,7 @@ async function openStudentMove(cls, st) {
       ${modeRow('move', '반 옮기기', '이 반 명단에서 빼고, 고른 반으로 보냅니다.', true)}
       ${modeRow('both', '다른 반에도 함께 넣기', '두 반 명단에 모두 남습니다.', false)}
     </div>
-    <p class="small muted">기존 반에 남긴 질문과 글은 그대로 보관됩니다.${st.startedOn ? ' 시작일은 옮긴 반 명단에서 다시 정해 주세요.' : ''}</p>
+    <p class="small muted">옛 반에서 남긴 질문·글쓰기·읽은 책은 그대로 남아, 새 반 화면에서 <b>이전 반 이름표</b>와 함께 보입니다.${st.startedOn ? ' 시작일은 옮긴 반 명단에서 다시 정해 주세요.' : ''}</p>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="mv-go">옮기기</button>
@@ -9171,11 +9241,10 @@ async function openStudentMove(cls, st) {
         if (!target) { toast('옮길 반을 골라 주세요.', 'err'); return; }
         busy(btn, true);
         try {
-          await rpc('student_add', targs({ p_class_id: targetId, p_student: name }));
-          if (mode === 'move') await rpc('student_remove', targs({ p_student_id: st.id }));
+          await studentMove(st.id, targetId, mode, name);
           store.classes = null;
           close();
-          toast(`${name} → ${target.name} 반${mode === 'move' ? '으로 옮겼어요' : '에도 함께 넣었어요'}`);
+          toast(`${name} → ${target.name} 반${mode === 'move' ? '으로 옮겼어요' : '에도 함께 넣었어요'} · 기록도 따라갑니다`);
           render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       });
@@ -12749,6 +12818,8 @@ async function viewStudentHome() {
   /* 우리 반 책은 다가오는 수업 순 — 진행중 → 예정(가까운 날 순) → 지난 책(최근에 마친 순) → 날짜 미정.
      (연도 칩 '전체/2026년/2025년'과 크게·작게 보기 모두 이 순서를 그대로 씁니다) */
   read.sort(cbClassOrderCmp);
+  /* 반을 옮겨 온 학생이면 student_class_books 가 이전 반에서 읽은 책도 prev:true 로 함께 돌려줍니다 */
+  const prevBooks = read.filter((b) => b.prev);
   saveStudent(Object.assign({}, st, { info }));
   // 처음 그린 상단바·'내 반' 칩은 저장해 둔 옛 이름일 수 있으니,
   // 서버에서 받은 새 반 이름으로 바로 다시 그립니다.
@@ -12816,7 +12887,8 @@ async function viewStudentHome() {
     </div>
     <p class="small muted" style="margin:-4px 0 10px">${info.started_on
       ? `<b>${fmtDate(info.started_on)} 수업 시작</b> 이후에 함께 읽은 책만 보여요. 책을 누르면 기본 정보를 볼 수 있어요.`
-      : '이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.'}</p>
+      : '이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.'}${prevBooks.length
+      ? ` <b>이전 반에서 읽은 ${prevBooks.length}권</b>은 반 이름표와 함께 아래에 있어요.` : ''}</p>
     <div class="spread wrap" style="margin-bottom:10px;gap:8px">
       <div class="chips" id="rb-years"></div>
       <div class="chips" id="rb-view">
@@ -12858,6 +12930,7 @@ async function viewStudentHome() {
         <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
         <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
           <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on && !cbSchedDates(b).length ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          ${b.prev && b.class_name ? `<span class="tag cls" title="이전 반에서 함께 읽은 책">이전 반 · ${esc(classNick(b.class_name))}</span>` : ''}
           ${cbSchedHTML(b)}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}</div>
       </button>`).join('')
@@ -12868,6 +12941,7 @@ async function viewStudentHome() {
         <span class="info">
           <span class="t">${esc(b.title)}</span>
           <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
+          ${b.prev && b.class_name ? `<span class="tag cls mini" title="이전 반에서 함께 읽은 책">이전 반 · ${esc(classNick(b.class_name))}</span>` : ''}
           ${cbSchedHTML(b, { cls: 'mini' })}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic mini" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
         </span>
@@ -12982,13 +13056,17 @@ async function openStudentBook(id) {
   try {
     /* 책 정보와 내 질문·글을 같이 받아 옵니다. 내 글을 못 받아도 책 정보는 보여 줍니다. */
     const pack = await Promise.all([
-      rpc('student_book', { p_code: st.code, p_book_id: id }),
+      rpc('student_book', { p_code: st.code, p_book_id: id, p_student_name: st.name }),
       rpc('my_writings', sargs()).catch((e) => { mineErr = e; return []; }),
       /* 반 선생님이 적어 둔 글쓰기 주제 — 내가 속한 반 코드로만 받아 옵니다. */
       rpc('student_class_books', { p_code: st.code, p_student_name: st.name }).catch(() => []),
     ]);
     b = pack[0];
-    mine = pack[1] || [];
+    /* 이전 반에서 쓴 글은 그 글이 있는 반의 코드(_code)로 고쳐야 해서 함께 담아 둡니다 */
+    mine = (pack[1] || []).map((w) => Object.assign({}, w, {
+      _code: w.class_code || st.code, _name: w.student_name || st.name,
+      class_label: (w.class_code && w.class_code !== st.code) ? ('이전 반 · ' + classNick(w.class_name || '')) : '',
+    }));
     classBooks = pack[2] || [];
   } catch (e) { toast(e.message, 'err'); return; }
   if (!b) { toast('책을 찾을 수 없어요.', 'err'); return; }
@@ -13016,6 +13094,7 @@ async function openStudentBook(id) {
       <li class="witem">
         <div class="wmeta">
           ${kindBadgeHTML(w)}
+          ${w.class_label ? `<span class="tag cls" title="이전 반에서 쓴 글">이전 반 · ${esc(w.class_label)}</span>` : ''}
           ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
           ${d ? `<span>${fmtDate(d)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
           ${w.kind !== '글쓰기' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}
@@ -13277,11 +13356,24 @@ async function viewStudentAnthology(query) {
       return { entry: e, items: [], err };
     }
   }));
+  /* 반을 옮겨 온 학생은 my_writings 가 이전 반 글까지 함께 돌려줍니다.
+     연결된 반이 여럿이면 같은 글이 여러 번 올 수 있으니 id 로 한 번만 담고,
+     글마다 '실제로 있는 반(class_code)'을 _code · _scope 에 둡니다 —
+     고치기·지우기와 '○○만' 고르기가 그 글이 있는 반 기준으로 맞습니다. */
   const merged = [];
+  const seenIds = new Set();
   packs.forEach((p) => {
-    p.items.forEach((w) => merged.push(Object.assign({}, w, {
-      _code: p.entry.code, _name: p.entry.name, class_label: p.entry.nick,
-    })));
+    p.items.forEach((w) => {
+      const wid = String(w.id || '');
+      if (wid && seenIds.has(wid)) return;
+      if (wid) seenIds.add(wid);
+      merged.push(Object.assign({}, w, {
+        _code: w.class_code || p.entry.code,
+        _name: w.student_name || p.entry.name,
+        _scope: w.class_code || p.entry.code,
+        class_label: w.class_name ? classNick(w.class_name) : p.entry.nick,
+      }));
+    });
   });
   const failed = packs.filter((p) => p.err).map((p) => p.entry.nick);
 
@@ -13303,7 +13395,11 @@ async function viewStudentAnthology(query) {
   };
   merged.forEach((w) => { if (!w.read_on) w.read_on = readOnOf(w._code, w.book_id, w.book_title); });
 
-  const list = scope === 'all' ? merged : merged.filter((w) => w._code === scope);
+  const list = scope === 'all' ? merged : merged.filter((w) => w._scope === scope);
+  /* 어느 반 글인지 이름표 — 반이 여럿에 걸쳐 있거나(이전 반 글 포함) 지금 반 글이 아니면 붙입니다 */
+  const listClasses = Array.from(new Set(list.map((w) => String(w._scope || '')))).filter(Boolean);
+  const showClassBadge = scope === 'all'
+    && (listClasses.length > 1 || list.some((w) => w._scope && w._scope !== st.code));
   const scopeEntry = entries.find((e) => e.code === scope);
   const scopeNick = scopeEntry ? scopeEntry.nick : '전체 반';
 
@@ -13382,7 +13478,7 @@ async function viewStudentAnthology(query) {
       return;
     }
     root.innerHTML = myBooks.map((b, bi) => bookGroupHTML(b, bi, !expanded.has(b.key), {
-      deletable: true, onlyMine: true, editable: true, showClass: multi && scope === 'all',
+      deletable: true, onlyMine: true, editable: true, showClass: showClassBadge,
     })).join('');
     $$('[data-bk]', root).forEach((btn) => btn.addEventListener('click', () => {
       const key = myBooks[Number(btn.dataset.bk)].key;
@@ -13444,6 +13540,10 @@ async function viewStudentAnthology(query) {
       });
       /* 💡 생각 메모는 문집에 넣지 않습니다 */
       data.entries = (data.entries || []).filter((e) => String(e.kind || '') !== '생각');
+      /* '○○만' 골랐을 때는 그 반 글만 — 서버는 반을 옮겨 온 학생의 이전 반 글까지 함께 돌려줍니다 */
+      if (scope !== 'all') {
+        data.entries = data.entries.filter((e) => (e.class_code || chosen[0].code) === scope);
+      }
       data.count = data.entries.length;
       data.title = title;
       data.classBooks = booksFor([chosen[0].code]);
@@ -13454,7 +13554,14 @@ async function viewStudentAnthology(query) {
       p_code: e.code, p_name: e.name, p_from: from, p_to: to,
     })));
     const all = [];
-    datas.forEach((d) => (d.entries || []).forEach((e) => { if (String(e.kind || '') !== '생각') all.push(e); }));
+    const seenE = new Set();
+    datas.forEach((d) => (d.entries || []).forEach((e) => {
+      if (String(e.kind || '') === '생각') return;
+      const k = String(e.id || '');
+      if (k && seenE.has(k)) return;     /* 반마다 같은 글을 함께 돌려주면 한 번만 (이전 반 글 포함) */
+      if (k) seenE.add(k);
+      all.push(e);
+    }));
     all.sort((a, b) => String(a.book_title || '').localeCompare(String(b.book_title || ''), 'ko')
       || String(a.d || '').localeCompare(String(b.d || '')));
     const teachers = Array.from(new Set(datas.map((d) => d.teacher).filter(Boolean)));
