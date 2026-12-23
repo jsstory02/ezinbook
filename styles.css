@@ -192,9 +192,16 @@ label.field > span{display:block; font-size:13.5px; color:var(--muted); margin-b
 textarea{min-height:120px; resize:vertical; line-height:1.7}
 .formline{display:grid; grid-template-columns:1fr 1fr; gap:12px}
 @media(max-width:560px){ .formline{grid-template-columns:1fr} }
+/* 검색창 — input 에 type 이 없어도(또는 페이지마다 달라도) 다른 입력칸과 같은 모양이 되게
+   .searchbox input 이 스스로 테두리·여백을 갖습니다. 돋보기는 칸 높이 가운데에 둡니다. */
 .searchbox{position:relative; flex:1; min-width:180px}
-.searchbox input{width:100%; padding-left:38px}
-.searchbox::before{content:"🔍"; position:absolute; left:13px; top:10px; font-size:15px; opacity:.55}
+.searchbox input{
+  width:100%; padding:12px 14px 12px 38px; border:1px solid var(--line); border-radius:var(--r-sm);
+  background:#fff; color:var(--ink); line-height:1.5; outline:none;
+  transition:border .15s, box-shadow .15s
+}
+.searchbox input:focus{border-color:var(--gold); box-shadow:0 0 0 3px rgba(197,155,72,.16)}
+.searchbox::before{content:"🔍"; position:absolute; left:13px; top:50%; transform:translateY(-50%); font-size:15px; line-height:1; opacity:.55; pointer-events:none}
 
 /* ---------- class cards ---------- */
 .classcard{display:flex; flex-direction:column; gap:10px}
@@ -1562,7 +1569,12 @@ body.fsw-lock{overflow:hidden}
 }
 .rq-cta-t{flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:1px; line-height:1.45}
 .rq-cta-t b{font-family:'Jua',sans-serif; font-weight:400; font-size:15.5px; color:var(--navy)}
-.rq-cta .btn{flex:none; margin-left:auto}
+/* 교사 연구질문 칸의 두 단추 — 연구질문 올리기 + 학생 대신 올리기 */
+.rq-cta-acts{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto}
+.rq-cta .btn{flex:none}
+.rq-cta-acts .btn{margin-left:0}
+.rq-cta-acts .ts-new{background:#fff; border-color:#C9D5EC; color:var(--navy); box-shadow:none}
+.rq-cta-acts .ts-new:hover{background:#F5F8FE; border-color:var(--navy)}
 .rq-classbox{
   padding:9px 11px; border:1px solid var(--line); border-radius:11px; background:var(--ivory-2);
   font-size:14.5px; line-height:1.55; overflow-wrap:anywhere
@@ -1575,6 +1587,23 @@ body.fsw-lock{overflow:hidden}
 @media (max-width:430px){
   .rq-cta{padding:9px 10px}
   .rq-cta-t b{font-size:14.5px}
+  .rq-cta-acts{flex:1 1 100%; gap:6px}
+  .rq-cta-acts .btn{flex:1 1 0; min-height:40px; padding:8px 6px; font-size:13px; white-space:nowrap}
+}
+
+/* ---------- ✍️ 질문·글 필터 줄 (검색 · 학생 · 종류 · 책 · 해) ----------
+   폰에서는 검색창이 한 줄 전체, 나머지 네 칸은 두 줄에 반반씩 — 폭을 맞춥니다. */
+.wfilter{gap:8px}
+.wfilter .searchbox{flex:2 1 180px}
+.wfilter #f-student{flex:1 1 130px}
+.wfilter #f-kind{flex:1 1 110px}
+.wfilter #f-book{flex:1.4 1 150px}
+.wfilter #f-year{flex:.9 1 110px}
+@media (max-width:560px){
+  .wfilter .searchbox{flex:1 1 100%}
+  .wfilter #f-student, .wfilter #f-kind, .wfilter #f-book, .wfilter #f-year{
+    flex:1 1 calc(50% - 4px); min-width:0; width:auto
+  }
 }
 
 /* ---------- 📊 고여세 질문 업로드 현황 — 대표 선생님 전용 출석부 (2026-12-22) ---------- */
@@ -1771,12 +1800,19 @@ body.fsw-lock{overflow:hidden}
   margin:6px 0 12px; padding:10px 12px; border:1px solid #D6DFF0; border-radius:12px;
   background:#F5F8FE; font-size:14.5px; color:var(--navy-2); line-height:1.45
 }
-.ts-who b{font-family:'Jua',sans-serif; font-weight:400; font-size:19px; color:var(--navy)}
+.ts-who .ts-who-ico{font-size:18px; line-height:1; flex:none}
+.ts-who select{
+  flex:1 1 130px; width:auto; min-width:0; min-height:44px; padding:7px 12px;
+  font-family:'Jua',sans-serif; font-size:18px; color:var(--navy);
+  border:1px solid #C4D1E8; border-radius:10px; background:#fff
+}
+.ts-who .ts-who-tail{font-size:14px; color:var(--navy-2); white-space:nowrap}
 #ts-kind .chip{min-height:40px; padding:8px 18px; font-size:14.5px}
 #ts-form .field{margin-bottom:12px}
 @media (max-width:430px){
   .ts-head{padding:11px 12px}
   .ts-head .ts-open{width:100%}
   #modal-root .sheet.sheet-teacher-submit{padding:18px 14px}
-  .ts-who b{font-size:18px}
+  .ts-who select{font-size:17px; min-height:44px}
+  .ts-who .ts-who-tail{font-size:13px}
 }

@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v90)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v91)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -51,9 +51,13 @@
    v90 — ✍️ 학생 질문·글 대신 올리기: 교사 화면 명단 → 학생 이름 → 기록 화면 위
          `+ 질문·글 대신 올리기` (학생 이름 고정 · 책·종류·날짜·쪽수/주제·내용 ·
          📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기 · 저장)
-         (app.js v123 · styles.css v83 · 서버 RPC teacher_student_submit) */
+         (app.js v123 · styles.css v83 · 서버 RPC teacher_student_submit)
 
-const CACHE = 'munhwa-bookclub-v90';
+   v91 — ✍️ 질문·글 탭 맨 위에 `+ 학생 대신 올리기` — 작성 창 안에서 학생 이름을
+         고르면 그 학생 이름으로 저장. 질문·글 필터의 검색창 테두리·돋보기 위치·
+         모바일 폭 정렬 수정 (app.js v124 · styles.css v84) */
+
+const CACHE = 'munhwa-bookclub-v91';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

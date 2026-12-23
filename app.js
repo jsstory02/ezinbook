@@ -7083,7 +7083,15 @@ async function openTeacherStudentSubmit(opts) {
   const o = opts || {};
   const cls = o.cls;
   const st = o.student || {};
-  if (!cls || !st.id || !st.name) { toast('학생을 찾을 수 없어요.', 'err'); return; }
+  if (!cls) { toast('반을 찾을 수 없어요.', 'err'); return; }
+  /* 학생 이름 고르기 목록 — 명단(승인된 학생)을 넘겨받습니다.
+     한 학생만 넘어온 경우에도 그 학생으로 올릴 수 있게. */
+  const list = (o.roster && o.roster.length ? o.roster : (st.id && st.name ? [st] : []))
+    .filter((r) => r && r.id && r.name && r.is_approved !== false);
+  if (!list.length) { toast('먼저 명단에 학생을 추가해 주세요.', 'err'); return; }
+  const preId = (st.id && list.some((r) => String(r.id) === String(st.id))) ? String(st.id) : '';
+  const studentOptsHTML = `<option value="" ${preId ? '' : 'selected'}>학생 고르기</option>`
+    + list.map((r) => `<option value="${esc(r.id)}" ${String(r.id) === preId ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
   let classBooks = [];
   try { classBooks = (await rpc('class_books_list', targs({ p_class_id: cls.id }))) || []; }
   catch (e) { classBooks = []; }
@@ -7105,7 +7113,11 @@ async function openTeacherStudentSubmit(opts) {
       <h2 style="margin:0">✍️ 질문·글 대신 올리기</h2>
       <button type="button" class="btn sm ghost" data-close>닫기</button>
     </div>
-    <div class="ts-who">👤 <b>${esc(st.name)}</b> 학생 이름으로 올리기</div>
+    <div class="ts-who">
+      <span class="ts-who-ico" aria-hidden="true">👤</span>
+      <select id="ts-student" aria-label="학생 이름 고르기">${studentOptsHTML}</select>
+      <span class="ts-who-tail">학생 이름으로 올리기</span>
+    </div>
     <form id="ts-form">
       <div class="chips" id="ts-kind" style="margin-bottom:12px">
         <button type="button" class="chip on" data-ts-kind="질문">질문</button>
@@ -7136,7 +7148,7 @@ async function openTeacherStudentSubmit(opts) {
         <div class="charcount" id="ts-cc"></div>
       </div>
       ${writingPhotoBoxHTML()}
-      <p class="tiny muted" style="margin:-2px 0 10px">저장하면 <b>${esc(st.name)}</b> 학생 이름으로 남고, 학생 화면·반 질문·글·문집에 그대로 보여요.</p>
+      <p class="tiny muted" id="ts-note" style="margin:-2px 0 10px"></p>
       <div class="row" style="justify-content:flex-end;gap:8px">
         <button type="button" class="btn ghost" data-close>취소</button>
         <button type="submit" class="btn primary" id="ts-save">질문 저장</button>
@@ -7151,6 +7163,19 @@ async function openTeacherStudentSubmit(opts) {
       const pageField = $('#ts-page-field', wrap);
       const topicField = $('#ts-topic-field', wrap);
       const wp = $('[data-wpbox]', wrap);
+      const studentSel = $('#ts-student', wrap);
+      const noteEl = $('#ts-note', wrap);
+      const curStudent = () => list.find((r) => String(r.id) === String(studentSel.value)) || null;
+      const syncStudent = () => {
+        const s = curStudent();
+        if (noteEl) {
+          noteEl.innerHTML = s
+            ? `저장하면 <b>${esc(s.name)}</b> 학생 이름으로 남고, 학생 화면·반 질문·글·문집에 그대로 보여요.`
+            : '학생 이름을 고르면 그 이름으로 남고, 학생 화면·반 질문·글·문집에 그대로 보여요.';
+        }
+      };
+      studentSel.addEventListener('change', syncStudent);
+      syncStudent();
       growTextarea(ta, 320);
       bindCharCount(ta, $('#ts-cc', wrap));
       initWritingPhotoBox(wp, {
@@ -7175,8 +7200,9 @@ async function openTeacherStudentSubmit(opts) {
       syncKind();
       $('#ts-fs', wrap).addEventListener('click', () => {
         const b = books.find((x) => String(x.book_id) === String(bookSel.value));
+        const sNow = curStudent();
         openFullscreenWriter(ta, {
-          title: `✍️ ${st.name} 학생 이름으로`,
+          title: `✍️ ${sNow ? sNow.name : '학생'} 이름으로`,
           sub: [b ? `《${b.title}》` : '', kind].filter(Boolean).join(' · '),
         });
       });
@@ -7186,6 +7212,8 @@ async function openTeacherStudentSubmit(opts) {
           toast('고른 사진을 어떻게 할지 골라 주세요 — 📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기', 'err');
           return;
         }
+        const stu = curStudent();
+        if (!stu) { toast('학생 이름을 먼저 골라 주세요.', 'err'); studentSel.focus(); return; }
         const content = ta.value.trim();
         const photoCount = wp && wp._photoCount ? wp._photoCount() : 0;
         if (!content && !photoCount) { toast('내용을 적거나 사진을 붙여 주세요.', 'err'); ta.focus(); return; }
@@ -7197,7 +7225,7 @@ async function openTeacherStudentSubmit(opts) {
           const page = /^\d+$/.test(rawPage) ? `${rawPage}쪽` : rawPage;
           const r = await rpc('teacher_student_submit', targs({
             p_class_id: cls.id,
-            p_student_id: st.id,
+            p_student_id: stu.id,
             p_book_id: bookSel.value || null,
             p_kind: kind,
             p_content: content,
@@ -7209,7 +7237,7 @@ async function openTeacherStudentSubmit(opts) {
             p_photo_urls: urls,
           }));
           close();
-          toast(`${st.name} 학생 이름으로 ${kind === '질문' ? '질문' : '글'}을 올렸어요`);
+          toast(`${stu.name} 학생 이름으로 ${kind === '질문' ? '질문' : '글'}을 올렸어요`);
           if (typeof o.onSaved === 'function') await o.onSaved(r || {});
           else render();
         } catch (err) { toast(err.message, 'err'); busy(btn, false); }
@@ -8121,24 +8149,27 @@ async function classWritings(body, cls, query) {
             ? '올리면 🌿 고여세 아카이브의 <b>교사 연구질문</b>에도 함께 저장돼요.'
             : '이 반에만 보여요. 다른 선생님에게는 보이지 않아요.'}</span>
         </div>
-        <button type="button" class="btn sm primary" id="f-new-rq">✍️ 연구질문 올리기</button>
+        <div class="rq-cta-acts">
+          <button type="button" class="btn sm ts-new" id="f-new-tsubmit">+ 학생 대신 올리기</button>
+          <button type="button" class="btn sm primary" id="f-new-rq">✍️ 연구질문 올리기</button>
+        </div>
       </div>
-      <div class="row wrap">
-        <div class="searchbox" style="flex:2"><input id="f-q" placeholder="내용·책 제목으로 찾기"></div>
-        <select id="f-student" style="flex:1;min-width:130px">
+      <div class="row wrap wfilter">
+        <div class="searchbox"><input id="f-q" type="text" autocomplete="off" placeholder="내용·책 제목으로 찾기"></div>
+        <select id="f-student" aria-label="학생으로 거르기">
           <option value="">모든 학생</option>
           ${rosterNames.map((s) => `<option ${s === filterState.student ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           ${formerStudents.map((s) => `<option value="${esc(s)}" ${s === filterState.student ? 'selected' : ''}>${esc(s)} (이전 학생)</option>`).join('')}
           ${hasTeacherWritings ? `<option value="${TEACHER_WRITER}" ${filterState.student === TEACHER_WRITER ? 'selected' : ''}>✍️ 교사 질문 (선생님)</option>` : ''}
         </select>
-        <select id="f-kind" style="flex:1;min-width:110px">
+        <select id="f-kind" aria-label="종류로 거르기">
           <option value="">전체 종류</option><option>질문</option><option>글쓰기</option><option>생각</option>
         </select>
-        <select id="f-book" style="flex:1.4;min-width:150px">
+        <select id="f-book" aria-label="책으로 거르기">
           <option value="">모든 책</option>
           ${bookNames.map((b) => `<option ${b === filterState.book ? 'selected' : ''}>${esc(b)}</option>`).join('')}
         </select>
-        <select id="f-year" style="flex:.9;min-width:110px">
+        <select id="f-year" aria-label="해로 거르기">
           <option value="">모든 해</option>
           ${years.map((y) => `<option value="${y}" ${y === filterState.year ? 'selected' : ''}>${y}년</option>`).join('')}
         </select>
@@ -8193,6 +8224,18 @@ async function classWritings(body, cls, query) {
     }));
   };
 
+  /* 대신 올리기로 저장한 뒤 — 반 질문·글을 다시 받아 목록·편수를 바로 맞춥니다. */
+  const refreshWritings = async () => {
+    try {
+      const fresh = await rpc('class_writings', targs({ p_class_id: cls.id }));
+      writings.length = 0;
+      (fresh || []).forEach((x) => writings.push(x));
+    } catch (e) { /* 새로 받지 못해도 아래 draw 는 그대로 */ }
+    draw();
+  };
+  /* 대신 올릴 수 있는 학생 — 이 반 명단의 승인된 학생만 */
+  const submittable = roster.filter((r) => r && r.id && r.name && r.is_approved !== false);
+
   /* 명단에서 학생 이름을 눌러 들어오면(또는 학생으로 걸러 보면) 맨 위에
      그 학생 기록 머리띠와 `+ 질문·글 대신 올리기` 버튼을 보여 줍니다. */
   const paintStudentHead = () => {
@@ -8214,15 +8257,9 @@ async function classWritings(body, cls, query) {
     const btn = $('#f-tsubmit', box);
     if (btn) btn.addEventListener('click', () => openTeacherStudentSubmit({
       cls: cls,
+      roster: submittable,
       student: { id: r.id, name: r.name },
-      onSaved: async () => {
-        try {
-          const fresh = await rpc('class_writings', targs({ p_class_id: cls.id }));
-          writings.length = 0;
-          (fresh || []).forEach((x) => writings.push(x));
-        } catch (e) { /* 새로 받지 못해도 아래 draw 는 그대로 */ }
-        draw();
-      },
+      onSaved: refreshWritings,
     }));
   };
 
@@ -8688,6 +8725,14 @@ async function classWritings(body, cls, query) {
   $('#f-book', body).addEventListener('change', (e) => { filterState.book = e.target.value; filterState.bookId = ''; expanded.clear(); autoOpen.clear(); autoOpenDone = false; draw(); });
   const goyBtn = $('#f-goyeose', body);
   if (goyBtn) goyBtn.addEventListener('click', () => openGoyeoseQuestions({ classId: cls.id, className: cls.name, book: filterState.book || '', onCopied: () => render() }));
+  const newTSubmitBtn = $('#f-new-tsubmit', body);
+  if (newTSubmitBtn) newTSubmitBtn.addEventListener('click', () => {
+    if (!submittable.length) { toast('먼저 명단에 학생을 추가해 주세요.', 'err'); return; }
+    const pre = submittable.find((r) => r.name === filterState.student) || null;
+    openTeacherStudentSubmit({
+      cls: cls, roster: submittable, student: pre, onSaved: refreshWritings,
+    });
+  });
   const newRqBtn = $('#f-new-rq', body);
   if (newRqBtn) newRqBtn.addEventListener('click', () => openResearchQuestionForm({
     cls: cls, fixed: true,
