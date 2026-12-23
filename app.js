@@ -3382,6 +3382,162 @@ async function goy9SeedClass(classId, stage, say) {
   return res;
 }
 
+/* ============================================================
+   🌿 고여세 반 단계를 바꾸면 책 목록도 함께 맞추기 (2026-12-23 지영님 요청)
+   ------------------------------------------------------------
+   "고여세 반 설정을 바꾸면 책 리스트도 같이 바뀌게 해줘.
+    혹시 선생님이 설정을 잘못해서 바꿀 수 있으니"
+   · 저장 전 확인창을 먼저 띄우고, 확인할 때만 class_update + class_books 를 바꿉니다.
+   · 질문·글(class_writings) · 수업일지(teacher_journal_list) · 퀴즈(quiz_history+quiz_list)
+     가 연결된 기존 책은 절대 지우지 않습니다(그대로 유지).
+   · 기록이 없는 기존 책만 정리하고, 새 단계의 GOY9_STAGE_BOOKS 책을 GOY9_BOOK_INFO 로 넣습니다.
+   · 이미 같은 제목(같은 판본)의 책이 있으면 새로 넣지 않고 날짜·제목만 맞춥니다.
+   ============================================================ */
+function goy9StageLabel(stage) { return stage || '미지정'; }
+function goy9StageChangeBody(oldStage, newStage) {
+  const n = goy9Books(newStage).length;
+  return `고여세 단계를 '${goy9StageLabel(oldStage)}' → '${goy9StageLabel(newStage)}'로 바꾸면 책 목록도 함께 바뀝니다(질문·글이 있는 기존 책은 유지).\n`
+    + `· 새 단계의 책 ${n}권으로 이 반의 책 목록을 맞춥니다.\n`
+    + `· 질문·글·퀴즈·수업일지가 있는 기존 책은 지우지 않고 그대로 둡니다.\n`
+    + `· 기록이 없는 기존 책만 정리합니다. 취소하면 단계와 책 모두 그대로예요.`;
+}
+function goy9SyncSummaryText(res) {
+  if (!res) return '';
+  const parts = [];
+  if (res.added) parts.push(`새로 ${res.added}권`);
+  if (res.updated) parts.push(`날짜·제목 맞춤 ${res.updated}권`);
+  if (res.removed) parts.push(`기록 없는 기존 책 ${res.removed}권 정리`);
+  if (res.kept) parts.push(`질문·기록 있는 책 ${res.kept}권 유지`);
+  if (res.failed) parts.push(`못 마친 것 ${res.failed}권`);
+  return parts.join(' · ');
+}
+/* 이 반에 쌓인 질문·글·수업일지·퀴즈 기록이 어느 책에 연결돼 있는지 모옵니다. */
+async function goy9ClassRecordIndex(cls) {
+  const out = [];
+  const push = (bookId, title, kind) => {
+    const id = bookId ? String(bookId) : '';
+    const key = goy9TitleKey(title);
+    if (!id && !key) return;
+    out.push({ bookId: id, key, kind });
+  };
+  const [wr, jr, ql, qh] = await Promise.all([
+    rpc('class_writings', targs({ p_class_id: cls.id }), 45000).catch(() => []),
+    rpc('teacher_journal_list', targs({ p_class_id: cls.id }), 20000).catch(() => []),
+    rpc('quiz_list', targs(), 30000).catch(() => []),
+    rpc('quiz_history', targs(), 30000).catch(() => []),
+  ]);
+  (wr || []).forEach((w) => push(w.book_id, w.book_title, 'writings'));
+  (jr || []).forEach((j) => push(j.book_id, j.book_title, 'journals'));
+  /* 이 반에서 이미 진행한 퀴즈(퀴즈별 결과)의 제목을 퀴즈 목록의 책 정보와 이어 줍니다. */
+  const usedQuizTitles = new Set((qh || [])
+    .filter((h) => String(h.class_id || '') === String(cls.id))
+    .map((h) => String(h.title || '').trim())
+    .filter(Boolean));
+  (ql || []).filter((q) => usedQuizTitles.has(String(q.title || '').trim()))
+    .forEach((q) => push(q.book_id, q.book_title || q.title, 'quizzes'));
+  return out;
+}
+function goy9RecordHits(records, cb) {
+  const hit = { writings: 0, journals: 0, quizzes: 0, total: 0 };
+  const id = cb.book_id ? String(cb.book_id) : '';
+  const key = goy9TitleKey(cb.title);
+  (records || []).forEach((r) => {
+    const match = (id && r.bookId && r.bookId === id) || (key && r.key && r.key === key);
+    if (match && hit[r.kind] !== undefined) hit[r.kind]++;
+  });
+  hit.total = hit.writings + hit.journals + hit.quizzes;
+  return hit;
+}
+/* 고여세 반의 반 책(class_books)을 새 단계의 GOY9_STAGE_BOOKS 목록으로 맞춥니다.
+   데이터 안전: 기록이 있는 책은 절대 삭제하지 않고, 기록이 없는 기존 책만 정리합니다. */
+async function goy9SyncStageBooks(cls, newStage, opts) {
+  const o = opts || {};
+  const say = o.say || (() => {});
+  const targets = goy9Books(newStage);
+  const res = { stage: newStage, total: targets.length, added: 0, updated: 0, removed: 0,
+    kept: 0, keptTitles: [], removedTitles: [], failed: 0, errors: [] };
+  if (!targets.length) return res;
+  say('기존 책과 질문·글·퀴즈·수업일지 기록을 확인하는 중…');
+  const existing = (await rpc('class_books_list', targs({ p_class_id: cls.id }))) || [];
+  const records = await goy9ClassRecordIndex(cls);
+  const targetByKey = {};
+  targets.forEach((b) => { targetByKey[goy9TitleKey(b.title)] = b; });
+
+  const sameByKey = {};          /* 새 단계에 같은 제목(같은 판본)이 있는 기존 책 → 날짜·제목만 맞춤 */
+  const keptByKey = {};          /* 새 단계에 같은 제목이 있지만 기록이 있어 그대로 두는 책 → 새로 넣지 않음 */
+  const toRemove = [];
+  existing.forEach((cb) => {
+    const key = goy9TitleKey(cb.title);
+    const hit = goy9RecordHits(records, cb);
+    if (hit.total > 0) {
+      /* 학생 질문·글·선생님 퀴즈·수업일지가 있는 책은 그대로 유지합니다 */
+      res.kept++;
+      res.keptTitles.push(cb.title);
+      if (targetByKey[key]) keptByKey[key] = cb;
+      return;
+    }
+    const cand = targetByKey[key];
+    let sameEdition = true;
+    if (cand && cb.publisher) {
+      const info = goy9BookInfo(cand.title, newStage);
+      if (info && info.publisher && String(info.publisher).trim() !== String(cb.publisher).trim()) sameEdition = false;
+    }
+    if (cand && sameEdition && !sameByKey[key]) sameByKey[key] = cb;
+    else toRemove.push(cb);
+  });
+
+  /* 1) 기록이 없는 기존 책 정리 */
+  for (let i = 0; i < toRemove.length; i++) {
+    const cb = toRemove[i];
+    say(`기록 없는 기존 책 정리 ${i + 1}/${toRemove.length}… ${cb.title}`);
+    try {
+      await rpc('teacher_book_delete', targs({ p_class_book_id: cb.id }));
+      res.removed++;
+      res.removedTitles.push(cb.title);
+    } catch (e) { res.failed++; res.errors.push(`${cb.title}: ${(e && e.message) || e}`); }
+  }
+
+  /* 2) 같은 제목의 책이 이미 있으면 새로 넣지 않고 날짜·제목만 맞춤 (횟수·일정·글쓰기 주제는 그대로) */
+  for (const key of Object.keys(sameByKey)) {
+    const t = targetByKey[key];
+    const cb = sameByKey[key];
+    const curRead = String(cb.read_on || '').slice(0, 10);
+    if (curRead === t.read_on && String(cb.title || '') === t.title) continue;
+    say(`이미 있는 책 날짜·제목 맞추기… ${cb.title}`);
+    try {
+      await rpc('teacher_book_update', targs({
+        p_class_book_id: cb.id, p_title: t.title, p_read_on: t.read_on,
+        p_writing_topic: cb.writing_topic || '', p_archived: false,
+      }));
+      res.updated++;
+    } catch (e) { res.failed++; res.errors.push(`${cb.title}: ${(e && e.message) || e}`); }
+  }
+
+  /* 3) 새 단계 책 중 아직 없는 책 추가 — GOY9_STAGE_BOOKS + GOY9_BOOK_INFO(표지·지은이·출판사) */
+  const missing = targets.filter((t) => {
+    const k = goy9TitleKey(t.title);
+    return !sameByKey[k] && !keptByKey[k];
+  });
+  if (missing.length) {
+    say('새 단계의 책 정보를 찾는 중…');
+    const idx = await goy9CatalogIndex();
+    for (let i = 0; i < missing.length; i++) {
+      const t = missing[i];
+      say(`새 단계 책 넣기 ${i + 1}/${missing.length}… ${t.title}`);
+      try {
+        const bookId = await goy9EnsureBook(t.title, idx, newStage);
+        await rpc('teacher_book_add', targs({
+          p_class_id: cls.id, p_title: t.title, p_book_id: bookId || null,
+          p_read_on: t.read_on, p_writing_topic: '',
+        }));
+        res.added++;
+      } catch (e) { res.failed++; res.errors.push(`${t.title}: ${(e && e.message) || e}`); }
+    }
+  }
+  say('책 목록을 맞췄어요');
+  return res;
+}
+
 function openNewClass(goyeose) {
   const asGoyeose = !!goyeose;
   const stageOptions = GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
@@ -3703,12 +3859,14 @@ async function openClassEdit(cls) {
           GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
             g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select>
         <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·회차 도서안내·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🗂️ 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
+        <p class="tiny hide" id="ce-stage-warn" style="margin:6px 0 0;color:#8A5A00;background:#FBF3DC;border:1px solid #EAD9A6;border-radius:8px;padding:6px 8px"></p>
       </label>
       <div class="row wrap" style="margin:8px 0 0;gap:6px">
         <button type="button" class="btn sm gold" id="ce-seed-mats">🗂️ 12회차 공지·자료 다시 채우기</button>
         <span class="tiny muted" id="ce-seed-note">이미 있는 회차 공지는 건드리지 않고, 비어 있는 회차만 채웁니다.</span>
       </div>
     </div>
+    <p class="tiny muted hide" id="ce-save-note" style="margin:0 0 8px"></p>
     <div class="row" style="justify-content:flex-end;margin-top:10px">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
@@ -3721,17 +3879,44 @@ async function openClassEdit(cls) {
     onMount(wrap, close) {
       fillGoyeoseSeasonSelect($('#ce-season', wrap), cls.goyeose_season || '');
       const stageSel = $('#ce-gstage', wrap);
-      if (stageSel) stageSel.value = classStage(cls) || '';
+      const stageWarn = $('#ce-stage-warn', wrap);
+      const saveNote = $('#ce-save-note', wrap);
+      /* 지금 반에 붙어 있는 단계 — 단계를 바꿔 저장할 때 비교하는 기준입니다. */
+      const initialStage = classStage(cls) || '';
+      if (stageSel) stageSel.value = initialStage;
+      const paintStageWarn = () => {
+        const st = stageSel ? stageSel.value : '';
+        const changed = !!st && st !== initialStage;
+        if (!stageWarn) return;
+        stageWarn.classList.toggle('hide', !changed);
+        if (changed) stageWarn.innerHTML = `단계를 <b>${esc(goy9StageLabel(initialStage))} → ${esc(st)}</b>로 바꾸고 저장하면 <b>책 목록도 함께 바뀝니다</b>(질문·글이 있는 기존 책은 유지).`;
+      };
+      if (stageSel) stageSel.addEventListener('change', paintStageWarn);
+      paintStageWarn();
       const seedBtn = $('#ce-seed-mats', wrap);
       if (seedBtn) seedBtn.addEventListener('click', async () => {
         const st = stageSel ? stageSel.value : '';
         if (!st) { toast('먼저 🗂️ 고여세 반 단계를 골라 주세요.', 'err'); return; }
+        const stageChange = st !== initialStage;
+        if (stageChange) {
+          /* 단계를 바꾸면서 공지를 채우면 책 목록도 함께 바뀝니다 — 먼저 확인을 받습니다 */
+          if (!(await modalConfirm(`고여세 단계를 바꿀까요? · ${goy9StageLabel(initialStage)} → ${st}`, goy9StageChangeBody(initialStage, st), '단계·책 함께 바꾸기', false))) {
+            toast('취소했어요 — 단계와 책 목록은 그대로예요');
+            return;
+          }
+        }
         if (!(await modalConfirm(`${st} 반 1~12회차 공지 다시 채우기`, '이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.', '다시 채우기', false))) return;
         const note = $('#ce-seed-note', wrap);
         busy(seedBtn, true);
         try {
-          /* 단계를 먼저 저장해 두고 공지를 채웁니다 */
+          /* 단계를 먼저 저장해 두고 (바뀌었으면 책 목록도 맞춘 뒤) 공지를 채웁니다 */
           try { await rpc('class_update', targs({ p_class_id: cls.id, p_goyeose_stage: st })); } catch (e0) { /* 저장 실패해도 공지는 채웁니다 */ }
+          if (stageChange) {
+            if (saveNote) { saveNote.classList.remove('hide'); saveNote.textContent = '책 목록을 맞추는 중…'; }
+            const sr = await goy9SyncStageBooks(cls, st, { say: (s) => { if (saveNote) saveNote.textContent = s; } });
+            if (store.classes) { const c = store.classes.find((x) => x.id === cls.id); if (c) c.goyeose_stage = st; }
+            if (sr.failed) toast(`단계는 바꿨지만 책 목록 일부를 못 맞췄어요 (${sr.failed}건)`, 'err');
+          }
           const r = await goySeedRoundNotices(cls.id, st, { skipExisting: true, say: (s) => { if (note) note.textContent = s; } });
           if (note) note.textContent = `회차 공지 ${r.noticeOk}건 올림 · 이미 있음 ${r.noticeSkip}건${r.noticeFail ? ` · 실패 ${r.noticeFail}건` : ''}${r.pinned ? ' · 모임일정 PDF 고정 공지 추가' : ''}`;
           toast(r.noticeFail ? `공지를 채웠어요 (실패 ${r.noticeFail}건)` : '회차 공지·자료를 채웠어요', r.noticeFail ? 'err' : undefined);
@@ -3757,6 +3942,16 @@ async function openClassEdit(cls) {
         const name = $('#ce-name', wrap).value.trim();
         if (!name) { toast('반 이름을 넣어 주세요.', 'err'); return; }
         const btn = $('#ce-save', wrap);
+        const newStage = (stageSel && stageSel.value) || '';
+        const stageChange = newStage !== initialStage;
+        /* 고여세 단계를 바꿔 저장하면 책 목록도 함께 바뀝니다 — 미리 한 번 더 확인합니다.
+           취소하면 단계·책 모두 바뀌지 않아요. */
+        if (stageChange && newStage) {
+          if (!(await modalConfirm(`고여세 단계를 바꿀까요? · ${goy9StageLabel(initialStage)} → ${newStage}`, goy9StageChangeBody(initialStage, newStage), '단계·책 함께 바꾸기', false))) {
+            toast('취소했어요 — 단계와 책 목록은 그대로예요');
+            return;
+          }
+        }
         busy(btn, true);
         try {
           const chosen = chips.filter((c) => c.dataset.stage && c.classList.contains('on')).map((c) => c.dataset.stage);
@@ -3767,7 +3962,7 @@ async function openClassEdit(cls) {
             p_description: $('#ce-desc', wrap).value.trim(),
             p_visible_stages: chosen,
             p_is_goyeose: !!$('#ce-goyeose', wrap).checked,
-            p_goyeose_stage: (stageSel && stageSel.value) || null,
+            p_goyeose_stage: newStage,
           }));
           const season = $('#ce-season', wrap).value;
           if (r.is_goyeose && season !== (cls.goyeose_season || '')) {
@@ -3785,7 +3980,23 @@ async function openClassEdit(cls) {
               c.goyeose_stage = (r && r.goyeose_stage) || '';
             }
           }
-          close(); toast('반 정보를 저장했어요'); render();
+          /* 🌿 단계가 바뀌었고 새 단계가 있으면 반 책(class_books)도 새 단계로 맞춥니다.
+             질문·글·퀴즈·수업일지가 있는 책은 지우지 않습니다(goy9SyncStageBooks). */
+          let syncRes = null;
+          if (stageChange && newStage) {
+            if (saveNote) { saveNote.classList.remove('hide'); saveNote.textContent = '책 목록을 맞추는 중…'; }
+            syncRes = await goy9SyncStageBooks(cls, newStage, { say: (s) => { if (saveNote) saveNote.textContent = s; } });
+          }
+          close();
+          if (syncRes) {
+            const sum = goy9SyncSummaryText(syncRes);
+            toast(`고여세 단계를 '${newStage}'로 바꾸고 책 목록을 맞췄어요${sum ? ' · ' + sum : ''}`, syncRes.failed ? 'err' : undefined);
+          } else if (stageChange) {
+            toast('단계를 비웠어요 · 책 목록은 그대로 두었어요');
+          } else {
+            toast('반 정보를 저장했어요');
+          }
+          render();
         } catch (e) { toast(e.message, 'err'); busy(btn, false); }
       };
       $('#ce-save', wrap).addEventListener('click', save);

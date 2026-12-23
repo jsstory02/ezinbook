@@ -74,9 +74,10 @@
    v96 — 지금 쓰지 않는 연결 반이 승인 대기로 돌아오면 그 반만 목록에서 뺌(다른 반 호출이 막혔을 때
          지금 반을 잘못 빼지 않게 failed p_code 구분) (app.js v129) 
    v97 — 🌿 고여세 시즌9 단계별 도서안내 13단계 반영(이미지·PDF·materials.js) · app.js v130
+   v98 — 🌿 고여세 반 단계를 바꾸면 책 목록도 함께맞춤(기록 있는 책 유지·없는 책만 정리) · 새싹라·우리고전 PDF 3쪽으로 분리 · app.js v131
 */
 
-const CACHE = 'munhwa-bookclub-v97';
+const CACHE = 'munhwa-bookclub-v98';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
