@@ -407,10 +407,9 @@
     showLb();
   }
 
-  /* ---------------- 회차별 도서 소개 ---------------- */
+  /* ---------------- 단계별 도서안내 · PDF ---------------- */
   function renderCards() {
     var cards = DATA.bookCards || [];
-    var round9 = DATA.round9 || [];
     var html = '<div class="gal">';
     cards.forEach(function (d, i) {
       var s9 = d.season === '시즌9';
@@ -446,12 +445,6 @@
       return '<a href="' + esc(p.src) + '" download><b>' + esc(p.name.replace(/^\d+_/, '')) + '</b>' +
         '<span>' + Math.round(p.bytes / 1024) + 'KB</span></a>';
     }).join('') : '<div class="empty">PDF가 없어요.</div>';
-
-    $('#round9-body').innerHTML = round9.length ? ('<div class="gal">' + round9.map(function (im) {
-      return '<div class="gcard"><img class="thumb" loading="lazy" src="' + esc(im.src) + '" alt="' + esc(im.subject) + '">' +
-        '<div class="cap"><b>' + esc(im.subject) + '</b><span>' + im.order + '번째 장</span></div>' +
-        '<div class="acts"><a href="' + esc(im.src) + '" download>받기</a></div></div>';
-    }).join('') + '</div>') : '<div class="empty">시즌9 회차별 도서소개 이미지가 아직 없어요.</div>';
   }
 
   /* ---------------- 게시판 현황 ---------------- */

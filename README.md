@@ -191,7 +191,7 @@ git add -A && git commit -m "내용 수정" && git push
 index.html          화면 뼈대
 styles.css          아이보리·네이비·골드 테마, 모바일 우선, 인쇄 스타일
 app.js              라우팅 · RPC 호출 · 퀴즈 실시간 · PDF/EPUB 내보내기
-materials.js        회차 기본 자료 카탈로그(단계별 명심보감·논어 카드, 회차 도서안내, 모임일정 PDF) — materials-build.py 가 만듦
+materials.js        회차 기본 자료 카탈로그(단계별 명심보감·논어 카드, 단계별 도서안내, 모임일정 PDF) — materials-build.py 가 만듦
 cafe/               고여세 자료실(/cafe/) — 카페 전체공개 글에서 모은 질문·도서·이미지·PDF
 supabase-schema.sql 데이터베이스 (테이블 · RLS · 함수)
 README.md           이 문서

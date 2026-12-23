@@ -2897,7 +2897,6 @@ const GOY9_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
    ------------------------------------------------------------
    네이버 카페 「고전으로 여는 세상」 전체공개 글에서 모아 둔
    · 단계별 명심보감(새싹·나무)·논어(열매) 카드 — 1장이 1회차
-   · 회차별 도서안내 (시즌9 전체 회차별 도서안내, 글 1819)
    · 단계별 모임일정·도서목록 PDF
    를 '반 단계 + 회차'로 찾아 줍니다. 카탈로그는 materials.js(GOY_MATS),
    실제 파일은 /cafe/ 아래에 있습니다.
@@ -2946,14 +2945,6 @@ function goyMatCard(stage, round) {
   if (!f) return null;
   return { url: goyMatURL(`${st.cards.dir}/${f}`), label: `${st.cards.label} ${n}회차`, round: n };
 }
-/* 회차 도서안내 한 장 (시즌9 전체 회차별 도서안내) */
-function goyMatRoundBook(round) {
-  const n = Number(round);
-  if (!(n > 0) || typeof GOY_MATS === 'undefined' || !GOY_MATS.rounds) return null;
-  const rel = GOY_MATS.rounds[String(n)];
-  if (!rel) return null;
-  return { url: goyMatURL(rel), label: `${n}회차 도서안내`, round: n };
-}
 /* 단계 모임일정·도서목록 PDF */
 function goyMatPdf(stage) {
   const st = goyMatStage(stage);
@@ -2969,15 +2960,18 @@ function goyMatBookcards(stage) {
 function goyRoundMats(stage, round) {
   if (!stage || !(Number(round) > 0)) return null;
   const card = goyMatCard(stage, round);
-  const book = goyMatRoundBook(round);
   const pdf = goyMatPdf(stage);
-  if (!card && !book && !pdf) return null;
-  return { stage, round: Number(round), card, book, pdf };
+  if (!card && !pdf) return null;
+  return { stage, round: Number(round), card, pdf };
 }
-/* 고정 URL이 회차 기본 자료(카페 카드·회차 도서안내)인지 — 첨부 사진과 갈라 담을 때 */
+/* 삭제한 옛 시즌9 전체 회차별 도서안내(글 1819 · img/round9) 이미지인지 — 공지 수정 때 함께 걷어 냅니다 */
+function isRetiredRoundBook(url) {
+  return String(url || '').indexOf(`${GOY_MAT_PREFIX}img/round9/`) >= 0;
+}
+/* 고정 URL이 회차 기본 자료(카페 카드)·삭제한 옛 회차별 도서안내인지 — 첨부 사진과 갈라 담을 때 */
 function isGoyMatImage(url) {
   const s = String(url || '');
-  return s.indexOf(`${GOY_MAT_PREFIX}img/myeongsim/`) >= 0 || s.indexOf(`${GOY_MAT_PREFIX}img/round9/`) >= 0;
+  return s.indexOf(`${GOY_MAT_PREFIX}img/myeongsim/`) >= 0 || isRetiredRoundBook(s);
 }
 
 /* 고여세 선정도서 153권(17개 반)의 서지 정보 — 고여세 홈페이지(books.json)와 알라딘 상품정보
@@ -3265,7 +3259,7 @@ function goy9PickCatalog(idx, title, info) {
     || list.find(ready) || list[0] || null;
 }
 /* 반 하나에 도서와 1~12회차 공지를 차례로 넣습니다 (기존 교사 RPC만 사용) */
-/* 회차 공지 하나의 본문 — 회차 안내 + 그 회차 기본 자료(카드·도서안내·PDF) */
+/* 회차 공지 하나의 본문 — 회차 안내 + 그 회차 기본 자료(카드·PDF) */
 function goyRoundNoticeBody(stage, r) {
   const lines = [
     `🌿 고여세 시즌 9 · ${r.n}회차 안내`,
@@ -3283,10 +3277,6 @@ function goyRoundNoticeBody(stage, r) {
     imgs.push(mats.card.url);
     lines.push('', `🗂️ 오늘 함께 볼 ${goyMatCardName(stage) || '명심보감·논어'} 카드`);
   }
-  if (mats && mats.book) {
-    imgs.push(mats.book.url);
-    lines.push('', `📚 ${r.n}회차 도서안내`);
-  }
   const mat = (mats && mats.pdf) ? { pdf: { url: mats.pdf.url, label: mats.pdf.label } } : null;
   return composeNoticeBody(lines.join('\n'), imgs, mat);
 }
@@ -3300,7 +3290,7 @@ function goyPinnedMaterialsBody(stage) {
     '',
     '이번 시즌 모임 날짜와 함께 읽는 책 목록입니다. 아래 PDF를 내려받아 두면 모임 때 바로 볼 수 있어요.',
     '',
-    '· 회차 공지에도 그 회차의 명심보감·논어 카드와 도서안내가 함께 들어 있습니다.',
+    '· 회차 공지에도 그 회차의 명심보감·논어 카드가 함께 들어 있습니다.',
   ];
   return composeNoticeBody(lines.join('\n'), cards, { pdf: { url: pdf.url, label: pdf.label } });
 }
@@ -3542,7 +3532,7 @@ function openNewClass(goyeose) {
   const asGoyeose = !!goyeose;
   const stageOptions = GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
     g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('');
-  const HINT0 = '반 단계를 고르면 그 반의 도서와 시즌 9 모임 일정(1~12회차), 회차별 기본 자료(명심보감·논어 카드·도서안내·PDF)가 함께 등록됩니다.';
+  const HINT0 = '반 단계를 고르면 그 반의 도서와 시즌 9 모임 일정(1~12회차), 회차별 기본 자료(명심보감·논어 카드·모임일정 PDF)가 함께 등록됩니다.';
   modal(`
     <h2 style="margin-bottom:4px">새 반 만들기</h2>
     <p class="small muted">반을 만들면 6자리 반 코드가 생깁니다.</p>
@@ -3598,7 +3588,7 @@ function openNewClass(goyeose) {
         const st = stageSel.value;
         if (!st) { hint.textContent = HINT0; return; }
         const nBooks = goy9Books(st).length;
-        hint.innerHTML = `선택한 반의 도서 <b>${nBooks}권</b>과 시즌 9 모임 일정(<b>1~12회차</b>)이 자동으로 등록되고, 회차 공지마다 <b>명심보감·논어 카드·도서안내·모임일정 PDF</b>가 함께 들어갑니다.`;
+        hint.innerHTML = `선택한 반의 도서 <b>${nBooks}권</b>과 시즌 9 모임 일정(<b>1~12회차</b>)이 자동으로 등록되고, 회차 공지마다 <b>명심보감·논어 카드·모임일정 PDF</b>가 함께 들어갑니다.`;
         const want = `고여세 시즌 9 · ${st}`;
         if (!nameInp.value.trim() || nameInp.value.trim() === autoName) {
           nameInp.value = want;
@@ -3858,7 +3848,7 @@ async function openClassEdit(cls) {
         <select id="ce-gstage"><option value="">단계 선택 안 함</option>${
           GOY9_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${
             g.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`).join('')}</select>
-        <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·회차 도서안내·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🗂️ 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
+        <span class="tiny muted">단계를 고르면 <b>회차 공지마다 그 단계의 명심보감·논어 카드·모임일정 PDF</b>가 기본으로 들어갑니다. 공지 수정에서 체크를 풀면 그 자료만 빠지고, 반 화면 <b>🗂️ 회차 자료</b>에서 1~12회차를 언제든 볼 수 있어요.</span>
         <p class="tiny hide" id="ce-stage-warn" style="margin:6px 0 0;color:#8A5A00;background:#FBF3DC;border:1px solid #EAD9A6;border-radius:8px;padding:6px 8px"></p>
       </label>
       <div class="row wrap" style="margin:8px 0 0;gap:6px">
@@ -3905,7 +3895,7 @@ async function openClassEdit(cls) {
             return;
           }
         }
-        if (!(await modalConfirm(`${st} 반 1~12회차 공지 다시 채우기`, '이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.', '다시 채우기', false))) return;
+        if (!(await modalConfirm(`${st} 반 1~12회차 공지 다시 채우기`, '이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·모임일정 PDF와 함께 새로 올립니다.', '다시 채우기', false))) return;
         const note = $('#ce-seed-note', wrap);
         busy(seedBtn, true);
         try {
@@ -5160,7 +5150,7 @@ async function viewPublicNotice(id) {
    반별 공지 (교사)
    ============================================================ */
 /* ============================================================
-   🗂️ 회차 자료 — 반 화면에서 1~12회차 카드·도서안내·PDF를 한 번에
+   🗂️ 회차 자료 — 반 화면에서 1~12회차 카드와 모임일정·도서목록 PDF를 한 번에
    ------------------------------------------------------------
    회차 공지에 들어가는 것과 같은 자료입니다. 공지를 열지 않아도
    선생님이 바로 보고 저장할 수 있게 반 화면 위쪽에 둡니다.
@@ -5196,7 +5186,7 @@ async function openGoyMaterials(stage, startRound) {
       <h2 style="margin:0">🗂️ ${esc(stage)} 회차 자료</h2>
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
-    <p class="small muted" style="margin:4px 0 10px">명심보감·논어 카드와 회차 도서안내, 모임일정·도서목록 PDF입니다. 사진을 누르면 크게 보고, <b>저장</b>을 누르면 폰에 내려받아요.</p>
+    <p class="small muted" style="margin:4px 0 10px">명심보감·논어 카드와 모임일정·도서목록 PDF입니다. 사진을 누르면 크게 보고, <b>저장</b>을 누르면 폰에 내려받아요.</p>
     <div class="row wrap" style="gap:6px;margin-bottom:8px">
       ${goyMatPdf(stage) ? `<a class="btn sm gold" href="${esc(goyMatPdf(stage).url)}" target="_blank" rel="noopener" download>📄 ${esc(goyMatPdf(stage).label)} 내려받기</a>` : ''}
       ${goyMatBookcards(stage).length ? '<button type="button" class="btn sm ghost" id="gm-cards">📚 단계 도서안내 보기</button>' : ''}
@@ -5213,19 +5203,13 @@ async function openGoyMaterials(stage, startRound) {
       .map((n) => `<button type="button" class="chip ${round === n ? 'on' : ''}" data-gr="${n}">${n}회차</button>`).join('');
     $$('[data-gr]', box).forEach((b) => b.addEventListener('click', () => { round = Number(b.dataset.gr); draw(); }));
     const card = goyMatCard(stage, round);
-    const book = goyMatRoundBook(round);
     body.innerHTML = `
       ${card ? `<div class="gm-tile">
         <div class="gm-tile-h"><b>🗂️ ${esc(card.label)}</b>
           <button type="button" class="btn sm ghost" data-gm-save="${esc(card.url)}" data-gm-name="${esc(stage)}-${round}회차-카드">저장</button></div>
         <button type="button" class="gm-img" data-nimg="${esc(card.url)}"><img src="${esc(card.url)}" alt="${esc(card.label)}" loading="lazy"></button>
       </div>` : ''}
-      ${book ? `<div class="gm-tile">
-        <div class="gm-tile-h"><b>📚 ${esc(book.label)}</b>
-          <button type="button" class="btn sm ghost" data-gm-save="${esc(book.url)}" data-gm-name="${esc(stage)}-${round}회차-도서안내">저장</button></div>
-        <button type="button" class="gm-img" data-nimg="${esc(book.url)}"><img src="${esc(book.url)}" alt="${esc(book.label)}" loading="lazy"></button>
-      </div>` : ''}
-      ${(!card && !book) ? '<div class="card empty">이 회차에 연결된 자료가 아직 없어요.</div>' : ''}`;
+      ${!card ? '<div class="card empty">이 회차에 연결된 자료가 아직 없어요.</div>' : ''}`;
     bindNoticeImages(body);
     $$('[data-gm-save]', body).forEach((b) => b.addEventListener('click', () => saveNoticeImage(b.dataset.gmSave, b.dataset.gmName)));
   };
@@ -5257,10 +5241,10 @@ async function classNotices(body, cls) {
   let savedImgs = [];     // 이미 올린 공지에 붙어 있던 사진 주소
   let newFiles = [];      // 아직 스토리지에 올리지 않은 새 사진 파일
   let blobUrls = [];      // 미리보기용 임시 주소(지울 때 정리)
-  /* 🗂️ 회차 기본 자료 — 이 반 단계의 회차별 카드·도서안내·PDF.
+  /* 🗂️ 회차 기본 자료 — 이 반 단계의 회차별 카드·PDF.
      기본값은 ' 넣음'이고, 선생님이 체크를 풀면 그 자료만 빠집니다. */
   const matStage = classStage(cls);
-  let matPick = { card: false, book: false, pdf: false, touched: false };
+  let matPick = { card: false, pdf: false, touched: false };
 
   /* 불러오는 사이 다른 탭으로 옮겨 갔으면 그리지 않습니다.
      (탭을 빨리 바꿀 때 화면에 없는 요소를 잡아 오류가 났습니다) */
@@ -5391,7 +5375,7 @@ async function classNotices(body, cls) {
      🗂️ 회차 기본 자료 — 체크한 것만 공지에 들어갑니다
      ------------------------------------------------------------
      고여세 반에 단계(새싹 가 등)가 정해져 있고 회차가 있으면
-     그 회차의 명심보감·논어 카드 / 회차 도서안내 / 모임일정·도서목록 PDF 를
+     그 회차의 명심보감·논어 카드 / 모임일정·도서목록 PDF 를
      기본으로 **체크해서 보여 줍니다**. 체크를 풀면 그 자료만 빠집니다.
      ============================================================ */
   const matRoundNow = () => {
@@ -5401,8 +5385,7 @@ async function classNotices(body, cls) {
   const matFields = () => {
     const norm = (u) => String(u || '').split('?')[0];
     const cardUrls = savedImgs.filter((u) => String(u).indexOf(`${GOY_MAT_PREFIX}img/myeongsim/`) >= 0).map(norm);
-    const bookUrls = savedImgs.filter((u) => String(u).indexOf(`${GOY_MAT_PREFIX}img/round9/`) >= 0).map(norm);
-    return { cardUrls, bookUrls };
+    return { cardUrls };
   };
   const drawMats = () => {
     const field = $('#nt-mats-field');
@@ -5424,11 +5407,10 @@ async function classNotices(body, cls) {
       return;
     }
     /* 수정 중인 공지에 이미 들어 있던 자료는 그대로 체크된 상태로 */
-    const { cardUrls, bookUrls } = matFields();
+    const { cardUrls } = matFields();
     if (!matPick.touched) {
-      const hasAny = cardUrls.length || bookUrls.length;
-      matPick.card = hasAny ? !!cardUrls.length : !!mats.card;
-      matPick.book = hasAny ? !!bookUrls.length : !!mats.book;
+      const hasAny = cardUrls.length;
+      matPick.card = hasAny ? true : !!mats.card;
       matPick.pdf = hasAny ? !!(parseNoticeBody(editing ? editing.body : '').mat || {}).pdf : !!mats.pdf;
     }
     const row = (key, m, badge) => m ? `<label class="mats-row">
@@ -5438,14 +5420,13 @@ async function classNotices(body, cls) {
       </label>` : '';
     box.innerHTML = [
       row('card', mats.card, '🗂️'),
-      row('book', mats.book, '📚'),
       mats.pdf ? `<label class="mats-row mats-pdf">
         <input type="checkbox" data-mat="pdf" ${matPick.pdf ? 'checked' : ''}>
         <span class="mats-ico">📄</span>
         <span class="mats-t">${esc(mats.pdf.label)} PDF</span>
       </label>` : '',
     ].filter(Boolean).join('');
-    note.textContent = matPick.card || matPick.book || matPick.pdf
+    note.textContent = matPick.card || matPick.pdf
       ? '체크한 자료가 이 공지에 함께 보여요. 빼고 싶으면 체크를 풀어 주세요.'
       : '자료를 모두 뺐어요. 글과 사진만 보입니다.';
     $$('[data-mat]', box).forEach((b) => b.addEventListener('change', () => {
@@ -5461,7 +5442,6 @@ async function classNotices(body, cls) {
     const rest = savedImgs.filter((u) => !isGoyMatImage(u));
     const picked = rest.slice();
     if (mats && matPick.card && mats.card) picked.push(mats.card.url);
-    if (mats && matPick.book && mats.book) picked.push(mats.book.url);
     const mat = (mats && matPick.pdf && mats.pdf) ? { pdf: { url: mats.pdf.url, label: mats.pdf.label } } : null;
     return { images: picked, mat };
   };
@@ -5483,7 +5463,7 @@ async function classNotices(body, cls) {
     const box = $('#nt-thumbs');
     clearBlobs();
     const items = [];
-    /* 회차 기본 자료(명심보감 카드·회차 도서안내)는 위 🗂️ 칸에서 체크로 다룹니다 —
+    /* 회차 기본 자료(명심보감 카드)는 위 🗂️ 칸에서 체크로 다룹니다 —
        여기 첨부 사진 목록에는 넣지 않아 두 번 보이지 않게 합니다. */
     savedImgs.filter((u) => !isGoyMatImage(u)).forEach((u, i) => items.push({ key: `s${savedImgs.indexOf(u)}`, url: u, saved: true, _i: i }));
     newFiles.forEach((f, i) => {
@@ -5519,7 +5499,7 @@ async function classNotices(body, cls) {
     fPin.checked = false;
     fDate.value = '';
     fRound.value = '';
-    matPick = { card: false, book: false, pdf: false, touched: false };
+    matPick = { card: false, pdf: false, touched: false };
     fileInput.value = '';
     $('#nt-form-title').textContent = '새 공지 쓰기';
     $('#nt-editing').textContent = '';
@@ -5605,9 +5585,10 @@ async function classNotices(body, cls) {
       if (!n) return;
       const parsed = parseNoticeBody(n.body);
       editing = n;
-      savedImgs = parsed.images.slice();
+      /* 삭제한 옛 회차별 도서안내(round9) 사진 줄은 수정하면 함께 빠집니다 */
+      savedImgs = parsed.images.filter((u) => !isRetiredRoundBook(u));
       newFiles = [];
-      matPick = { card: false, book: false, pdf: false, touched: false };
+      matPick = { card: false, pdf: false, touched: false };
       fileInput.value = '';
       fTitle.value = n.title || '';
       fBody.value = parsed.text;
