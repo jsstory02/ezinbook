@@ -13094,7 +13094,7 @@ async function openStudentBook(id) {
       <li class="witem">
         <div class="wmeta">
           ${kindBadgeHTML(w)}
-          ${w.class_label ? `<span class="tag cls" title="이전 반에서 쓴 글">이전 반 · ${esc(w.class_label)}</span>` : ''}
+          ${w.class_label ? `<span class="tag cls" title="이전 반에서 쓴 글">${esc(w.class_label)}</span>` : ''}
           ${w.kind === '글쓰기' ? `<span class="tag ver">${verLabel(w.version)}</span>` : ''}
           ${d ? `<span>${fmtDate(d)}</span>` : '<span class="tiny muted">날짜 미상</span>'}
           ${w.kind !== '글쓰기' && w.page ? `<span>· ${esc(w.page)}</span>` : ''}

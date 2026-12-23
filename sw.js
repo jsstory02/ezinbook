@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v93)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v94)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -65,9 +65,10 @@
 
    v93 — 🔄 반을 옮겨도 개인 기록 유지: 반 옮기기(teacher_student_move · person_key) 후에도
          이전 반 질문·글쓰기·읽은 책이 학생 화면(내 문집 · 우리 반 책 · 책 상세)과
-         선생님 '학생 기록' 화면에 '이전 반 · ○○' 이름표와 함께 보입니다 (app.js v126) */
+         선생님 '학생 기록' 화면에 '이전 반 · ○○' 이름표와 함께 보입니다 (app.js v126)
+   v94 — 학생 책 상세의 이전 반 이름표가 '이전 반 · 이전 반 · 5학년'으로 두 번 붙던 것 수정 (app.js v127) */
 
-const CACHE = 'munhwa-bookclub-v93';
+const CACHE = 'munhwa-bookclub-v94';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
