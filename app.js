@@ -676,16 +676,97 @@ async function copyText(text) {
     ta.remove();
   }
 }
+/* ---------- 모달 — 안드로이드 뒤로가기 · Esc 로 닫기 (v125) ----------
+   모달을 열 때 주소는 그대로 두고 기록을 하나 쌓아(history.pushState),
+   폰의 뒤로가기를 누르면 페이지가 바뀌지 않고 맨 위에 열린 모달만 닫힙니다.
+   닫기 버튼·배경 클릭·Esc 로 닫을 때는 쌓아 둔 기록을 조용히 되돌립니다.
+   (화면을 옮기는 중이면 history.state 가 이미 바뀌어 있어 건너뜁니다) */
+const modalStack = [];
+let modalSeq = 0;
+const MODAL_HIST_KEY = 'inbookModal';
+
 function modal(html, opts) {
   const root = $('#modal-root');
   const cls = opts && opts.sheetClass ? ` ${opts.sheetClass}` : '';
   const wrap = el(`<div class="backdrop"><div class="sheet${cls}">${html}</div></div>`);
   root.appendChild(wrap);
-  const close = () => wrap.remove();
-  wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
-  $$('[data-close]', wrap).forEach((b) => b.addEventListener('click', close));
-  if (opts && opts.onMount) opts.onMount(wrap, close);
-  return { close, wrap };
+  const id = ++modalSeq;
+  let closed = false;
+  const entry = {
+    id,
+    wrap,
+    pushed: false,
+    close(fromPop) {
+      if (closed) return;
+      closed = true;
+      wrap.remove();
+      const i = modalStack.indexOf(entry);
+      if (i >= 0) modalStack.splice(i, 1);
+      if (!fromPop && entry.pushed) {
+        entry.pushed = false;
+        setTimeout(() => {
+          try {
+            if (history.state && history.state[MODAL_HIST_KEY] === id) history.back();
+          } catch (e) { /* 무시 */ }
+        }, 0);
+      }
+      if (opts && typeof opts.onClose === 'function') {
+        try { opts.onClose(); } catch (e) { /* 무시 */ }
+      }
+    },
+  };
+  try {
+    history.pushState(Object.assign({}, history.state || {}, { [MODAL_HIST_KEY]: id }), '');
+    entry.pushed = true;
+  } catch (e) { entry.pushed = false; }
+  modalStack.push(entry);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) entry.close(); });
+  $$('[data-close]', wrap).forEach((b) => b.addEventListener('click', () => entry.close()));
+  if (opts && opts.onMount) opts.onMount(wrap, () => entry.close());
+  return { close: () => entry.close(), wrap };
+}
+
+/* 뒤로가기 — 지금 기록 상태보다 나중에 연 모달을 차례로 닫습니다. */
+window.addEventListener('popstate', () => {
+  const stId = (history.state && history.state[MODAL_HIST_KEY]) || 0;
+  while (modalStack.length && modalStack[modalStack.length - 1].id > stId) {
+    modalStack[modalStack.length - 1].close(true);
+  }
+});
+
+/* 데스크톱 Esc — 맨 위 모달을 닫습니다. (전체화면 글쓰기가 열려 있으면 그쪽이 먼저 닫힘) */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !modalStack.length) return;
+  if (document.querySelector('.fsw')) return;
+  e.preventDefault();
+  modalStack[modalStack.length - 1].close();
+}, true);
+
+/* 화면(주소)이 바뀔 때 — 남아 있는 모달을 기록은 건드리지 않고 안전하게 정리 */
+function closeAllModalsNoHistory() {
+  while (modalStack.length) modalStack[modalStack.length - 1].close(true);
+}
+
+/* 앱 안 확인 창 — window.confirm 은 삼성 인터넷·인앱 브라우저에서 막힐 수 있어
+   모든 확인(삭제·거절·종료)을 이 모달로 통일했습니다. (v125)
+   사용: if (!(await modalConfirm('제목', '내용', '지우기', true))) return; */
+function modalConfirm(title, body, okText, danger) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = (val) => { if (!done) { done = true; resolve(val); } };
+    const m = modal(`
+      <h2 style="margin-bottom:6px">${esc(title || '확인')}</h2>
+      ${body ? `<p class="small muted" style="margin:0 0 16px;white-space:pre-line">${esc(body)}</p>` : ''}
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button type="button" class="btn ${danger ? 'danger' : 'primary'}" id="mc-ok" type="button">${esc(okText || '확인')}</button>
+      </div>`, {
+      sheetClass: 'sheet-confirm',
+      onClose: () => fin(false),
+    });
+    const ok = $('#mc-ok', m.wrap);
+    if (ok) ok.addEventListener('click', () => { fin(true); m.close(); });
+  });
 }
 
 /* ---------- 글쓰기 칸: 쓴 만큼 늘어나기 ----------
@@ -1053,6 +1134,7 @@ function renderTabbar(active, role) {
    ============================================================ */
 const ALERT_KEY = 'ijiin.submitAlert';   // 이 기기에만 저장 — '0' 이면 꺼짐 · 그 밖에는 켜짐(기본)
 const ALERT_POLL_MS = 7000;              // 7초마다 새 글 확인
+const ALERT_ADMIN_MS = 45000;            // 운영진 승인 대기 확인(teacher_admin_list)은 45초에 한 번만 (v125)
 const ALERT_MAX_CARDS = 12;              // 한꺼번에 쌓일 때 화면에 남길 카드 수
 
 const alertWatch = {
@@ -1062,6 +1144,8 @@ const alertWatch = {
   busy: false,
   startedAt: 0,
   lastPoll: 0,
+  lastAdminCheck: 0,   // 마지막 teacher_admin_list 확인 시각
+  expanded: false,     // 제출 알림 2건 이상을 펼쳐 보는 중인지 (v125)
   counts: {},   // class_id → 마지막으로 본 글 수
   names: {},    // class_id → 반 이름
   seen: {},     // 이미 알린 writing id
@@ -1278,6 +1362,7 @@ async function toggleSubmitAlert() {
   if (!next) {
     stopSubmitWatch();
     alertWatch.cards = [];
+    alertWatch.expanded = false;
     approvalState.popup = null;
     renderAlertCards();
     paintAlertToggles();
@@ -1333,6 +1418,7 @@ function startSubmitWatch() {
   alertWatch.seen = {};
   alertWatch.approvals = { teachers: {}, students: {} };
   alertWatch.lastPoll = 0;
+  alertWatch.lastAdminCheck = 0;
   pollSubmissions(true);            // 지금 글 수를 기준선으로 잡습니다(이때는 알리지 않음)
   alertWatch.timer = setInterval(() => pollSubmissions(false), ALERT_POLL_MS);
   startAlertWorker();
@@ -1377,7 +1463,9 @@ function startAlertWorker() {
       + 'if(e.data==="start"){clearInterval(t);t=setInterval(function(){self.postMessage("tick")},' + ALERT_POLL_MS + ')}'
       + 'else if(e.data==="stop"){clearInterval(t);t=null}}';
     const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    w.onmessage = () => { if (document.visibilityState === 'hidden') pollSubmissions(false); };
+    /* 화면이 꺼져(hidden) 있을 때는 폴링하지 않습니다 — 배터리·데이터 절약 (v125).
+       돌아오면 visibilitychange 에서 바로 한 번 확인합니다. */
+    w.onmessage = () => { if (document.visibilityState !== 'hidden') pollSubmissions(false); };
     w.postMessage('start');
     alertWatch.worker = w;
   } catch (e) { alertWatch.worker = null; }
@@ -1391,6 +1479,7 @@ function stopAlertWorker() {
 
 async function pollSubmissions(first) {
   if (!alertWatch.running || !store.teacher || !alertEnabled()) return;
+  if (!first && document.visibilityState === 'hidden') return;   // 화면이 꺼져 있으면 건너뜀 (v125)
   if (alertWatch.busy) return;
   const now = Date.now();
   /* 두 갈래(타이머·워커)에서 겹쳐 불러도 한 번만 */
@@ -1401,7 +1490,7 @@ async function pollSubmissions(first) {
     const classes = await rpc('class_list', targs(), 12000);
     if (!Array.isArray(classes)) return;
     store.classes = classes;   // 반 목록도 조용히 최신으로 (새 반·이름·글 수)
-    await checkApprovals(classes);   // 승인 대기 교사·학생이 새로 생기면 알림
+    await checkApprovals(classes, !!first);   // 승인 대기 교사·학생이 새로 생기면 알림
     const grown = [];
     classes.forEach((c) => {
       if (!c || !c.id) return;
@@ -1482,8 +1571,10 @@ function alertRoot() {
     const apGo = t.closest('[data-ap-go]');
     if (apGo) { approvalState.popup = null; renderAlertCards(); goApprovalTarget(apGo.dataset.apGo); return; }
     if (t.closest('[data-ap-close]')) { approvalState.popup = null; renderAlertCards(); return; }
+    if (t.closest('[data-sa-toggle]')) { alertWatch.expanded = !alertWatch.expanded; renderAlertCards(); return; }
     if (t.closest('[data-sa-clear]')) {
       alertWatch.cards = [];
+      alertWatch.expanded = false;
       renderAlertCards();
       return;
     }
@@ -1529,9 +1620,11 @@ function renderAlertCards() {
   if (!list.length && !ap) {
     root.hidden = true;
     root.innerHTML = '';
+    document.body.classList.remove('sa-shown');
     return;
   }
   root.hidden = false;
+  document.body.classList.add('sa-shown');
   const apParts = ap ? approvalParts(ap.teachers, ap.students) : [];
   const apDetail = [];
   if (ap) {
@@ -1553,28 +1646,39 @@ function renderAlertCards() {
         <button type="button" class="btn sm ghost" data-ap-close>닫기</button>
       </div>
     </article>` : '';
-  root.innerHTML = `
-    ${apHTML}
-    ${list.length ? `<div class="sa-head">
-      <b>🔔 새 제출 ${list.length}건</b>
-      <button type="button" class="sa-closeall" data-sa-clear>모두 닫기</button>
-    </div>
-    <div class="sa-list">
-      ${list.map((a) => `
-        <article class="sa-card" data-sa="${esc(a.id)}">
-          <div class="sa-top">
-            <span class="sa-class">${esc(classNick(a.className) || '우리 반')}</span>
-            <span class="sa-kind ${a.kind === '질문' ? 'q' : (a.kind === '생각' ? 't' : 'w')}">${a.kind === '생각' ? '💡 생각' : esc(a.kind)}</span>
-            <span class="sa-time">${esc(alertClock(a.at))}</span>
-          </div>
-          <div class="sa-main"><b>${esc(a.student)}</b>${a.book ? ` · ${esc(a.book)}` : ''}</div>
-          ${a.preview ? `<p class="sa-prev">${esc(a.preview)}</p>` : ''}
-          <div class="sa-acts">
-            <button type="button" class="btn sm primary" data-sa-go="${esc(a.id)}">바로 보기</button>
-            <button type="button" class="btn sm ghost" data-sa-close="${esc(a.id)}">닫기</button>
-          </div>
-        </article>`).join('')}
-    </div>` : ''}`;
+  /* 2건 이상이면 기본은 접힌 1줄 바 — 반 제목·탭을 가리지 않게. 눌러서 펍니다. (v125) */
+  const fold = list.length >= 2 && !alertWatch.expanded;
+  const listHTML = !list.length ? ''
+    : fold
+      ? `<button type="button" class="sa-bar" data-sa-toggle aria-expanded="false">
+          <b>🔔 새 제출 ${list.length}건</b>
+          <span class="sa-bar-hint">눌러서 보기</span>
+          <span class="sa-bar-open">펼치기</span>
+        </button>`
+      : `<div class="sa-head">
+          <b>🔔 새 제출 ${list.length}건</b>
+          <span class="row" style="gap:6px">
+            ${list.length >= 2 ? '<button type="button" class="sa-fold" data-sa-toggle aria-expanded="true">접기</button>' : ''}
+            <button type="button" class="sa-closeall" data-sa-clear>모두 닫기</button>
+          </span>
+        </div>
+        <div class="sa-list">
+          ${list.map((a) => `
+            <article class="sa-card" data-sa="${esc(a.id)}">
+              <div class="sa-top">
+                <span class="sa-class">${esc(classNick(a.className) || '우리 반')}</span>
+                <span class="sa-kind ${a.kind === '질문' ? 'q' : (a.kind === '생각' ? 't' : 'w')}">${a.kind === '생각' ? '💡 생각' : esc(a.kind)}</span>
+                <span class="sa-time">${esc(alertClock(a.at))}</span>
+              </div>
+              <div class="sa-main"><b>${esc(a.student)}</b>${a.book ? ` · ${esc(a.book)}` : ''}</div>
+              ${a.preview ? `<p class="sa-prev">${esc(a.preview)}</p>` : ''}
+              <div class="sa-acts">
+                <button type="button" class="btn sm primary" data-sa-go="${esc(a.id)}">바로 보기</button>
+                <button type="button" class="btn sm ghost" data-sa-close="${esc(a.id)}">닫기</button>
+              </div>
+            </article>`).join('')}
+        </div>`;
+  root.innerHTML = `${apHTML}${listHTML}`;
 }
 
 /* ---- 브라우저(OS) 알림 ---- */
@@ -1706,10 +1810,14 @@ function noteClassPendingChanged(classId, nextCount) {
   syncApprovalPopup();
   paintApprovalUI();
 }
-async function checkApprovals(classes) {
+async function checkApprovals(classes, force) {
   if (!store.teacher) return;
   let pendingTeachers = null;
-  if (isListAdmin()) {
+  /* teacher_admin_list 는 응답이 커서 매 7초가 아니라 45초에 한 번만 부릅니다 (v125).
+     첫 확인(기준선)과 화면으로 돌아올 때(force)는 바로 부릅니다. */
+  const now = Date.now();
+  if (isListAdmin() && (force || now - (alertWatch.lastAdminCheck || 0) >= ALERT_ADMIN_MS)) {
+    alertWatch.lastAdminCheck = now;
     try {
       const list = await rpc('teacher_admin_list', targs(), 12000);
       if (Array.isArray(list)) pendingTeachers = list.filter((x) => x && !x.is_approved);
@@ -1788,8 +1896,12 @@ function parseHash() {
   return { parts, query: new URLSearchParams(qs || '') };
 }
 
+let lastRenderHash = null;
 async function render() {
   clearTimers();
+  /* 주소가 바뀌어 다른 화면으로 갈 때는 남아 있던 모달을 먼저 정리합니다. */
+  if (lastRenderHash !== null && location.hash !== lastRenderHash) closeAllModalsNoHistory();
+  lastRenderHash = location.hash;
   const { parts, query } = parseHash();
   const view = $('#view');
   view.innerHTML = '<div class="empty"><span class="ico">📖</span>불러오는 중…</div>';
@@ -1832,10 +1944,13 @@ async function render() {
     console.error(e);
     const isTeacher = parts[0] === 'teacher';
     view.innerHTML = `<div class="card"><h3>문제가 생겼어요</h3><p class="muted">${esc(e.message || e)}</p>
-      <div class="row" style="gap:8px;margin-top:10px">
+      <div class="row wrap" style="gap:8px;margin-top:10px">
+        <button class="btn primary" id="err-retry" type="button">다시 시도</button>
         ${isTeacher ? '<button class="btn" id="err-relogin" type="button">다시 로그인하기</button>' : ''}
         <a class="btn ghost" href="#/">처음으로</a>
       </div></div>`;
+    const retry = $('#err-retry', view);
+    if (retry) retry.addEventListener('click', () => { try { location.reload(); } catch (e2) { render(); } });
     if (isTeacher) {
       const relogin = $('#err-relogin', view);
       if (relogin) {
@@ -3534,7 +3649,7 @@ async function openClassEdit(cls) {
       if (seedBtn) seedBtn.addEventListener('click', async () => {
         const st = stageSel ? stageSel.value : '';
         if (!st) { toast('먼저 🗂️ 고여세 반 단계를 골라 주세요.', 'err'); return; }
-        if (!confirm(`${st} 반의 1~12회차 공지를 다시 채울까요?\n\n이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.`)) return;
+        if (!(await modalConfirm(`${st} 반 1~12회차 공지 다시 채우기`, '이미 있는 회차 공지는 그대로 두고, 비어 있는 회차만 그 회차 카드·도서안내·PDF와 함께 새로 올립니다.', '다시 채우기', false))) return;
         const note = $('#ce-seed-note', wrap);
         busy(seedBtn, true);
         try {
@@ -4224,10 +4339,47 @@ function writingPhotoBoxHTML() {
         <label class="btn sm ghost wp-pick" for="${id}" role="button" tabindex="0">📷 사진으로 쓰기</label>
         <span class="tiny muted">공책에 쓴 글을 찍어서 그대로 올리거나, 글씨를 글자로 바꿔 넣을 수 있어요.</span>
       </div>
+      <p class="tiny muted wp-ai-note">✨ 글씨로 변환은 사진을 Google Gemini(AI)로 보내 글자를 읽어요. 저장하지 않아요. 이름·전화번호는 가려서 찍어 주세요.</p>
       <input type="file" id="${id}" accept="image/*" class="file-vh" data-wpfile>
       <div class="wp-pending hide" data-wppending></div>
       <div class="wp-list hide" data-wplist></div>
     </div>`;
+}
+
+/* 올리기 전 사진 줄이기 (v125) — 긴 변 1600px JPEG(품질 0.85).
+   📷 사진 그대로 올리기도 원본(최대 20MB)을 그대로 올리지 않도록 같은 축소를 거칩니다.
+   사진 속 글씨가 뭉개지지 않게 1600px·0.85를 기본으로 하고, 파일이 1.6MB를 넘을 때만 조금씩 낮춥니다. */
+async function shrinkImageForUpload(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('사진을 읽지 못했어요.'));
+      im.src = url;
+    });
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (!w || !h) throw new Error('사진 크기를 알 수 없어요.');
+    const tries = [[1600, 0.85], [1600, 0.8], [1400, 0.78], [1200, 0.74], [1000, 0.7]];
+    let blob = null;
+    for (const [maxSide, quality] of tries) {
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const cv = document.createElement('canvas');
+      cv.width = cw; cv.height = ch;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      blob = await new Promise((res) => { try { cv.toBlob(res, 'image/jpeg', quality); } catch (e) { res(null); } });
+      if (blob && blob.size <= 1600000) break;
+    }
+    return blob;
+  } finally {
+    try { URL.revokeObjectURL(url); } catch (e) { /* 무시 */ }
+  }
 }
 
 /* 손글씨 사진을 긴 변 1600px JPEG 로 줄여 base64 로 — 휴대폰 원본(수 MB)을 그대로 보내지 않게.
@@ -4486,9 +4638,21 @@ function initWritingPhotoBox(box, opts) {
     const scope = String(scopeId || 'common').replace(/[^A-Za-z0-9_-]/g, '') || 'common';
     for (const p of box._photos) {
       if (p.file) {
-        const safe = safeStorageName(p.file.name, { type: p.file.type, fallback: 'writing' });
+        /* 올리기 전에 긴 변 1600px JPEG로 줄여서 올립니다 (v125) */
+        let send = p.file;
+        let sendName = String(p.file.name || 'writing');
+        try {
+          const blob = await shrinkImageForUpload(p.file);
+          if (blob) {
+            const stem = sendName.replace(/\.[^.]+$/, '') || 'writing';
+            sendName = `${stem}.jpg`;
+            try { send = new File([blob], sendName, { type: 'image/jpeg' }); }
+            catch (e1) { send = blob; }
+          }
+        } catch (e) { /* 줄이지 못하면 원본 그대로 올림 */ }
+        const safe = safeStorageName(sendName, { type: send.type || 'image/jpeg', fallback: 'writing' });
         const path = `writings/${scope}/${safe}`;
-        const { error } = await sb.storage.from('materials').upload(path, p.file, { upsert: false, contentType: p.file.type || undefined });
+        const { error } = await sb.storage.from('materials').upload(path, send, { upsert: false, contentType: send.type || 'image/jpeg' });
         if (error) throw new Error('사진 올리기에 실패했어요: ' + error.message);
         const { data } = sb.storage.from('materials').getPublicUrl(path);
         p.url = data.publicUrl;
@@ -4815,12 +4979,22 @@ async function classNotices(body, cls) {
 
   body.innerHTML = `
     ${goyMatCardHTML(matStage)}
-    <div class="card notice-form">
+    <div class="spread wrap" style="margin:22px 0 10px;gap:8px">
+      <div class="row" style="gap:8px;align-items:baseline;flex-wrap:wrap">
+        <h2>📢 올린 공지</h2>
+        <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
+      </div>
+      <button type="button" class="btn sm gold" id="nt-form-toggle" aria-expanded="false" aria-controls="nt-form-card">＋ 새 공지 쓰기</button>
+    </div>
+    <p class="small muted" id="nt-now" style="margin:-4px 0 10px"></p>
+    <div class="stack" id="nt-list" style="margin-bottom:18px"></div>
+
+    <div class="card notice-form hide" id="nt-form-card">
       <div class="spread" style="margin-bottom:2px">
         <h3 id="nt-form-title">새 공지 쓰기</h3>
         <span class="tiny muted" id="nt-editing"></span>
       </div>
-      <p class="small muted" style="margin:4px 0 12px">아이·학부모 화면 위쪽 <b>📢 우리 반 공지</b>에 <b>1건</b>이 보입니다. <b>모임 날짜</b>를 넣으면 그 회차 공지가 맨 위에 뜨고, <b>모임 날짜가 지나면 다음 회차 공지로 저절로 바뀝니다</b>. 날짜를 넣지 않은 공지는 지금처럼 마지막에 쓴 1건이 보이고, <b>📌 고정</b>한 공지는 회차와 상관없이 계속 맨 위에 보여요.</p>
+      <p class="small muted" style="margin:4px 0 12px">아이·학부모 화면 위쪽에 <b>1건</b>이 보여요. <b>📅 모임 날짜</b>를 넣으면 그 회차 공지가 맨 위에 뜨고, 날짜가 지나면 다음 회차로 저절로 바뀝니다.</p>
       <label class="field"><span>제목 (선택)</span>
         <input id="nt-title" type="text" maxlength="80" autocomplete="off" placeholder="예: 2회차 《명심보감》 안내"></label>
       <div class="formline">
@@ -4854,14 +5028,7 @@ async function classNotices(body, cls) {
           <button type="button" class="btn primary" id="nt-save">공지 올리기</button>
         </div>
       </div>
-    </div>
-
-    <div class="spread" style="margin:22px 0 10px">
-      <h2>올린 공지</h2>
-      <span class="small muted"><span id="nt-count">${notices.length}</span>건</span>
-    </div>
-    <p class="small muted" id="nt-now" style="margin:-4px 0 10px"></p>
-    <div class="stack" id="nt-list"></div>`;
+    </div>`;
 
   const fTitle = $('#nt-title');
   const fBody = $('#nt-body');  const fPin = $('#nt-pinned');
@@ -4870,6 +5037,25 @@ async function classNotices(body, cls) {
   const fileInput = $('#nt-files');
   const btnSave = $('#nt-save');
   const btnCancel = $('#nt-cancel');
+  const formCard = $('#nt-form-card');
+  const formToggle = $('#nt-form-toggle');
+  /* 새 공지 쓰기 폼은 기본 접힘 — 공지를 먼저 보여 주고, 누르면 펼칩니다 (v125) */
+  const setFormOpen = (open) => {
+    if (!formCard) return;
+    formCard.classList.toggle('hide', !open);
+    if (formToggle) {
+      formToggle.textContent = open ? '접기' : '＋ 새 공지 쓰기';
+      formToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  };
+  if (formToggle) formToggle.addEventListener('click', () => {
+    const open = formCard.classList.contains('hide');
+    setFormOpen(open);
+    if (open) {
+      try { formCard.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { /* 무시 */ }
+      setTimeout(() => { try { fTitle.focus(); } catch (e) { /* 무시 */ } }, 60);
+    }
+  });
 
   /* 회차 날짜 — 지난 회차 공지(가장 늦은 모임 날짜)를 보고 '다음 회차'를 짐작해
      한 번에 채워 넣는 칩을 마련합니다. (격주 화요일이면 +14일)
@@ -5050,6 +5236,7 @@ async function classNotices(body, cls) {
     $('#nt-editing').textContent = '';
     btnSave.textContent = '공지 올리기';
     btnCancel.classList.add('hide');
+    setFormOpen(false);
     drawThumbs();
     drawDateHelp();
     drawMats();
@@ -5098,7 +5285,7 @@ async function classNotices(body, cls) {
       }
     }
     if (!rows.length) {
-      box.innerHTML = `<div class="card empty"><span class="ico">📢</span>아직 올린 공지가 없어요.<br><span class="tiny">위에서 첫 공지를 써 보세요. 아이 화면에는 공지 칸이 아예 보이지 않아요.</span></div>`;
+      box.innerHTML = `<div class="card empty"><span class="ico">📢</span>아직 올린 공지가 없어요.<br><span class="tiny">아래 <b>＋ 새 공지 쓰기</b>를 눌러 첫 공지를 써 보세요.</span></div>`;
       return;
     }
     /* 맨 위에 뜨는 공지 1건만 펼쳐 보이고, 나머지는 ‘나머지 공지 더 보기’로 접어 둡니다. */
@@ -5144,6 +5331,7 @@ async function classNotices(body, cls) {
       $('#nt-editing').textContent = `${fmtNoticeWhen(n.created_at)}에 올린 공지`;
       btnSave.textContent = '수정 저장';
       btnCancel.classList.remove('hide');
+      setFormOpen(true);
       drawThumbs();
       $('.notice-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
       fBody.focus();
@@ -5153,7 +5341,7 @@ async function classNotices(body, cls) {
       const n = notices.find((x) => String(x.id) === b.dataset.del);
       if (!n) return;
       const t = parseNoticeBody(n.body).text;
-      if (!confirm(`이 공지를 지울까요?\n\n${(n.title || '').trim() ? n.title + '\n' : ''}${t.slice(0, 60)}\n\n아이들 화면에서도 바로 사라집니다.`)) return;
+      if (!(await modalConfirm('이 공지를 지울까요?', `${(n.title || '').trim() ? n.title + '\n' : ''}${t.slice(0, 60)}\n\n아이들 화면에서도 바로 사라집니다.`, '지우기', true))) return;
       busy(b, true);
       try {
         await rpc('teacher_notice_delete', targs({ p_notice_id: n.id }));
@@ -5413,7 +5601,7 @@ async function classJournals(body, cls) {
       if (!j) return;
       const head = `${fmtJournalDay(j.lesson_date)}${String(j.book_title || '').trim() ? ` · ${j.book_title}` : ''}`;
       const prev = String(j.content || '').trim().slice(0, 60);
-      if (!confirm(`이 수업일지를 지울까요?\n\n${head}${String(j.title || '').trim() ? `\n${j.title}` : ''}${prev ? `\n${prev}…` : ''}\n\n지운 일지는 되돌릴 수 없어요.`)) return;
+      if (!(await modalConfirm('이 수업일지를 지울까요?', `${head}${String(j.title || '').trim() ? `\n${j.title}` : ''}${prev ? `\n${prev}…` : ''}\n\n지운 일지는 되돌릴 수 없어요.`, '지우기', true))) return;
       busy(b, true);
       try {
         await rpc('teacher_journal_delete', targs({ p_journal_id: j.id }));
@@ -5862,7 +6050,7 @@ async function classBooks(body, cls) {
       <div class="spread wrap" style="gap:8px">
         <div>
           <b>이 반의 책 <span id="rb-count">${list.length}</span>권</b>
-          <span class="small muted" style="display:block">다가오는 책은 <b>📅 예정</b>, 수업 중인 책은 <b>📖 진행중</b>으로 오늘 날짜에 맞춰 저절로 바뀌어요. 책마다 <b>✏️수정 · ▲▼ 순서 · 🗑 삭제</b>를 할 수 있어요.</span>
+          <span class="small muted" style="display:block">오늘 날짜에 맞춰 <b>📅 예정 · 📖 진행중</b>이 저절로 바뀌어요. 책마다 <b>✏️수정 · ▲▼ · 🗑</b></span>
         </div>
         <button class="btn sm gold" id="bk-add">＋ 책 추가</button>
       </div>
@@ -6047,7 +6235,7 @@ async function classBooks(body, cls) {
       ev.preventDefault(); ev.stopPropagation();
       const b = list.find((x) => String(x.id) === btn.dataset.cbDel);
       if (!b) return;
-      if (!confirm(`'${b.title}'을(를) ${cls.name} 반 책에서 삭제할까요?\n\n아이들이 남긴 질문·글은 그대로 남습니다.`)) return;
+      if (!(await modalConfirm(`'${b.title}' 반 책에서 삭제할까요?`, '아이들이 남긴 질문·글은 그대로 남습니다.', '삭제', true))) return;
       busy(btn, true);
       try {
         await rpc('teacher_book_delete', targs({ p_class_book_id: b.id }));
@@ -6867,7 +7055,7 @@ function openResearchQuestionForm(opts) {
     </div>
     <p class="small muted" style="margin:4px 0 12px">${isEdit
       ? '고친 연구질문은 이 반의 질문·글과 고여세 아카이브에 바로 반영돼요.'
-      : '읽은 책에서 함께 나눌 연구질문을 남겨요. <b>고여세 반</b>에 올리면 <b>고여세 아카이브</b>의 <b>교사 연구질문</b>에도 함께 저장되어 다른 고여세 선생님들도 볼 수 있어요.'}</p>
+      : '읽은 책에서 함께 나눌 연구질문을 남겨요.'}</p>
     <form id="rq-form">
       <label class="field" id="rq-class-field"><span>올리는 반</span>
         ${(!o.fixed && !isEdit && classes.length > 1)
@@ -7053,7 +7241,7 @@ function openResearchQuestionForm(opts) {
 
       const delBtn = $('#rq-del', wrap);
       if (delBtn) delBtn.addEventListener('click', async () => {
-        if (!confirm('이 연구질문을 지울까요? 되돌릴 수 없어요.')) return;
+        if (!(await modalConfirm('이 연구질문을 지울까요?', '되돌릴 수 없어요.', '지우기', true))) return;
         busy(delBtn, true);
         try {
           await rpc('writing_delete', targs({ p_writing_id: w.id }));
@@ -7337,6 +7525,8 @@ async function openGoyeoseQuestions(opts) {
   let pagedMode = null;        /* null=아직 모름, true=서버 페이지 나눔 RPC 사용, false=예전 RPC */
   let boardTotal = 0;          /* 거르개에 맞는 전체 건수 */
   let boardTruncated = false;  /* 거르개 없는 전체 보기에서 서버가 일부만 줄 때 */
+  const GQ_BATCH = 120;        /* 한 번에 그리는 질문 수 — 나머지는 ‘더 보기’로 (v125) */
+  let shownMax = GQ_BATCH;     /* 지금까지 그린 수 */
 
   const m = modal(`
     <div class="spread wrap" style="gap:8px">
@@ -7344,7 +7534,7 @@ async function openGoyeoseQuestions(opts) {
       <button class="btn sm ghost" data-close>닫기</button>
     </div>
     ${viewOnly ? roBadgeHtml() : ''}
-    <p class="small muted" style="margin:4px 0 10px">고여세 반에서 남긴 질문과 카페에서 옮긴 질문을 <b>시즌별·책별</b>로 모았어요. <b>리딩존 질문 · 교사 연구질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 갑니다. 선생님이 올린 연구질문은 <b>교사 연구질문</b>으로 함께 모여요${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
+    <p class="small muted" style="margin:4px 0 10px">고여세 질문을 <b>시즌별·책별</b>로 모았어요. <b>리딩존 · 교사 연구질문 · 학생질문</b>을 갈라 보고, <b>책 제목</b>을 누르면 그 책 질문만, <b>이름</b>을 누르면 그 아이 이력으로 가요${o.className ? ` · 지금 반: <b>${esc(o.className)}</b>` : ''}.</p>
     <div class="searchbox" style="margin-bottom:8px"><input id="gq-q" placeholder="책 제목·작성자·질문 내용으로 찾기"></div>
     <div class="row wrap" style="gap:6px;margin-bottom:8px">
       <div class="chips" id="gq-kinds" style="margin:0"></div>
@@ -7382,6 +7572,7 @@ async function openGoyeoseQuestions(opts) {
         kindBox.innerHTML = list.map((z) => `<button type="button" class="chip ${kind === z.key ? 'on' : ''}" data-qk="${z.key}">${z.label} <b>${z.n}</b></button>`).join('');
         $$('[data-qk]', kindBox).forEach((b) => b.addEventListener('click', () => {
           kind = b.dataset.qk;
+          shownMax = GQ_BATCH;
           drawKindChips(); draw();
         }));
       };
@@ -7476,6 +7667,13 @@ async function openGoyeoseQuestions(opts) {
               </div>
             </div>` : '';
 
+        let budget = shownMax;
+        const take = (arr) => {
+          if (budget <= 0) return [];
+          const part = arr.slice(0, budget);
+          budget -= part.length;
+          return part;
+        };
         let groupsHtml = '';
         if (viewMode === 'book') {
           const byBook = {};
@@ -7493,24 +7691,35 @@ async function openGoyeoseQuestions(opts) {
           });
           groupsHtml = bookKeys.map((k) => {
             const arr = byBook[k];
+            const part = take(arr);
+            if (!part.length) return '';
             const sc = new Set(arr.map((x) => x.season || '')).size;
             return `
             <div class="gq-season">
               <h3 class="gq-season-h">📖 ${esc(titleOf[k] || '책 미지정')} <span class="tiny muted">${arr.length}개${sc ? ` · 시즌 ${sc}개` : ''}</span>
                 <span class="tiny muted">· 🌿 ${kindCount(arr, '리딩존')} · ✍️ ${kindCount(arr, '교사')} · 🙋 ${kindCount(arr, '학생')}</span>
               </h3>
-              <div class="stack gq-list">${arr.map((x) => itemHTML(x, true)).join('')}</div>
+              <div class="stack gq-list">${part.map((x) => itemHTML(x, true)).join('')}</div>
             </div>`;
           }).join('');
         } else {
-          groupsHtml = seasonKeys.map((k) => `
+          groupsHtml = seasonKeys.map((k) => {
+            const arr = bySeason[k];
+            const part = take(arr);
+            if (!part.length) return '';
+            return `
             <div class="gq-season">
-              <h3 class="gq-season-h">${k ? esc(seasonLabel(k)) : '시즌 미지정'} <span class="tiny muted">${bySeason[k].length}개</span>
-                ${bySeason[k].filter((x) => x.book_title).length ? `<span class="tiny muted">· 책 ${new Set(bySeason[k].map((x) => goyNormTitle(x.book_title)).filter(Boolean)).size}권</span>` : ''}
+              <h3 class="gq-season-h">${k ? esc(seasonLabel(k)) : '시즌 미지정'} <span class="tiny muted">${arr.length}개</span>
+                ${arr.filter((x) => x.book_title).length ? `<span class="tiny muted">· 책 ${new Set(arr.map((x) => goyNormTitle(x.book_title)).filter(Boolean)).size}권</span>` : ''}
               </h3>
-              <div class="stack gq-list">${bySeason[k].map((x) => itemHTML(x, false)).join('')}</div>
-            </div>`).join('');
+              <div class="stack gq-list">${part.map((x) => itemHTML(x, false)).join('')}</div>
+            </div>`;
+          }).join('');
         }
+        const remain = Math.max(0, list.length - shownMax);
+        const moreHTML = remain ? `<div style="text-align:center;margin:14px 0 4px">
+            <button type="button" class="btn sm" id="gq-more">더 보기 <span class="tiny muted">(${remain.toLocaleString('ko-KR')}개 남음)</span></button>
+          </div>` : '';
 
         body.innerHTML = `
           ${bookInfo}
@@ -7518,13 +7727,17 @@ async function openGoyeoseQuestions(opts) {
           <p class="tiny muted" style="margin:0 0 8px">질문 ${list.length}개 · ${viewMode === 'book'
             ? `책 ${new Set(list.map((x) => goyNormTitle(x.book_title) || '__none')).size}권`
             : `시즌 ${seasonKeys.length}개`} · 🌿 리딩존 ${kindCount(list, '리딩존')} · ✍️ 교사 ${kindCount(list, '교사')} · 🙋 학생 ${kindCount(list, '학생')}</p>
-          ${groupsHtml}`;
+          ${groupsHtml}
+          ${moreHTML}`;
 
         const off = $('#gq-book-off', body);
         if (off) off.addEventListener('click', () => {
           bookOnly = false; book = '';
+          shownMax = GQ_BATCH;
           if (pagedMode) reloadFromServer(); else draw();
         });
+        const moreBtn = $('#gq-more', body);
+        if (moreBtn) moreBtn.addEventListener('click', () => { shownMax += GQ_BATCH; draw(); });
 
         $$('[data-gq-book]', body).forEach((btn) => btn.addEventListener('click', async () => {
           book = btn.dataset.gqBook || '';
@@ -7592,7 +7805,7 @@ async function openGoyeoseQuestions(opts) {
           } catch (e) { toast(e.message, 'err'); busy(btn, false); }
         }));
         $$('[data-gq-del]', body).forEach((btn) => btn.addEventListener('click', async () => {
-          if (!confirm('이 연구질문을 지울까요? 되돌릴 수 없어요.')) return;
+          if (!(await modalConfirm('이 연구질문을 지울까요?', '되돌릴 수 없어요.', '지우기', true))) return;
           busy(btn, true);
           try {
             await rpc('writing_delete', targs({ p_writing_id: btn.dataset.gqDel }));
@@ -7606,7 +7819,8 @@ async function openGoyeoseQuestions(opts) {
       const PAGE = 50;
       /* 서버 페이지 나눔 RPC(goyeose_question_board[p_limit·p_offset] — 2026-12-22 SQL)가
          적용되면 50건씩 나춰 받고, 아직이면(예전 RPC) 한 번에 받습니다.
-         일반 선생님은 거르개 없는 전체 보기에서 최대 200건까지만 받습니다(통째 덤프 방지). */
+         일반 선생님은 거르개 없는 전체 보기에서 최대 200건까지만 받습니다(통째 덤프 방지).
+         운영진(is_admin)은 1회 5,000건이 허용되므로 페이지 전64도 없이 한 번에 받습니다 (v125). */
       const fetchBoardPages = async (flt) => {
         const base = {};
         if (flt.season && flt.season !== '전체') base.p_season = flt.season;
@@ -7614,6 +7828,15 @@ async function openGoyeoseQuestions(opts) {
         if (flt.book) base.p_book = flt.book;
         if (pagedMode !== false) {
           try {
+            if (isListAdmin()) {
+              /* 운영진: p_limit 5000 한 번 호출 (기존 50건×38번 → 1번) */
+              const r = await rpc('goyeose_question_board', targs(Object.assign({ p_limit: 5000, p_offset: 0 }, base)), 40000);
+              if (!r || !Object.prototype.hasOwnProperty.call(r, 'total')) {
+                const err = new Error('legacy'); err.legacy = true; throw err;
+              }
+              pagedMode = true;
+              return { res: r, items: r.items || [], paged: true };
+            }
             const all = [];
             let meta = null;
             let off = 0;
@@ -7657,6 +7880,7 @@ async function openGoyeoseQuestions(opts) {
           myClasses = Array.isArray(clsList) ? clsList : (store.classes || []);
           boardTotal = Number(res.total != null ? res.total : items.length);
           boardTruncated = !!(pack.paged && res.truncated);
+          shownMax = GQ_BATCH;
         } catch (e) {
           body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`;
           return;
@@ -7676,6 +7900,7 @@ async function openGoyeoseQuestions(opts) {
 
       $('#gq-q', wrap).addEventListener('input', debounce((e) => {
         q = e.target.value.trim();
+        shownMax = GQ_BATCH;
         if (pagedMode) reloadFromServer(); else draw();
       }, 220));
       const stuGo = () => {
@@ -7687,6 +7912,7 @@ async function openGoyeoseQuestions(opts) {
       $('#gq-stu', wrap).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stuGo(); } });
       $$('#gq-view [data-gv]', wrap).forEach((b) => b.addEventListener('click', () => {
         viewMode = b.dataset.gv === 'book' ? 'book' : 'season';
+        shownMax = GQ_BATCH;
         draw();
       }));
       const newBtn = $('#gq-new', wrap);
@@ -8429,7 +8655,7 @@ async function classWritings(body, cls, query) {
           } catch (err) { toast(err.message, 'err'); busy(btn, false); }
         });
         $('#we-del', wrap).addEventListener('click', async () => {
-          if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
+          if (!(await modalConfirm('이 글을 지울까요?', '되돌릴 수 없어요.', '지우기', true))) return;
           try {
             await rpc('writing_delete', targs({ p_writing_id: wid }));
             const idx = writings.findIndex((x) => x.id === wid);
@@ -8589,7 +8815,7 @@ async function classWritings(body, cls, query) {
     }));
     $$('[data-vhist]', root).forEach((btn) => btn.addEventListener('click', () => versionsFor(btn.dataset.vhist)));
     $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
+      if (!(await modalConfirm('이 글을 지울까요?', '되돌릴 수 없어요.', '지우기', true))) return;
       try {
         await rpc('writing_delete', targs({ p_writing_id: b.dataset.del }));
         toast('지웠어요');
@@ -8793,10 +9019,10 @@ async function classRoster(body, cls) {
       ${roster.length ? `<div class="roster-scroll" style="overflow-x:auto"><table class="table">
         <thead><tr><th>이름</th><th>수업 시작일</th><th>남긴 글</th><th></th></tr></thead>
         <tbody>${roster.map((r) => `
-          <tr><td><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a>${canSeeGoyeoseHistory() ? `<button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 이력과 별도 개인수업 이력 보기">🌿 이력</button>` : ''}</div></td>
-          <td>${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
-          <td>${r.writing_count}편</td>
-          <td><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
+          <tr><td class="c-roster-name"><div class="row" style="gap:6px;align-items:center;white-space:nowrap"><a class="linkbtn roster-name" href="#/teacher/class/${cls.id}?tab=writings&student=${encodeURIComponent(r.name)}" title="${esc(r.name)} 글만 보기">${esc(r.name)}</a>${canSeeGoyeoseHistory() ? `<button class="btn sm ghost goy-mini" data-goy-name="${esc(r.name)}" title="이 학생의 고여세 이력과 별도 개인수업 이력 보기">🌿 이력</button>` : ''}</div></td>
+          <td class="c-roster-start">${r.started_on ? `<span class="tag gold">${fmtDate(r.started_on)}</span>` : '<span class="tiny muted">전체</span>'}</td>
+          <td class="c-roster-count"><span class="rc-lbl">남긴 글 </span>${r.writing_count}편</td>
+          <td class="c-roster-acts"><div class="row wrap" style="justify-content:flex-end;gap:6px"><button class="btn sm ghost" data-start="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">시작일</button><button class="btn sm ghost" data-ren="${r.id}" data-name="${esc(r.name)}">이름 수정</button><button class="btn sm ghost" data-move="${r.id}" data-name="${esc(r.name)}" data-on="${r.started_on || ''}">반 옮기기</button><button class="btn sm ghost" data-rm="${r.id}" style="color:var(--rose)">명단에서 빼기</button></div></td></tr>`).join('')}
         </tbody></table></div>`
         : `<div class="empty"><span class="ico">🙋</span>아직 학생이 없어요. 이름을 넣어 두면 학생이 반 코드로 들어올 때 자동으로 연결됩니다.</div>`}
       <p class="tiny muted" style="margin-top:12px">학생은 반 코드와 이름만으로 들어오고, 명단에 없는 이름이면 자동으로 추가되어 <b>선생님 허락을 기다립니다</b>. 위에서 <b>허락</b>을 누르면 그때부터 반에 들어올 수 있어요. <b>수업 시작일</b>을 넣으면 그 학생의 '우리 반 책'은 그날 이후에 읽은 책만 보여요. 학생 화면에는 탈퇴 버튼이 없어요 — 명단 정리는 이 화면의 <b>명단에서 빼기</b>로 합니다.</p>
@@ -8811,7 +9037,7 @@ async function classRoster(body, cls) {
     } catch (e) { toast(e.message, 'err'); busy(b, false); }
   }));
   $$('[data-reject]', body).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm(`${b.dataset.name} 학생의 신청을 거절할까요? 명단에서 지워집니다.`)) return;
+    if (!(await modalConfirm(`${b.dataset.name} 학생의 신청을 거절할까요?`, '명단에서 지워집니다.', '거절', true))) return;
     busy(b, true);
     try {
       await rpc('teacher_student_approve', targs({ p_class_id: cls.id, p_student_id: b.dataset.reject, p_approve: false }));
@@ -8890,7 +9116,7 @@ async function classRoster(body, cls) {
     });
   }));
   $$('[data-rm]', body).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('명단에서 뺄까요? 남긴 글은 그대로 남습니다.')) return;
+    if (!(await modalConfirm('명단에서 뺄까요?', '남긴 글은 그대로 남습니다.', '빼기', true))) return;
     try { await rpc('student_remove', targs({ p_student_id: b.dataset.rm })); toast('뺐어요'); render(); }
     catch (err) { toast(err.message, 'err'); }
   }));
@@ -9444,7 +9670,7 @@ async function viewCatalog() {
           : `\n\n공용 책 ${commonCnt}권은 내 화면에서만 옮겨져요. (원본은 그 자리에 그대로)`)
         : '')
       + modeNote;
-    if (!confirm(msg)) return;
+    if (!(await modalConfirm('선택한 책을 옮길까요?', msg, '옮기기', false))) return;
     const btn = $('#sel-go');
     if (btn) { btn.disabled = true; btn.textContent = `옮기는 중… 0/${items.length}`; }
     let ok = 0, copied = 0;
@@ -9694,9 +9920,9 @@ function openListRename(lst) {
   });
 }
 
-function openListDelete(lst) {
+async function openListDelete(lst) {
   if (!lst) return;
-  if (!confirm(`'${lst.name}' 목록을 지울까요? 이 목록에 넣은 책 ${lst.book_count || 0}권도 함께 지워집니다.`)) return;
+  if (!(await modalConfirm(`'${lst.name}' 목록을 지울까요?`, `이 목록에 넣은 책 ${lst.book_count || 0}권도 함께 지워집니다.`, '지우기', true))) return;
   rpc('list_delete', targs({ p_list_id: lst.id }))
     .then(() => {
       clearCatalogCache();
@@ -10554,7 +10780,7 @@ async function viewBook(bookId, query) {
     const note = b.owner_teacher_id
       ? ''
       : '\n\n공용 책이라 내 화면에서만 옮겨져요. (원본은 그 자리에 그대로) 전체 공유를 바꾸려면 도서 정보 수정에서 체크해 주세요.';
-    if (!confirm(`'${b.title}'을(를) '${to}' 단계로 옮길까요?${note}`)) return;
+    if (!(await modalConfirm(`'${b.title}'을(를) '${to}' 단계로 옮길까요?`, note.trim(), '옮기기', false))) return;
     try {
       const res = await rpc('book_update', targs({
         p_book_id: b.id,
@@ -10579,7 +10805,7 @@ async function viewBook(bookId, query) {
   });
   const delBook = $('#del-book');
   if (delBook) delBook.addEventListener('click', async () => {
-    if (!confirm('이 책을 내 목록에서 지울까요? (아이들이 남긴 글은 그대로 남습니다)')) return;
+    if (!(await modalConfirm('이 책을 내 목록에서 지울까요?', '아이들이 남긴 글은 그대로 남습니다.', '지우기', true))) return;
     try {
       await rpc('book_delete', targs({ p_book_id: b.id }));
       clearCatalogCache();
@@ -10588,7 +10814,7 @@ async function viewBook(bookId, query) {
   });
   const hideBook = $('#hide-book');
   if (hideBook) hideBook.addEventListener('click', async () => {
-    if (!confirm('이 책을 내 목록에서 뺄까요?\n\n다른 선생님 화면과 공용 목록에는 그대로 남고, 내 화면에서만 안 보여요. (내 반 책으로 넣은 것은 그대로 남습니다)')) return;
+    if (!(await modalConfirm('이 책을 내 목록에서 뺄까요?', '다른 선생님 화면과 공용 목록에는 그대로 남고, 내 화면에서만 안 보여요. (내 반 책으로 넣은 것은 그대로 남습니다)', '빼기', true))) return;
     try {
       await rpc('book_delete', targs({ p_book_id: b.id }));
       clearCatalogCache();
@@ -10597,7 +10823,7 @@ async function viewBook(bookId, query) {
   });
   const delCommon = $('#del-common');
   if (delCommon) delCommon.addEventListener('click', async () => {
-    if (!confirm(`'${b.title}'을(를) 공용 목록에서 지울까요?\n\n모든 선생님 화면에서 사라집니다. 아이들이 남긴 글은 책 제목만 남기고 그대로 보관해요.\n(내 화면에서만 빼려면 '내 목록에서 빼기')`)) return;
+    if (!(await modalConfirm(`'${b.title}'을(를) 공용 목록에서 지울까요?`, '모든 선생님 화면에서 사라집니다. 아이들이 남긴 글은 책 제목만 남기고 그대로 보관해요.\n(내 화면에서만 빼려면 \'내 목록에서 빼기\')', '지우기', true))) return;
     try {
       await rpc('book_delete', targs({ p_book_id: b.id, p_mode: 'delete' }));
       clearCatalogCache();
@@ -10624,7 +10850,7 @@ async function viewBook(bookId, query) {
   });
   const cbDel = $('#cb-del');
   if (cbDel && classBook && fromClass) cbDel.addEventListener('click', async () => {
-    if (!confirm(`'${b.title}'을(를) ${fromClass.name} 읽은 책에서 뺄까요?\n\n아이들이 남긴 질문·글은 그대로 남습니다.`)) return;
+    if (!(await modalConfirm(`'${b.title}'을(를) ${fromClass.name} 읽은 책에서 뺄까요?`, '아이들이 남긴 질문·글은 그대로 남습니다.', '빼기', true))) return;
     try {
       await rpc('teacher_book_delete', targs({ p_class_book_id: classBook.id }));
       toast('반 읽은 책에서 뺐어요');
@@ -10660,7 +10886,7 @@ async function viewBook(bookId, query) {
     if (m) openMaterialModal(b.id, m);
   }));
   $$('[data-delmat]').forEach((x) => x.addEventListener('click', async () => {
-    if (!confirm('이 자료를 지울까요?')) return;
+    if (!(await modalConfirm('이 자료를 지울까요?', '', '지우기', true))) return;
     try {
       await rpc('material_delete', targs({ p_material_id: x.dataset.delmat }));
       clearCatalogCache();
@@ -10873,7 +11099,7 @@ function bindQuizRows(root, opts) {
     const qid = b.dataset.run;
     const sel = root.querySelector(`[data-class-for="${qid}"]`);
     if (!sel || !sel.value) { toast('먼저 반을 골라 주세요.', 'err'); return; }
-    if (!confirm('지금 이 반에서 퀴즈를 시작할까요? (이전 진행 중인 퀴즈는 종료됩니다)')) return;
+    if (!(await modalConfirm('지금 이 반에서 퀴즈를 시작할까요?', '이전 진행 중인 퀴즈는 종료됩니다.', '시작', false))) return;
     busy(b, true);
     try {
       const s = await rpc('quiz_start', targs({ p_class_id: sel.value, p_quiz_id: qid }));
@@ -10881,7 +11107,7 @@ function bindQuizRows(root, opts) {
     } catch (e) { toast(e.message, 'err'); busy(b, false); }
   }));
   $$('[data-delq]', root).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm(`'${b.dataset.title || '퀴즈'}'를 지울까요? (진행했던 결과 기록은 그대로 남습니다)`)) return;
+    if (!(await modalConfirm(`'${b.dataset.title || '퀴즈'}'를 지울까요?`, '진행했던 결과 기록은 그대로 남습니다.', '지우기', true))) return;
     busy(b, true);
     try {
       await rpc('quiz_delete', targs({ p_quiz_id: b.dataset.delq }));
@@ -10910,7 +11136,7 @@ function quizHistoryRowHTML(h) {
 function bindQuizHistory(root, rows, onChange) {
   if (!root) return;
   $$('[data-delsess]', root).forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm(`'${b.dataset.title}' 퀴즈 기록을 지울까요?\n참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)`)) return;
+    if (!(await modalConfirm(`'${b.dataset.title}' 퀴즈 기록을 지울까요?`, '참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)', '지우기', true))) return;
     busy(b, true);
     try {
       await rpc('quiz_session_delete', targs({ p_session_id: b.dataset.delsess }));
@@ -11290,11 +11516,11 @@ async function viewQuizRun(sessionId) {
     bind('q-reveal', async () => { await advance(sessionId, 'reveal'); await tick(); });
     bind('q-next', async () => { await advance(sessionId, 'next'); await tick(); });
     bind('q-end', async () => {
-      if (!confirm('퀴즈를 지금 끝낼까요?')) return;
+      if (!(await modalConfirm('퀴즈를 지금 끝낼까요?', '', '끝내기', true))) return;
       await advance(sessionId, 'end'); await tick();
     });
     bind('q-delsess', async () => {
-      if (!confirm(`'${s.title}' 퀴즈 기록을 지울까요?\n참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)`)) return;
+      if (!(await modalConfirm(`'${s.title}' 퀴즈 기록을 지울까요?`, '참여한 아이들의 점수와 답안도 함께 지워지고, 되돌릴 수 없어요. (퀴즈 문제 자체는 남습니다)', '지우기', true))) return;
       try {
         await rpc('quiz_session_delete', targs({ p_session_id: sessionId }));
         gone = true;
@@ -12237,7 +12463,25 @@ ${meta}
 </div></div>`;
 }
 
+/* JSZip(EPUB 라이브러리)은 문집 EPUB 내보내기를 누를 때만 내려받습니다 (v125 — 첫 로딩 절약) */
+let jsZipPromise = null;
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (!jsZipPromise) {
+    jsZipPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      s.async = true;
+      s.onload = () => { if (window.JSZip) resolve(window.JSZip); else reject(new Error('EPUB 라이브러리를 불러오지 못했어요.')); };
+      s.onerror = () => { jsZipPromise = null; reject(new Error('EPUB 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); };
+      document.head.appendChild(s);
+    });
+  }
+  return jsZipPromise;
+}
+
 async function buildEpub(data) {
+  if (!window.JSZip) await loadJSZip();
   if (!window.JSZip) throw new Error('EPUB 라이브러리를 불러오지 못했어요. 새로고침 후 다시 시도해 주세요.');
   const zip = new JSZip();
   const groups = groupEntries(data);
@@ -12538,7 +12782,6 @@ async function viewStudentHome() {
         <h1 style="margin-top:2px">안녕, ${esc(st.name)}!</h1>
         ${multi ? `<p class="small muted" style="margin:6px 0 0">지금 <b>${esc(classNick(info.class_name))}</b> 반 · 연결된 반 ${entries.length}개 — 맨 위 <b>내 반</b>에서 눌러 바꿔요.</p>` : ''}
       </div>
-      <button type="button" class="btn sm logout" data-logout="student">로그아웃</button>
     </div>
 
     ${active ? `<a class="card" href="#/student/quiz/${active.id}" style="display:block;border-color:var(--gold);background:#FFF9EC;margin:14px 0">
@@ -13151,7 +13394,7 @@ async function viewStudentAnthology(query) {
     }));
     $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
       const w = list.find((x) => x.id === b.dataset.del);
-      if (!confirm('내 글을 지울까요?')) return;
+      if (!(await modalConfirm('내 글을 지울까요?', '', '지우기', true))) return;
       try {
         await rpc('student_delete', {
           p_code: (w && w._code) || st.code, p_name: (w && w._name) || st.name,
@@ -13290,7 +13533,7 @@ async function viewStudentWrite(query) {
   $('#view').innerHTML = `
     <a href="#/student" class="small muted">← 우리 반</a>
     <h1 style="margin:8px 0 4px">질문 · 글쓰기 · 생각</h1>
-    <p class="small muted" style="margin-bottom:16px">책을 고르고, 오늘의 질문과 오늘의 글쓰기를 남겨요. 읽다가 떠오른 메모는 <b>💡 생각 남기기</b>로 적어 두면 돼요. 여러 개를 한 번에 써도 돼요.</p>
+    <p class="small muted" style="margin-bottom:16px">책을 고르고 <b>질문 · 글쓰기 · 💡 생각</b>을 남겨요.</p>
     ${studentEntries().length > 1 ? `<p class="small" style="margin:-8px 0 16px"><span class="tag cls">${esc(classNick(st.info && st.info.class_name))}</span> 반에 남겨요. 다른 반에 쓰려면 맨 위 <b>내 반</b>에서 바꿔 주세요.</p>` : ''}
     <form class="card" id="w-form">
       <div id="b-chosen" class="hide" style="margin-bottom:16px"></div>
@@ -13699,8 +13942,8 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       syncClassNamesOnResume();
-      /* 화면으로 돌아오면 밀려 있던 확인을 바로 한 번 */
-      if (alertWatch.running) pollSubmissions(false);
+      /* 화면으로 돌아오면 밀려 있던 확인을 바로 한 번 (꺼져 있던 동안은 건너뛰었으므로) */
+      if (alertWatch.running) pollSubmissions(true);
     }
   });
   window.addEventListener('pageshow', (e) => { if (e.persisted) syncClassNamesOnResume(); });

@@ -8,7 +8,7 @@
   --gold:#C59B48;
   --gold-2:#E0C489;
   --ink:#28313F;
-  --muted:#7A7A72;
+  --muted:#62625A;
   --line:#E6DCC9;
   --rose:#B4574E;
   --green:#3F6B4F;
@@ -26,7 +26,7 @@ body{
     radial-gradient(circle at 90% 4%, rgba(27,42,74,.07), transparent 40%),
     var(--ivory);
   color:var(--ink);
-  font-family:'Gowun Dodum', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  font-family:'Gowun Dodum', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
   font-size:16px; line-height:1.65;
   -webkit-text-size-adjust:100%;
   min-height:100vh;
@@ -124,14 +124,14 @@ hr{border:0; border-top:1px solid var(--line); margin:18px 0}
 .btn:hover{transform:translateY(-1px); box-shadow:0 8px 20px rgba(27,42,74,.12)}
 .btn:active{transform:translateY(0)}
 .btn.primary{background:var(--navy); border-color:var(--navy); color:#fff}
-.btn.gold{background:var(--gold); border-color:var(--gold); color:#fff}
+.btn.gold{background:var(--gold); border-color:var(--gold); color:var(--navy)}
 .btn.ghost{background:transparent; box-shadow:none}
 .btn.sm{padding:7px 12px; min-height:34px; font-size:13.5px}
 .btn.danger{color:var(--rose); border-color:#E7C9C5}
 .btn.wide{width:100%}
 .btn[disabled]{opacity:.5; pointer-events:none}
 label.btn{cursor:pointer}
-.linkbtn{background:none;border:0;color:var(--gold);padding:0;font-size:14px}
+.linkbtn{background:none;border:0;color:#8A6520;padding:0;font-size:14px}
 
 /* ---------- cards ---------- */
 .card{background:var(--paper); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow); padding:20px}
@@ -429,7 +429,7 @@ textarea{min-height:120px; resize:vertical; line-height:1.7}
 .nbadge{
   display:inline-flex; align-items:center; justify-content:center;
   min-width:18px; height:18px; padding:0 5px; border-radius:999px;
-  background:var(--rose); color:#fff; font-family:'Gowun Dodum', Pretendard, sans-serif;
+  background:var(--rose); color:#fff; font-family:'Gowun Dodum', sans-serif;
   font-size:11px; font-weight:700; line-height:1; letter-spacing:0; vertical-align:1px;
 }
 .nbadge[hidden]{display:none !important}
@@ -1815,4 +1815,56 @@ body.fsw-lock{overflow:hidden}
   #modal-root .sheet.sheet-teacher-submit{padding:18px 14px}
   .ts-who select{font-size:17px; min-height:44px}
   .ts-who .ts-who-tail{font-size:13px}
+}
+
+/* ============================================================
+   v125 (2026-12-23) — 성능·가독성·편리함 정리
+   ============================================================ */
+
+/* ---- 확인 모달 (window.confirm 대체) ---- */
+#modal-root .sheet.sheet-confirm{width:min(430px,100%)}
+#modal-root .sheet-confirm .btn.danger{background:var(--rose); border-color:var(--rose); color:#fff}
+#modal-root .sheet-confirm .btn.danger:hover{background:#A24A42; border-color:#A24A42}
+
+/* ---- 🔔 제출 알림 — 2건 이상이면 접힌 1줄 바로 ---- */
+/* 알림 바가 떠 있는 동안에는 내용을 그만큼 내려 반 제목·탭을 가리지 않게 */
+body.sa-shown .view{padding-top:64px}
+.sa-bar{
+  pointer-events:auto; display:flex; align-items:center; gap:8px; width:100%;
+  background:var(--navy); color:#fff; border:0; border-radius:999px;
+  padding:8px 10px 8px 15px; font-size:13px; text-align:left;
+  box-shadow:0 10px 24px rgba(27,42,74,.24);
+}
+.sa-bar b{font-family:'Jua',sans-serif; font-weight:400; letter-spacing:.01em; white-space:nowrap}
+.sa-bar .sa-bar-hint{margin-left:auto; font-size:12px; color:#C9D4EA; white-space:nowrap}
+.sa-bar .sa-bar-open{background:rgba(255,255,255,.16); color:#fff; border-radius:999px; padding:4px 11px; font-size:12px; line-height:1.2; white-space:nowrap}
+.sa-head .sa-fold{
+  background:rgba(255,255,255,.14); color:#fff; border:0; border-radius:999px;
+  padding:5px 11px; font-size:12px; line-height:1.2;
+}
+.sa-head .sa-fold:hover{background:rgba(255,255,255,.26)}
+
+/* ---- ✨ AI 손글씨 변환 안내 한 줄 ---- */
+.wp-ai-note{margin:6px 0 0; line-height:1.5; color:var(--muted)}
+
+/* ---- 🙋 반 명단 — 좁은 화면(≤600px)은 카드형 ---- */
+.rc-lbl{display:none}
+@media (max-width:600px){
+  .roster-scroll{overflow-x:visible !important}
+  .roster-scroll .table{display:block; width:100%; min-width:0; font-size:14px}
+  .roster-scroll .table thead{display:none}
+  .roster-scroll .table tbody{display:flex; flex-direction:column; gap:8px}
+  .roster-scroll .table tr{
+    display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px;
+    border:1px solid var(--line); border-radius:14px; padding:10px 12px;
+    background:var(--paper); box-shadow:var(--shadow-sm);
+  }
+  .roster-scroll .table td{display:inline-flex; align-items:center; padding:0; border:0; white-space:normal}
+  .roster-scroll .table td.c-roster-name{order:1; flex:1 1 auto; min-width:0}
+  .roster-scroll .table td.c-roster-count{order:2; margin-left:auto; font-size:13px; color:var(--navy-2); white-space:nowrap}
+  .roster-scroll .table td.c-roster-count .rc-lbl{display:inline; margin-right:3px; font-size:12.5px; color:var(--muted)}
+  .roster-scroll .table td.c-roster-start{order:3; flex:1 1 100%}
+  .roster-scroll .table td.c-roster-acts{order:4; flex:1 1 100%}
+  .roster-scroll .table td.c-roster-acts > div{justify-content:flex-start !important; gap:6px !important}
+  .roster-scroll .roster-name{font-size:16px; font-family:'Jua',sans-serif}
 }

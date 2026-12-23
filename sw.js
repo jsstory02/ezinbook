@@ -55,9 +55,15 @@
 
    v91 — ✍️ 질문·글 탭 맨 위에 `+ 학생 대신 올리기` — 작성 창 안에서 학생 이름을
          고르면 그 학생 이름으로 저장. 질문·글 필터의 검색창 테두리·돋보기 위치·
-         모바일 폭 정렬 수정 (app.js v124 · styles.css v84) */
+         모바일 폭 정렬 수정 (app.js v124 · styles.css v84)
 
-const CACHE = 'munhwa-bookclub-v91';
+   v92 — 🚀 v125 성능·가독성·편리함 일괄 개선: Pretendard 766KB 제거 · 고여세 질문 모아 보기
+         운영진 1회 호출·120건씩 더 보기 · 글 사진 업로드 전 자동 축소 · 화면 꺼짐 시 폴링 정지·
+         운영진 승인 확인 45초 간격 · 모달 안드로이드 뒤로가기·Esc 닫기 · 황금 버튼 대비·muted 색 ·
+         명단 카드형 · 제출 알림 접힘 바 · 공지 탭 공지 먼저·쓰기 폼 접힘 · confirm → 앱 모달 ·
+         오류 화면 다시 시도 · AI 손글씨 안내 · JSZip 동적 로드 (app.js v125 · styles.css v85) */
+
+const CACHE = 'munhwa-bookclub-v92';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
