@@ -304,8 +304,17 @@ function refreshClassNames(skipCodes) {
     res.forEach((r) => { if (r && r.info) infos[r.code] = r.info; });
     const changed = applyClassInfos(infos);
     let added = false;
-    Object.keys(infos).forEach((code) => { if (mergeLinkedClasses(infos[code])) added = true; });
-    return changed || added;
+    let dropped = false;
+    Object.keys(infos).forEach((code) => {
+      const inf = infos[code];
+      if (inf && inf.pending) {
+        /* 승인 대기로 돌아온 반은 연결 목록에서 뺍니다 (오래된 반 칩이 매번 대기 신청을 만들지 않게) */
+        dropPendingClass(store.student && store.student.name, inf, code);
+        dropped = true;
+      } else if (mergeLinkedClasses(inf)) added = true;
+    });
+    if (dropped) repaintTopbar();
+    return changed || added || dropped;
   }).catch(() => false).then((v) => { classSyncPromise = null; return v; });
   return classSyncPromise;
 }
@@ -359,16 +368,24 @@ function mergeLinkedClasses(info) {
   if (changed) saveStudentEntries(list);
   return changed;
 }
-/* 지금 반이 '승인 대기 / 승인 취소' 상태가 됐을 때 — 그 반만 연결 목록에서 빼고,
-   연결해 둔 다른 반이 있으면 그 반으로 돌아갑니다. (2026-12-23)
+/* 반이 '승인 대기 / 승인 취소' 상태가 됐을 때 — 그 반만 연결 목록에서 뺍니다. (2026-12-23)
+   · 지금 쓰는 반이면: 연결해 둔 다른 반이 있으면 그 반으로 돌아갑니다 (returns true).
+   · 지금 쓰지 않는 반이면: 그 반만 목록에서 빼고 지금 반은 그대로 (returns false).
    예전에는 saveStudent(null) 로 '내 반' 연결 목록 전체를 지워서,
    '＋ 다른 반 연결'로 이어 둔 반까지 모두 사라졌습니다.
-   returns true = 다른 반으로 돌아감 / false = 연결 반이 없어 로그인 화면으로 */
-function dropPendingClass(name, info) {
+   code 를 안 주면 지금 쓰는 반 기준. */
+function dropPendingClass(name, info, code) {
   const cur = store.student;
   if (!cur) return false;
+  const target = String(code || cur.code || '').trim().toUpperCase();
+  const isActive = target === String(cur.code || '').trim().toUpperCase();
+  const before = studentEntries();
+  const rest = before.filter((e) => String(e.code || '').trim().toUpperCase() !== target);
+  if (!isActive) {
+    if (rest.length !== before.length) saveStudentEntries(rest);
+    return false;
+  }
   const who = cur.name || name || '';
-  const rest = studentEntries().filter((e) => e.code !== cur.code);
   if (rest.length) {
     saveStudentEntries(rest);
     const back = rest[0];
@@ -928,12 +945,20 @@ async function rpc(fn, args, timeoutMs) {
       /* 승인이 취소된 학생이 남아 있는 화면에서 서버가 막으면 — 그 반만 연결 목록에서 빼고
          다른 연결 반이 있으면 그 반으로 돌아갑니다 (2026-12-23: 목록 전체 지우지 않음). */
       if (msg.indexOf('승인을 기다리고') >= 0 && store.student) {
-        const moved = dropPendingClass(store.student.name, null);
-        if (moved) {
-          if (location.hash === '#/student') setTimeout(() => render(), 0);
-          else location.hash = '#/student';
-        } else if (String(location.hash).indexOf('#/student') === 0) {
-          location.hash = '#/student/login';
+        const failedCode = String((args && args.p_code) || '').trim().toUpperCase();
+        const activeCode = String(store.student.code || '').trim().toUpperCase();
+        if (failedCode && failedCode !== activeCode) {
+          /* 지금 쓰지 않는 반의 호출이 막히면 그 반만 목록에서 뺍니다 */
+          dropPendingClass(store.student.name, null, failedCode);
+          repaintTopbar();
+        } else {
+          const moved = dropPendingClass(store.student.name, null);
+          if (moved) {
+            if (location.hash === '#/student') setTimeout(() => render(), 0);
+            else location.hash = '#/student';
+          } else if (String(location.hash).indexOf('#/student') === 0) {
+            location.hash = '#/student/login';
+          }
         }
       }
       throw new Error(msg);

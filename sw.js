@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v95)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v96)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -70,9 +70,11 @@
    v95 — 🔗 학생 '내 반' 연결 유지: student_join.linked_classes(같은 person_key 로 이어진 반)를
          로그인·홈·반 이름 맞추기 때 자동으로 연결 목록에 합칩니다. 승인 대기 반을 추가하거나
          승인 취소된 반으로 열면 그 반만 빼고 다른 연결 반으로 돌아갑니다(전에는 연결 목록 전체가
-         지워졌습니다) (app.js v128) */
+         지워졌습니다) (app.js v128)
+   v96 — 지금 쓰지 않는 연결 반이 승인 대기로 돌아오면 그 반만 목록에서 뺌(다른 반 호출이 막혔을 때
+         지금 반을 잘못 빼지 않게 failed p_code 구분) (app.js v129) */
 
-const CACHE = 'munhwa-bookclub-v95';
+const CACHE = 'munhwa-bookclub-v96';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
