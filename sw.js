@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v96)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v97)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -72,9 +72,11 @@
          승인 취소된 반으로 열면 그 반만 빼고 다른 연결 반으로 돌아갑니다(전에는 연결 목록 전체가
          지워졌습니다) (app.js v128)
    v96 — 지금 쓰지 않는 연결 반이 승인 대기로 돌아오면 그 반만 목록에서 뺌(다른 반 호출이 막혔을 때
-         지금 반을 잘못 빼지 않게 failed p_code 구분) (app.js v129) */
+         지금 반을 잘못 빼지 않게 failed p_code 구분) (app.js v129) 
+   v97 — 🌿 고여세 시즌9 단계별 도서안내 13단계 반영(이미지·PDF·materials.js) · app.js v130
+*/
 
-const CACHE = 'munhwa-bookclub-v96';
+const CACHE = 'munhwa-bookclub-v97';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

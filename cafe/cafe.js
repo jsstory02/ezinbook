@@ -413,8 +413,9 @@
     var round9 = DATA.round9 || [];
     var html = '<div class="gal">';
     cards.forEach(function (d, i) {
+      var s9 = d.season === '시즌9';
       html += '<div class="gcard"><img class="thumb" loading="lazy" src="' + esc(d.images[0].src) + '" alt="' + esc(d.label) + '">' +
-        '<div class="cap"><b>' + esc(d.label) + '</b><span>' + d.count + '장 · 표지판·일정표</span></div>' +
+        '<div class="cap"><b>' + esc(d.label) + '</b><span>' + (s9 ? '시즌9 · ' : '시즌8 · ') + d.count + '장 · ' + (s9 ? '모임일정·도서목록' : '표지판·일정표') + '</span></div>' +
         '<div class="acts"><a href="#" data-open-card="' + i + '">크게 보기</a></div></div>';
     });
     html += '</div>';
@@ -423,14 +424,18 @@
       a.addEventListener('click', function (e) {
         e.preventDefault();
         var d = cards[+a.dataset.openCard];
+        var s9 = d.season === '시즌9';
         var b = $('#lb-body');
-        b.innerHTML = '<h3>시즌8 ' + esc(d.label) + '</h3>' +
-          '<p class="lb-note">표지판(1~2번)은 회차별 도서, 일정표는 모임 날짜와 제목이에요. · ' +
+        b.innerHTML = '<h3>' + esc(d.season || '시즌8') + ' ' + esc(d.label) + '</h3>' +
+          '<p class="lb-note">' + (s9
+            ? '1번이 모임 일정표, 이어지는 장이 회차별 도서목록이에요. · '
+            : '표지판(1~2번)은 회차별 도서, 일정표는 모임 날짜와 제목이에요. · ') +
           '<a href="' + cafeLink(d.articleId) + '" target="_blank" rel="noopener" style="color:#e2c27a">카페 원문</a></p>' +
           d.images.map(function (im, k) {
             return '<img class="lbimg" loading="lazy" src="' + esc(im.src) + '" alt="' + esc(im.name) + '">' +
               '<div class="acts"><a href="' + esc(im.src) + '" download="' + esc(im.name) + '">' +
-              (k === 0 ? '회차별 표지판 받기' : k === 1 ? '모임 일정표 받기' : '이 장 받기') + '</a></div>';
+              (s9 ? (k === 0 ? '모임 일정표 받기' : '도서목록 받기')
+                  : (k === 0 ? '회차별 표지판 받기' : k === 1 ? '모임 일정표 받기' : '이 장 받기')) + '</a></div>';
           }).join('');
         showLb();
       });
