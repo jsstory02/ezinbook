@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v88)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v89)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -42,9 +42,13 @@
 
    v88 — 🔒 고여세 질문 서버 페이지 나눔 대응: 카페 자료실(/cafe/#q)이 운영진은 전체(1,880건)를
          한 번에, 일반 선생님은 50건씩 이어 받아 서버 상한(200건)까지 불러오고 안내를 띄웁니다
-         (cafe.js v3) */
+         (cafe.js v3)
 
-const CACHE = 'munhwa-bookclub-v88';
+   v89 — 📷✍️ 글쓰기 사진 업로드 · AI 손글씨 변환: 글쓰기 칸에 사진을 찍어 그대로 올리기,
+         ✨ 글씨로 변환해서 넣기(Edge Function ocr-writing · gemini flash-lite), 글 목록·문집 사진 크게 보기
+         (app.js v122 · styles.css v82) */
+
+const CACHE = 'munhwa-bookclub-v89';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

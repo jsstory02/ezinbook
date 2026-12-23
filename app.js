@@ -3852,8 +3852,9 @@ function writingItemHTML(w, i, o) {
         ${acts}
       </div>
       ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
-      <div class="wbody">${nl2br(w.content)}</div>
-      ${charCountLine(w.content)}
+      ${String(w.content || '').trim() ? `<div class="wbody">${nl2br(w.content)}</div>` : ''}
+      ${writingPhotosHTML(w)}
+      ${String(w.content || '').trim() ? charCountLine(w.content) : ''}
       ${commentBlockHTML(w, opts)}
     </li>`;
 }
@@ -4064,8 +4065,9 @@ function bookGroupHTML(b, bi, isCol, opts) {
                   </span>` : ''}
                 </div>
                 ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : ''}
-                <div class="wbody">${nl2br(w.content)}</div>
-                ${charCountLine(w.content)}
+                ${String(w.content || '').trim() ? `<div class="wbody">${nl2br(w.content)}</div>` : ''}
+                ${writingPhotosHTML(w)}
+                ${String(w.content || '').trim() ? charCountLine(w.content) : ''}
                 ${commentBlockHTML(w, o)}
               </li>`;
   return `
@@ -4181,12 +4183,326 @@ function bindNoticeImages(root) {
     openNoticeImage(b.dataset.nimg);
   }));
 }
-function openNoticeImage(url) {
+function openNoticeImage(url, alt) {
   modal(`
-    <div class="notice-view"><img src="${esc(url)}" alt="공지 그림 크게 보기"></div>
+    <div class="notice-view"><img src="${esc(url)}" alt="${esc(alt || '사진 크게 보기')}"></div>
     <div class="row" style="justify-content:center;margin-top:12px">
       <button type="button" class="btn ghost" data-close>닫기</button>
     </div>`, { sheetClass: 'sheet-img' });
+}
+
+/* ============================================================
+   📷✍️ 글쓰기 사진 — 그대로 올리기 · AI 손글씨 → 글씨 변환
+   ------------------------------------------------------------
+   · 사진은 materials 버킷 writings/{반 id}/ 경로에 올리고, 글(writings)의
+     photo_urls 배열에 주소를 담습니다. (공지 사진처럼 글 본문을 건드리지 않음)
+   · 사진을 고르면 미리보기와 함께 두 버튼이 뜹니다:
+       📷 사진 그대로 올리기  — 사진을 그대로 첨부
+       ✨ 글씨로 변환해서 넣기 — Edge Function ocr-writing 으로 손글씨를 읽어
+                                글 칸에 옮겨 적고, 원본 사진도 함께 붙일 수 있어요
+   · 화면의 사진은 눌러서 크게 봅니다(공지 사진 크게 보기와 같은 창).
+   ============================================================ */
+const WP_MAX_PHOTOS = 4;
+let wpUid = 0;
+
+/* 글 목록·상세·문집 어디서나 쓰는 사진 줄 — data-wphoto 를 누르면 크게 보기 */
+function writingPhotosHTML(w) {
+  const urls = Array.isArray(w && w.photo_urls) ? w.photo_urls.filter(Boolean) : [];
+  if (!urls.length) return '';
+  return `<div class="wphotos">${urls.map((u, i) => `
+      <button type="button" class="wphoto-thumb" data-wphoto="${esc(u)}" title="눌러서 크게 보기" aria-label="첨부 사진 ${i + 1} 크게 보기">
+        <img src="${esc(u)}" alt="첨부 사진 ${i + 1}" loading="lazy">
+      </button>`).join('')}</div>`;
+}
+
+/* 글쓰기 입력 칸 아래에 들어가는 사진 칸 (빈 상태) */
+function writingPhotoBoxHTML() {
+  wpUid += 1;
+  const id = `wpfile-${wpUid}`;
+  return `<div class="wpbox" data-wpbox>
+      <div class="wp-tools">
+        <label class="btn sm ghost wp-pick" for="${id}" role="button" tabindex="0">📷 사진으로 쓰기</label>
+        <span class="tiny muted">공책에 쓴 글을 찍어서 그대로 올리거나, 글씨를 글자로 바꿔 넣을 수 있어요.</span>
+      </div>
+      <input type="file" id="${id}" accept="image/*" class="file-vh" data-wpfile>
+      <div class="wp-pending hide" data-wppending></div>
+      <div class="wp-list hide" data-wplist></div>
+    </div>`;
+}
+
+/* 손글씨 사진을 긴 변 1600px JPEG 로 줄여 base64 로 — 휴대폰 원본(수 MB)을 그대로 보내지 않게.
+   Edge Function 요청 크기 제한에 걸리지 않도록, 만든 글자가 1.4MB 를 넘으면 더 작게·낮은 화질로 다시 만듭니다. */
+async function shrinkImageForOcr(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('사진을 읽지 못했어요. 다른 사진으로 해 보세요.'));
+      im.src = url;
+    });
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (!w || !h) throw new Error('사진 크기를 알 수 없어요. 다른 사진으로 해 보세요.');
+    const tries = [[1600, 0.82], [1280, 0.78], [1100, 0.72], [900, 0.68], [720, 0.6]];
+    let last = '';
+    for (const [maxSide, quality] of tries) {
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const cv = document.createElement('canvas');
+      cv.width = cw; cv.height = ch;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      const dataUrl = cv.toDataURL('image/jpeg', quality);
+      last = String(dataUrl.split(',')[1] || '');
+      if (last && last.length <= 1400000) break;
+    }
+    return { base64: last, mime: 'image/jpeg' };
+  } finally {
+    try { URL.revokeObjectURL(url); } catch (e) { /* 무시 */ }
+  }
+}
+
+/* Edge Function ocr-writing 으로 손글씨 사진을 보내 글씨를 받아 옵니다 */
+async function ocrWritingImage(file, auth) {
+  const { base64, mime } = await shrinkImageForOcr(file);
+  if (!base64) throw new Error('사진을 준비하지 못했어요. 다른 사진으로 해 보세요.');
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), 60000) : null;
+  let res;
+  try {
+    res = await fetch(`${CFG.url}/functions/v1/ocr-writing`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': CFG.anon,
+        'Authorization': `Bearer ${CFG.anon}`,
+      },
+      body: JSON.stringify({
+        image: base64, mime,
+        code: (auth && auth.code) || '',
+        name: (auth && auth.name) || '',
+      }),
+      signal: ctl ? ctl.signal : undefined,
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('글씨를 읽는 시간이 오래 걸려요. 잠시 뒤 다시 해 보거나 사진 그대로 올려 주세요.');
+    throw new Error('인터넷 연결을 확인한 뒤 다시 해 보거나 사진 그대로 올려 주세요.');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  let d = null;
+  try { d = await res.json(); } catch (e) { d = null; }
+  if (!res.ok || !d || !d.ok) {
+    throw new Error((d && d.error) || '글씨를 읽지 못했어요. 사진 그대로 올리기를 써 보세요.');
+  }
+  const text = String(d.text || '').replace(/\r\n?/g, '\n').trim();
+  if (!text) throw new Error('사진에서 글씨를 찾지 못했어요. 글씨가 잘 보이게 다시 찍어 보거나 사진 그대로 올려 주세요.');
+  return text;
+}
+
+/* 입력 칸(entry-block 등) 안의 사진 칸을 살립니다.
+   opts.getTextarea — 글씨로 변환했을 때 옮겨 적을 textarea 를 돌려주는 함수
+   opts.initialUrls  — 이미 저장된 사진 주소(고치기 할 때) */
+function initWritingPhotoBox(box, opts) {
+  if (!box) return;
+  const o = opts || {};
+  const getTa = typeof o.getTextarea === 'function' ? o.getTextarea : () => null;
+  const getAuth = typeof o.getAuth === 'function' ? o.getAuth : () => ({});
+  const $file = $('[data-wpfile]', box);
+  const $pending = $('[data-wppending]', box);
+  const $list = $('[data-wplist]', box);
+  const pickLabel = $('.wp-pick', box);
+  box._photos = (o.initialUrls || []).filter(Boolean).map((u) => ({ url: u }));
+  box._pending = null;
+
+  const revoke = (p) => {
+    if (p && p.url && /^blob:/.test(p.url) && !p.attached) {
+      try { URL.revokeObjectURL(p.url); } catch (e) { /* 무시 */ }
+    }
+  };
+
+  const drawList = () => {
+    $list.classList.toggle('hide', !box._photos.length);
+    $list.innerHTML = box._photos.map((p, i) => `
+      <div class="wp-thumb-box">
+        <button type="button" class="wp-thumb" data-wpzoom="${i}" title="눌러서 크게 보기">
+          <img src="${esc(p.url)}" alt="붙인 사진 ${i + 1}">
+        </button>
+        <button type="button" class="wp-thumb-x" data-wpx="${i}" title="이 사진 빼기" aria-label="이 사진 빼기">×</button>
+      </div>`).join('');
+    $$('[data-wpzoom]', $list).forEach((b) => b.addEventListener('click', () => {
+      const p = box._photos[Number(b.dataset.wpzoom)];
+      if (p) openNoticeImage(p.url, '붙인 사진 크게 보기');
+    }));
+    $$('[data-wpx]', $list).forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.wpx);
+      const [gone] = box._photos.splice(i, 1);
+      if (box._pending && box._pending.attachedRef && box._pending.attachedRef === gone) {
+        box._pending.attached = false;
+        box._pending.attachedRef = null;
+      }
+      drawList(); drawPending();
+    }));
+  };
+
+  const attachPending = (p) => {
+    if (box._photos.length >= WP_MAX_PHOTOS) { toast(`사진은 한 글에 ${WP_MAX_PHOTOS}장까지 붙일 수 있어요.`, 'err'); return false; }
+    const ref = { file: p.file, url: p.url };
+    box._photos.push(ref);
+    p.attached = true;
+    p.attachedRef = ref;
+    drawList();
+    return true;
+  };
+
+  const insertText = (text) => {
+    const ta = getTa();
+    if (!ta) return;
+    const cur = String(ta.value || '');
+    ta.value = cur.trim() ? cur.replace(/\s+$/, '') + '\n' + text : text;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    try { growTextarea(ta); } catch (e) { /* 무시 */ }
+    try { ta.focus(); } catch (e) { /* 무시 */ }
+  };
+
+  const runOcr = async (p) => {
+    p.phase = 'reading';
+    p.error = '';
+    drawPending();
+    try {
+      const text = await ocrWritingImage(p.file, getAuth());
+      insertText(text);
+      p.phase = 'done';
+      p.attached = false;
+      p.attachedRef = null;
+      drawPending();
+      toast('글씨를 옮겨 적었어요. 틀린 글자는 고쳐 주세요.');
+    } catch (e) {
+      p.phase = 'error';
+      p.error = (e && e.message) || '글씨를 읽지 못했어요. 사진 그대로 올리기를 써 보세요.';
+      drawPending();
+      toast(p.error, 'err');
+    }
+  };
+
+  const drawPending = () => {
+    const p = box._pending;
+    $pending.classList.toggle('hide', !p);
+    if (!p) { $pending.innerHTML = ''; return; }
+    if (p.phase === 'reading') {
+      $pending.innerHTML = `
+        <div class="wp-pv">
+          <img src="${esc(p.url)}" alt="고른 사진">
+          <div class="wp-wait"><span class="wp-spin" aria-hidden="true"></span>✨ 글씨를 읽고 있어요… 잠깐만 기다려 주세요.</div>
+        </div>`;
+      return;
+    }
+    if (p.phase === 'done') {
+      $pending.innerHTML = `
+        <div class="wp-pv">
+          <img src="${esc(p.url)}" alt="읽은 사진">
+          <div class="wp-done">
+            <div class="wp-done-note">✅ 글씨를 위 칸에 옮겨 적었어요. 틀린 글자는 고쳐 주세요.</div>
+            <label class="chk wp-keep"><input type="checkbox" data-wpkeep ${p.attached ? 'checked' : ''}>
+              <span>원본 사진도 함께 붙이기</span></label>
+            <button type="button" class="btn sm ghost" data-wpclose>닫기</button>
+          </div>
+        </div>`;
+      const cb = $('[data-wpkeep]', $pending);
+      if (cb) cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (!attachPending(p)) { cb.checked = false; return; }
+        } else if (p.attachedRef) {
+          const i = box._photos.indexOf(p.attachedRef);
+          if (i >= 0) box._photos.splice(i, 1);
+          p.attached = false; p.attachedRef = null;
+          drawList();
+        }
+      });
+      const cl = $('[data-wpclose]', $pending);
+      if (cl) cl.addEventListener('click', () => {
+        if (!p.attached) revoke(p);
+        box._pending = null;
+        drawPending();
+      });
+      return;
+    }
+    /* picked · error — 미리보기 + 두 가지 버튼 */
+    $pending.innerHTML = `
+      <div class="wp-pv">
+        <img src="${esc(p.url)}" alt="고른 사진">
+        ${p.phase === 'error' && p.error ? `<div class="wp-err">${esc(p.error)}</div>` : ''}
+        <div class="wp-act">
+          <button type="button" class="btn wp-do" data-wpdo="photo">📷 사진 그대로 올리기</button>
+          <button type="button" class="btn gold wp-do" data-wpdo="ocr">${p.phase === 'error' ? '✨ 다시 글씨로 변환' : '✨ 글씨로 변환해서 넣기'}</button>
+        </div>
+        <button type="button" class="btn sm ghost wp-x" data-wpx2>이 사진 빼기</button>
+      </div>`;
+    $$('[data-wpdo]', $pending).forEach((b) => b.addEventListener('click', () => {
+      if (!box._pending) return;
+      if (b.dataset.wpdo === 'photo') {
+        const cur = box._pending;
+        if (attachPending(cur)) {
+          box._pending = null;
+          drawPending();
+          toast('사진을 붙였어요. 저장을 누르면 함께 올라가요.');
+        }
+      } else {
+        runOcr(box._pending);
+      }
+    }));
+    const x2 = $('[data-wpx2]', $pending);
+    if (x2) x2.addEventListener('click', () => { revoke(p); box._pending = null; drawPending(); });
+  };
+
+  const onPick = (f) => {
+    if (!f) return;
+    if (!/^image\//.test(f.type || '')) { toast('사진 파일이 아니에요.', 'err'); return; }
+    if (f.size > 20 * 1024 * 1024) { toast('20MB가 넘는 사진은 붙일 수 없어요.', 'err'); return; }
+    if (box._photos.length >= WP_MAX_PHOTOS) { toast(`사진은 한 글에 ${WP_MAX_PHOTOS}장까지 붙일 수 있어요.`, 'err'); return; }
+    if (box._pending) { revoke(box._pending); }
+    box._pending = { file: f, url: URL.createObjectURL(f), phase: 'picked', error: '', attached: false, attachedRef: null };
+    drawPending();
+  };
+
+  $file.addEventListener('change', () => {
+    const f = ($file.files || [])[0];
+    $file.value = '';
+    onPick(f);
+  });
+  if (pickLabel) {
+    pickLabel.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $file.click(); }
+    });
+  }
+
+  /* 저장할 때: 새 사진은 materials 버킷 writings/{반id}/ 에 올리고 주소 목록을 돌려줍니다 */
+  box._serialize = async (scopeId) => {
+    const out = [];
+    const scope = String(scopeId || 'common').replace(/[^A-Za-z0-9_-]/g, '') || 'common';
+    for (const p of box._photos) {
+      if (p.file) {
+        const safe = safeStorageName(p.file.name, { type: p.file.type, fallback: 'writing' });
+        const path = `writings/${scope}/${safe}`;
+        const { error } = await sb.storage.from('materials').upload(path, p.file, { upsert: false, contentType: p.file.type || undefined });
+        if (error) throw new Error('사진 올리기에 실패했어요: ' + error.message);
+        const { data } = sb.storage.from('materials').getPublicUrl(path);
+        p.url = data.publicUrl;
+        p.file = null;
+      }
+      if (p.url) out.push(p.url);
+    }
+    return out.slice(0, WP_MAX_PHOTOS);
+  };
+  box._photoCount = () => box._photos.length;
+  box._hasPendingChoice = () => !!(box._pending && (box._pending.phase === 'picked' || box._pending.phase === 'error'));
+
+  drawList();
+  drawPending();
 }
 /* 공지 위에 붙는 이름표 — 이번 회차 / 다가오는 회차 / 지난 회차 / 모임 날짜·회차 */
 function noticeTagHTML(n) {
@@ -7743,6 +8059,7 @@ async function classWritings(body, cls, query) {
       <div class="card flat" style="background:var(--ivory-2);border:0;max-height:180px;overflow:auto">
         <div class="small" style="white-space:pre-wrap">${esc(w.content)}</div>
       </div>
+      ${writingPhotosHTML(w)}
       ${charCountLine(w.content)}
       ${hist.length ? `<div class="c-hist">
         <div class="tiny muted" style="margin:10px 0 2px">지금까지 남긴 코멘트 ${hist.length}개</div>
@@ -7821,8 +8138,9 @@ async function classWritings(body, cls, query) {
             <span id="we-bump-label">이 수정으로 차수 올리기</span></label>
           <div class="tiny muted" style="margin-top:4px">고치기 전 원고는 <b>📖 수정 이력</b>에 그대로 남고, 코멘트도 차수별로 따로 달려요.</div>
         </div>
-        <label class="field"><span>본문</span><textarea name="content" style="min-height:180px" required>${esc(w.content || '')}</textarea>
+        <label class="field"><span>본문</span><textarea name="content" style="min-height:180px">${esc(w.content || '')}</textarea>
           <div class="charcount" data-cc></div></label>
+        ${writingPhotoBoxHTML()}
         <p class="tiny muted">종류를 바꾸면 책·주제·쪽수도 함께 정리돼요. 글쓰기 주제는 선택이라 선생님 주제와 다를 때만 적으면 돼요.</p>
         <div class="row" style="justify-content:space-between;margin-top:10px">
           <button type="button" class="btn sm ghost" id="we-del" style="color:var(--rose)">삭제</button>
@@ -7849,12 +8167,24 @@ async function classWritings(body, cls, query) {
         syncKind();
         const contentTa = $('textarea[name="content"]', wrap);
         bindCharCount(contentTa, $('[data-cc]', wrap));
+        const editWp = $('[data-wpbox]', wrap);
+        initWritingPhotoBox(editWp, {
+          getTextarea: () => contentTa, initialUrls: w.photo_urls || [],
+          getAuth: () => ({ code: (store.teacher && store.teacher.code) || '', name: (store.teacher && store.teacher.name) || '' }),
+        });
         f.addEventListener('submit', async (e) => {
           e.preventDefault();
+          if (editWp && editWp._hasPendingChoice && editWp._hasPendingChoice()) {
+            toast('고른 사진을 어떻게 할지 골라 주세요 — 📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기', 'err');
+            return;
+          }
+          const photoCount = editWp && editWp._photoCount ? editWp._photoCount() : 0;
+          if (!f.content.value.trim() && !photoCount) { toast('내용을 적거나 사진을 붙여 주세요.', 'err'); f.content.focus(); return; }
           const btn = $('button[type=submit]', f);
           busy(btn, true);
           try {
             const bump = !bumpBox.classList.contains('hide') && $('input[name="bump"]', f).checked;
+            const urls = editWp && editWp._serialize ? await editWp._serialize(cls.id) : [];
             const r = await rpc('teacher_writing_update', targs({
               p_writing_id: wid,
               p_kind: f.kind.value,
@@ -7866,6 +8196,7 @@ async function classWritings(body, cls, query) {
               p_topic: f.topic.value.trim(),
               p_content: f.content.value,
               p_bump_version: bump,
+              p_photo_urls: urls,
             }));
             const idx = writings.findIndex((x) => x.id === wid);
             if (idx >= 0) writings[idx] = Object.assign({}, writings[idx], r);
@@ -7901,11 +8232,13 @@ async function classWritings(body, cls, query) {
     const pages = (d.versions || []).map((v) => ({
       version: Number(v.version) || 1,
       topic: v.topic || '', content: v.content || '',
+      photo_urls: Array.isArray(v.photo_urls) ? v.photo_urls : [],
       at: v.saved_at || '', current: false,
     }));
     pages.push({
       version: Number(d.version) || 1,
       topic: d.topic || '', content: d.content || '',
+      photo_urls: Array.isArray(d.photo_urls) ? d.photo_urls : (w.photo_urls || []),
       at: d.updated_at || '', current: true,
     });
 
@@ -7937,7 +8270,8 @@ async function classWritings(body, cls, query) {
           <span class="vtime">${fmtDate(p.at)}</span>
         </div>
         ${p.topic ? `<div class="vtopic">${esc(p.topic)}</div>` : ''}
-        <div class="vbody">${esc(p.content)}</div>`;
+        ${String(p.content || '').trim() ? `<div class="vbody">${esc(p.content)}</div>` : ''}
+        ${writingPhotosHTML({ photo_urls: p.photo_urls })}`;
     };
 
     const chipText = (p) => (p.current ? '지금' : verLabel(p.version));
@@ -11476,6 +11810,7 @@ function previewHtml(data) {
               <div class="tiny muted">${e.book_title ? esc(e.book_title) + ' · ' : ''}${e.kind}${e.d ? ' · ' + fmtDate(e.d) : ''}</div>
               ${e.kind === '글쓰기' && e.topic ? `<div class="wtopic" style="font-size:15px;margin:2px 0">${esc(e.topic)}</div>` : ''}
               <div class="small" style="white-space:pre-wrap">${esc(e.content).slice(0, 200)}${e.content.length > 200 ? '…' : ''}</div>
+              ${writingPhotosHTML(e)}
             </div>`).join('')}
           ${g.entries.length > 3 ? `<div class="tiny muted">… 외 ${g.entries.length - 3}편</div>` : ''}
         </div>`).join('')}
@@ -11522,7 +11857,8 @@ function renderPrint(data) {
               <div class="entry" id="w-${esc(e.id || '')}">
                 <div class="eh">${e.kind ? esc(e.kind) : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}${e.page ? ' · ' + esc(e.page) : ''}</div>
                 ${e.kind === '글쓰기' && e.topic ? `<div class="etopic">${esc(e.topic)}</div>` : ''}
-                <div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>
+                ${String(e.content || '').trim() ? `<div class="ec"><span class="eq">${e.kind === '질문' ? 'Q.' : '✎'}</span>${esc(e.content)}</div>` : ''}
+                ${writingPhotosHTML(e)}
               </div>`).join('')}
           </div>`).join('')}
         ${gi === groups.length - 1 ? '<div class="p-foot">인문고전 북클럽으로 만든 문집</div>' : ''}
@@ -11557,6 +11893,8 @@ p{margin:.5em 0;text-indent:0}
 .entry{margin:0 0 1.4em}
 .entry .eh{color:${p.sub};font-size:.82em;margin-bottom:.15em}
 .entry .etopic{font-family:"Jua","Apple SD Gothic Neo",sans-serif;color:${p.primary};font-size:1.05em;margin:.1em 0 .3em}
+.entry .wphoto-p{margin:.5em 0;text-align:center}
+.entry .wphoto-p img{max-width:100%;height:auto;border-radius:4px}
 .q{color:${p.accent};font-weight:bold;margin-right:.25em}
 .toc ol{padding-left:1.4em}
 .toc li{margin:.35em 0}
@@ -11754,6 +12092,32 @@ async function buildEpub(data) {
     files.push({ id: 'shelf', href: 'shelf.xhtml', title: '함께 읽은 책장' });
   }
 
+  // 2.5) 글에 붙인 사진 — 이북 안에 파일로 담아 본문에 넣습니다
+  const entryPhotos = {};
+  let photoNo = 0;
+  for (const g of groups) {
+    for (const e of (g.entries || [])) {
+      const urls = Array.isArray(e.photo_urls) ? e.photo_urls.slice(0, 4) : [];
+      if (!urls.length || !e.id) continue;
+      const list = [];
+      for (const u of urls) {
+        try {
+          const r = await fetch(u, { mode: 'cors' });
+          if (!r.ok) continue;
+          const blob = await r.blob();
+          if (!blob || !/^image\//.test(blob.type || '')) continue;
+          const ext = /png/.test(blob.type) ? 'png' : /gif/.test(blob.type) ? 'gif' : /webp/.test(blob.type) ? 'webp' : 'jpg';
+          photoNo += 1;
+          const href = `images/w-${photoNo}.${ext}`;
+          zip.file('OEBPS/' + href, await blob.arrayBuffer());
+          imgItems.push({ id: `wimg-${photoNo}`, href, type: blob.type || 'image/jpeg' });
+          list.push(href);
+        } catch (err) { /* 사진을 못 담아도 글은 그대로 들어갑니다 */ }
+      }
+      if (list.length) entryPhotos[String(e.id)] = list;
+    }
+  }
+
   // 3) 차례 — 책 제목만 깔끔하게 (책을 누르면 그 책 첫 글로 이동)
   //    학생 한 명의 글도 책이 바뀌면 다른 파일(다른 페이지)로 나눕니다.
   const groupParts = groups.map((g) => bookPartsOf(g.entries, books));
@@ -11792,6 +12156,7 @@ ${p.entries.map((e) => `<div class="entry" id="w-${xesc(e.id || '')}">
   <div class="eh">${e.kind ? xesc(e.kind) : ''}${e.d ? ' · ' + xesc(fmtDate(e.d)) : ''}${e.page ? ' · ' + xesc(e.page) : ''}</div>
   ${e.kind === '글쓰기' && e.topic ? `<p class="etopic">${xesc(e.topic)}</p>` : ''}
   ${String(e.content || '').split(/\n+/).filter((x) => x.trim()).map((par, pi) => `<p>${pi === 0 ? `<span class="q">${e.kind === '질문' ? 'Q.' : '✎'}</span>` : ''}${xesc(par)}</p>`).join('')}
+  ${((entryPhotos[String(e.id || '')] || []).map((h) => `<p class="wphoto-p"><img src="${xesc(h)}" alt="글에 붙인 사진"/></p>`)).join('')}
 </div>`).join('')}
 </body></html>`;
       zip.file(`OEBPS/${name}.xhtml`, html);
@@ -12183,6 +12548,7 @@ async function openStudentBook(id) {
         </div>
         ${w.kind === '글쓰기' && w.topic ? `<div class="wtopic">${esc(w.topic)}</div>` : (w.kind === '글쓰기' && classTopic ? `<div class="wtopic tiny muted">✍️ 선생님 주제</div>` : '')}
         <div class="wbody" data-body="${w.id}"${long ? ' style="max-height:9.5em;overflow:hidden"' : ''}>${nl2br(w.content)}</div>
+        ${writingPhotosHTML(w)}
         <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
           ${long ? `<button type="button" class="linkbtn small" data-more="${w.id}">더 보기</button>` : '<span></span>'}
           <span class="charcount" style="margin:0">${charCountText(w.content)}</span>
@@ -12285,6 +12651,7 @@ async function openEditWriting(w) {
       <button type="button" class="fs-open" id="e-fs">⛶ 전체화면</button></div>
       <textarea id="e-content" class="write-content">${esc(w.content || '')}</textarea>
       <div class="charcount" data-cc></div></div>
+    ${writingPhotoBoxHTML()}
     <div class="row" style="justify-content:flex-end">
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="e-save">저장</button>
@@ -12324,6 +12691,18 @@ async function openEditWriting(w) {
       const contentTa = $('#e-content', wrap);
       growTextarea(contentTa, Math.round((window.innerHeight || 800) * 0.5));
       bindCharCount(contentTa, $('[data-cc]', wrap));
+      const editWp = $('[data-wpbox]', wrap);
+      initWritingPhotoBox(editWp, {
+        getTextarea: () => contentTa, initialUrls: w.photo_urls || [],
+        getAuth: () => ({ code: wcode, name: wname }),
+      });
+      const classScopeForEdit = async () => {
+        try {
+          const inf = await rpc('student_join', { p_code: wcode, p_name: wname });
+          if (inf && inf.class_id) return inf.class_id;
+        } catch (e) { /* 코드로 대신 */ }
+        return wcode;
+      };
       $('#e-fs', wrap).addEventListener('click', () => {
         const bkSel = $('#e-book', wrap);
         const bk = bkSel.value ? sorted.find((b) => String(b.id) === bkSel.value) : null;
@@ -12345,11 +12724,17 @@ async function openEditWriting(w) {
         const content = $('#e-content', wrap).value.trim();
         const page = $('#e-page', wrap).value.trim();
         const topic = $('#e-topic', wrap).value.trim();
+        if (editWp && editWp._hasPendingChoice && editWp._hasPendingChoice()) {
+          toast('고른 사진을 어떻게 할지 골라 주세요 — 📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기', 'err');
+          return;
+        }
+        const photoCount = editWp && editWp._photoCount ? editWp._photoCount() : 0;
         if (kind === '질문' && !page) { toast('쪽수를 넣어 주세요.', 'err'); $('#e-page', wrap).focus(); return; }
-        if (!content) { toast('내용을 적어 주세요.', 'err'); return; }
+        if (!content && !photoCount) { toast('내용을 적거나 사진을 붙여 주세요.', 'err'); return; }
         const btn = $('#e-save', wrap);
         busy(btn, true);
         try {
+          const urls = editWp && editWp._serialize ? await editWp._serialize(await classScopeForEdit()) : [];
           const r = await rpc('writing_update', {
             p_code: wcode, p_name: wname,
             p_writing_id: w.id,
@@ -12360,6 +12745,7 @@ async function openEditWriting(w) {
             p_book_id: $('#e-book', wrap).value || null,
             p_book_title: '',
             p_topic: kind === '글쓰기' ? topic : '',
+            p_photo_urls: urls,
           });
           close();
           toast(kind === '글쓰기' && r && r.version > 1 ? `${verLabel(r.version)}으로 저장했어요` : (kind === '생각' ? '💡 생각을 고쳤어요' : '고쳤어요'));
@@ -12649,12 +13035,15 @@ async function viewStudentAnthology(query) {
 async function viewStudentWrite(query) {
   renderTopbar('home');
   const st = store.student;
-  const [books, cbRows] = await Promise.all([
+  const [books, cbRows, , sInfo] = await Promise.all([
     rpc('student_books', sargs()),
     /* 내 반 선생님이 적어 둔 글쓰기 주제 — 내 반 코드로만 받아 옵니다. */
     rpc('student_class_books', { p_code: st.code, p_student_name: st.name }).catch(() => []),
     refreshClassNames(),
+    /* 사진을 올릴 반 id (materials 버킷 writings/{반 id}/ 경로) */
+    rpc('student_join', { p_code: st.code, p_name: st.name }).catch(() => null),
   ]);
+  const className = (sInfo && sInfo.class_id) || st.code;
   /* 책 id → 우리 반 글쓰기 주제 */
   const classTopicOf = {};
   (cbRows || []).forEach((cb) => {
@@ -12724,6 +13113,7 @@ async function viewStudentWrite(query) {
         <textarea data-f="content" placeholder="${ENTRY_PLACE[m] || ''}"></textarea>
         <div class="charcount" data-cc></div>
       </div>
+      ${writingPhotoBoxHTML()}
       <div class="row" style="justify-content:flex-end"><button type="button" class="btn sm ghost" data-rm-entry style="color:var(--rose)">이 칸 빼기</button></div>
     </div>`;
 
@@ -12741,6 +13131,10 @@ async function viewStudentWrite(query) {
       const ta = $('[data-f="content"]', last);
       growTextarea(ta);
       bindCharCount(ta, $('[data-cc]', last));
+      initWritingPhotoBox($('[data-wpbox]', last), {
+        getTextarea: () => $('[data-f="content"]', last),
+        getAuth: () => ({ code: st.code, name: st.name }),
+      });
       const fsBtn = $('[data-fs]', last);
       if (fsBtn) fsBtn.addEventListener('click', () => {
         const b = fsBtn.closest('[data-entry]');
@@ -12872,14 +13266,29 @@ async function viewStudentWrite(query) {
     e.preventDefault();
     if (!picked) { toast('먼저 책을 골라 주세요.', 'err'); return; }
     const box = boxFor(mode);
-    const rows = $$('[data-entry]', box).map((b) => ({
-      el: b,
-      date: $('[data-f="date"]', b).value,
-      page: ($('[data-f="page"]', b) ? $('[data-f="page"]', b).value.trim() : ''),
-      topic: ($('[data-f="topic"]', b) ? $('[data-f="topic"]', b).value.trim() : ''),
-      content: $('[data-f="content"]', b).value.trim(),
-    })).filter((r) => r.content || r.page || r.topic);
-    if (!rows.length) { toast('내용을 적어 주세요.', 'err'); return; }
+    /* 고른 사진을 아직 어떻게 할지 안 골랐으면 먼저 골라 달라고 알려 줍니다 */
+    const pendingEntry = $$('[data-entry]', box).find((b) => {
+      const wp = $('[data-wpbox]', b);
+      return wp && wp._hasPendingChoice && wp._hasPendingChoice();
+    });
+    if (pendingEntry) {
+      toast('고른 사진을 어떻게 할지 골라 주세요 — 📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기', 'err');
+      pendingEntry.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const rows = $$('[data-entry]', box).map((b) => {
+      const wp = $('[data-wpbox]', b);
+      return {
+        el: b,
+        wp,
+        photos: wp && wp._photoCount ? wp._photoCount() : 0,
+        date: $('[data-f="date"]', b).value,
+        page: ($('[data-f="page"]', b) ? $('[data-f="page"]', b).value.trim() : ''),
+        topic: ($('[data-f="topic"]', b) ? $('[data-f="topic"]', b).value.trim() : ''),
+        content: $('[data-f="content"]', b).value.trim(),
+      };
+    }).filter((r) => r.content || r.page || r.topic || r.photos);
+    if (!rows.length) { toast('내용을 적거나 사진을 붙여 주세요.', 'err'); return; }
     if (mode === '질문') {
       const missingPage = rows.find((r) => !r.page);
       if (missingPage) {
@@ -12888,7 +13297,7 @@ async function viewStudentWrite(query) {
         return;
       }
     }
-    const missingContent = rows.find((r) => !r.content);
+    const missingContent = rows.find((r) => !r.content && !r.photos);
     if (missingContent) {
       toast('내용을 적어 주세요.', 'err');
       $('[data-f="content"]', missingContent.el).focus();
@@ -12900,10 +13309,13 @@ async function viewStudentWrite(query) {
     try {
       for (const r of rows) {
         const page = mode === '글쓰기' ? '' : (/^\d+$/.test(r.page) ? `${r.page}쪽` : r.page);
+        if (r.photos && btn) btn.textContent = '사진 올리는 중…';
+        const urls = r.wp && r.wp._serialize ? await r.wp._serialize(className) : [];
         await rpc('student_submit', sargs({
           p_book_id: picked, p_kind: mode, p_content: r.content,
           p_page: page, p_session_date: r.date || todayISO(), p_book_title: '',
           p_topic: mode === '글쓰기' ? r.topic : '',
+          p_photo_urls: urls,
         }));
         done += 1;
       }
@@ -13042,6 +13454,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (t) { e.preventDefault(); toggleSubmitAlert(); return; }
     const apBtn = e.target.closest && e.target.closest('[data-approval-go]');
     if (apBtn) { e.preventDefault(); goApprovalTarget(apBtn.dataset.approvalGo); return; }
+    const wpBtn = e.target.closest && e.target.closest('[data-wphoto]');
+    if (wpBtn) { e.preventDefault(); e.stopPropagation(); openNoticeImage(wpBtn.dataset.wphoto, '첨부한 사진 크게 보기'); return; }
     const b = e.target.closest && e.target.closest('[data-logout]');
     if (!b) return;
     e.preventDefault();
