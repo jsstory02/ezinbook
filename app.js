@@ -302,7 +302,10 @@ function refreshClassNames(skipCodes) {
     if (!store.student) return false;
     const infos = {};
     res.forEach((r) => { if (r && r.info) infos[r.code] = r.info; });
-    return applyClassInfos(infos);
+    const changed = applyClassInfos(infos);
+    let added = false;
+    Object.keys(infos).forEach((code) => { if (mergeLinkedClasses(infos[code])) added = true; });
+    return changed || added;
   }).catch(() => false).then((v) => { classSyncPromise = null; return v; });
   return classSyncPromise;
 }
@@ -335,6 +338,47 @@ function loginStudent(code, name, info) {
   const samePerson = studentEntries().some((e) => e.name === name);
   if (!samePerson) saveStudentEntries([]);
   saveStudent({ code, name, info });
+  mergeLinkedClasses(info);
+}
+/* 같은 사람(person_key)으로 이어진 다른 반을 '내 반' 연결 목록에 합칩니다. (2026-12-23)
+   student_join 이 돌려주는 linked_classes 로, 다른 기기·다시 로그인해도
+   함께 듣는 반 칩(예: 6학년 + 사기꾼)이 그대로 보입니다. */
+function mergeLinkedClasses(info) {
+  const lc = info && Array.isArray(info.linked_classes) ? info.linked_classes : null;
+  if (!lc || !lc.length) return false;
+  const list = studentEntries();
+  let changed = false;
+  lc.forEach((x) => {
+    const code = String((x && x.code) || '').trim().toUpperCase();
+    const name = String((x && x.name) || '').trim();
+    if (!code || !name) return;
+    if (list.some((e) => e.code === code)) return;
+    list.push({ code, name, info: { class_name: (x && x.class_name) || '', teacher_name: (x && x.teacher_name) || '' } });
+    changed = true;
+  });
+  if (changed) saveStudentEntries(list);
+  return changed;
+}
+/* 지금 반이 '승인 대기 / 승인 취소' 상태가 됐을 때 — 그 반만 연결 목록에서 빼고,
+   연결해 둔 다른 반이 있으면 그 반으로 돌아갑니다. (2026-12-23)
+   예전에는 saveStudent(null) 로 '내 반' 연결 목록 전체를 지워서,
+   '＋ 다른 반 연결'로 이어 둔 반까지 모두 사라졌습니다.
+   returns true = 다른 반으로 돌아감 / false = 연결 반이 없어 로그인 화면으로 */
+function dropPendingClass(name, info) {
+  const cur = store.student;
+  if (!cur) return false;
+  const who = cur.name || name || '';
+  const rest = studentEntries().filter((e) => e.code !== cur.code);
+  if (rest.length) {
+    saveStudentEntries(rest);
+    const back = rest[0];
+    saveStudent({ code: back.code, name: back.name, info: back.info });
+    setTimeout(() => studentPendingNotice(who, info), 120);
+    return true;
+  }
+  saveStudent(null);
+  setTimeout(() => studentPendingNotice(who, info), 120);
+  return false;
 }
 /* 도서 목록 캐시는 선생님마다 따로 — 다른 선생님 계정으로 바꾸면 앞사람 목록이 보이지 않게 */
 function catKey() {
@@ -881,12 +925,16 @@ async function rpc(fn, args, timeoutMs) {
     const { data, error } = await Promise.race([sb.rpc(fn, args), timeout]);
     if (error) {
       const msg = (error.message || '').replace(/^.*?:\s*/, '') || '문제가 생겼어요.';
-      /* 승인이 취소된 학생이 남아 있는 화면에서 서버가 막으면, 바로 승인 대기 안내로 돌립니다. */
+      /* 승인이 취소된 학생이 남아 있는 화면에서 서버가 막으면 — 그 반만 연결 목록에서 빼고
+         다른 연결 반이 있으면 그 반으로 돌아갑니다 (2026-12-23: 목록 전체 지우지 않음). */
       if (msg.indexOf('승인을 기다리고') >= 0 && store.student) {
-        const nm = store.student.name;
-        saveStudent(null);
-        if (String(location.hash).indexOf('#/student') === 0) location.hash = '#/student/login';
-        setTimeout(() => studentPendingNotice(nm, null), 120);
+        const moved = dropPendingClass(store.student.name, null);
+        if (moved) {
+          if (location.hash === '#/student') setTimeout(() => render(), 0);
+          else location.hash = '#/student';
+        } else if (String(location.hash).indexOf('#/student') === 0) {
+          location.hash = '#/student/login';
+        }
       }
       throw new Error(msg);
     }
@@ -1087,8 +1135,12 @@ function openLinkClass() {
         busy(btn, true);
         try {
           const info = await rpc('student_join', { p_code: code, p_name: name });
+          /* 아직 승인 전인 반은 연결 목록에 넣지 않고 대기 안내만 보여 줍니다. (2026-12-23)
+             (넣으면 홈에서 승인 대기 → 예전에는 연결해 둔 반 목록 전체가 지워졌습니다) */
+          if (info && info.pending) { close(); studentPendingNotice(name, info); busy(btn, false); return; }
           const already = studentEntries().some((x) => x.code === code);
           saveStudent({ code, name, info });
+          mergeLinkedClasses(info);
           close();
           toast(already
             ? `${classNick(info.class_name)} 반으로 바꿨어요`
@@ -12805,9 +12857,10 @@ async function viewStudentHome() {
   /* 반 코드로 처음 들어온 학생은 선생님 허락을 기다립니다 — 승인 전에는 아무것도 안 보입니다. */
   const info = await rpc('student_join', { p_code: st.code, p_name: st.name });
   if (info && info.pending) {
-    saveStudent(null);
-    location.hash = '#/student/login';
-    setTimeout(() => studentPendingNotice(st.name, info), 80);
+    /* 이 반만 승인 대기 — 예전처럼 연결 반 전체를 지우지 않고, 다른 반이 있으면 그 반으로 돌아갑니다 */
+    const hadOther = dropPendingClass(st.name, info);
+    if (hadOther) { if (location.hash === '#/student') render(); else location.hash = '#/student'; }
+    else if (location.hash !== '#/student/login') location.hash = '#/student/login';
     return;
   }
   const [read, mineList, lookup] = await Promise.all([
@@ -12821,6 +12874,8 @@ async function viewStudentHome() {
   /* 반을 옮겨 온 학생이면 student_class_books 가 이전 반에서 읽은 책도 prev:true 로 함께 돌려줍니다 */
   const prevBooks = read.filter((b) => b.prev);
   saveStudent(Object.assign({}, st, { info }));
+  // 같은 사람(person_key)으로 이어진 다른 반(linked_classes)도 '내 반' 칩에 합칩니다
+  mergeLinkedClasses(info);
   // 처음 그린 상단바·'내 반' 칩은 저장해 둔 옛 이름일 수 있으니,
   // 서버에서 받은 새 반 이름으로 바로 다시 그립니다.
   repaintTopbar();
