@@ -1747,3 +1747,36 @@ body.fsw-lock{overflow:hidden}
   .print-area .wphoto-thumb{width:auto; height:auto; max-width:42mm; border:0; border-radius:0; background:none; overflow:visible}
   .print-area .wphoto-thumb img{max-height:90mm; max-width:42mm; width:auto; height:auto; object-fit:contain}
 }
+
+/* ---------- ✍️ 학생 질문·글 대신 올리기 (2026-12-23) ----------
+   · 학생 이름을 눌러 연 기록 화면 맨 위 머리띠(.ts-head)와 큰 평면 버튼
+   · 작성 창의 학생 이름 띠(.ts-who)
+   그라데이션·흐린 그림자 없이, 휴대폰 390px에서 버튼이 한눈에 보이고 크게 누르게. */
+.ts-head{
+  display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap;
+  margin-bottom:10px; border:1px solid #D6DFF0; background:#F5F8FE
+}
+.ts-head-t{flex:1 1 160px; min-width:0; display:flex; align-items:baseline; gap:2px 8px; flex-wrap:wrap}
+.ts-head-t .tiny{flex:1 1 100%; margin:0}
+.ts-head-name{font-family:'Jua',sans-serif; font-weight:400; font-size:21px; line-height:1.2; color:var(--navy)}
+.ts-head-n{font-size:13px; color:var(--muted)}
+.ts-head .ts-open{
+  flex:none; min-height:46px; padding:11px 18px; font-size:15px; border-radius:12px; box-shadow:none; white-space:nowrap
+}
+.ts-head .ts-open:hover{transform:none; background:#23365C; border-color:#23365C}
+.ts-head .ts-open:active{transform:scale(.99)}
+#modal-root .sheet.sheet-teacher-submit{width:min(620px,100%)}
+.ts-who{
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  margin:6px 0 12px; padding:10px 12px; border:1px solid #D6DFF0; border-radius:12px;
+  background:#F5F8FE; font-size:14.5px; color:var(--navy-2); line-height:1.45
+}
+.ts-who b{font-family:'Jua',sans-serif; font-weight:400; font-size:19px; color:var(--navy)}
+#ts-kind .chip{min-height:40px; padding:8px 18px; font-size:14.5px}
+#ts-form .field{margin-bottom:12px}
+@media (max-width:430px){
+  .ts-head{padding:11px 12px}
+  .ts-head .ts-open{width:100%}
+  #modal-root .sheet.sheet-teacher-submit{padding:18px 14px}
+  .ts-who b{font-size:18px}
+}

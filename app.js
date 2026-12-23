@@ -7067,6 +7067,158 @@ function openResearchQuestionForm(opts) {
 }
 
 /* ============================================================
+   ✍️ 학생 질문·글 대신 올리기 (2026-12-23)
+   ------------------------------------------------------------
+   · 교사 화면 명단 → 학생 이름을 눌러 연 기록 화면 위의
+     `+ 질문·글 대신 올리기` 버튼으로 엽니다.
+   · 학생 명의(writings.student_name) 그대로 저장 — my_writings ·
+     class_writings · anthology · 고여세 질문 현황에 학생이 직접 쓴 글과
+     똑같이 반영됩니다.
+   · 사진은 학생 글쓰기와 같은 `📷 사진으로 쓰기` 칸을 그대로 씁니다
+     (📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기).
+   · 서버 RPC: teacher_student_submit — 반 담당 교사 또는 운영진(is_admin)만.
+   opts: { cls, student: { id, name }, onSaved }
+   ============================================================ */
+async function openTeacherStudentSubmit(opts) {
+  const o = opts || {};
+  const cls = o.cls;
+  const st = o.student || {};
+  if (!cls || !st.id || !st.name) { toast('학생을 찾을 수 없어요.', 'err'); return; }
+  let classBooks = [];
+  try { classBooks = (await rpc('class_books_list', targs({ p_class_id: cls.id }))) || []; }
+  catch (e) { classBooks = []; }
+  /* 우리 반 책 기본 차례 — 진행중인 책이 맨 앞에 옵니다. 기본값은 그 책. */
+  const books = classBooks.slice().sort(cbClassOrderCmp);
+  const curBook = books.find((b) => cbStateOf(b) === '진행중') || books[0] || null;
+  const bookOpts = [];
+  const seen = new Set();
+  books.forEach((b) => {
+    if (b && b.book_id && !seen.has(String(b.book_id))) {
+      seen.add(String(b.book_id));
+      bookOpts.push({ id: b.book_id, title: b.title || '책' });
+    }
+  });
+  const defBookId = curBook && curBook.book_id ? String(curBook.book_id) : '';
+
+  modal(`
+    <div class="spread wrap" style="gap:8px;margin-bottom:2px">
+      <h2 style="margin:0">✍️ 질문·글 대신 올리기</h2>
+      <button type="button" class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <div class="ts-who">👤 <b>${esc(st.name)}</b> 학생 이름으로 올리기</div>
+    <form id="ts-form">
+      <div class="chips" id="ts-kind" style="margin-bottom:12px">
+        <button type="button" class="chip on" data-ts-kind="질문">질문</button>
+        <button type="button" class="chip" data-ts-kind="글쓰기">글쓰기</button>
+      </div>
+      <div class="formline">
+        <label class="field"><span>책</span>
+          <select id="ts-book">
+            ${bookOpts.map((b) => `<option value="${esc(b.id)}" ${String(b.id) === defBookId ? 'selected' : ''}>${esc(b.title)}</option>`).join('')}
+            <option value="" ${bookOpts.length ? '' : 'selected'}>책 없음</option>
+          </select>
+        </label>
+        <label class="field"><span>날짜</span>
+          <input type="date" id="ts-date" value="${todayISO()}">
+        </label>
+      </div>
+      <div class="formline">
+        <label class="field" id="ts-page-field"><span>쪽수 <span class="tiny muted">(선택)</span></span>
+          <input type="text" id="ts-page" inputmode="numeric" placeholder="예: 48">
+        </label>
+        <label class="field hide" id="ts-topic-field"><span>글쓰기 주제 <span class="tiny muted">(제목 · 선택)</span></span>
+          <input type="text" id="ts-topic" placeholder="선생님 주제와 다를 때만 적어 주세요">
+        </label>
+      </div>
+      <div class="field" style="margin-bottom:6px"><div class="field-head"><span>내용</span>
+        <button type="button" class="fs-open" id="ts-fs">⛶ 전체화면</button></div>
+        <textarea id="ts-content" style="min-height:150px"></textarea>
+        <div class="charcount" id="ts-cc"></div>
+      </div>
+      ${writingPhotoBoxHTML()}
+      <p class="tiny muted" style="margin:-2px 0 10px">저장하면 <b>${esc(st.name)}</b> 학생 이름으로 남고, 학생 화면·반 질문·글·문집에 그대로 보여요.</p>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn ghost" data-close>취소</button>
+        <button type="submit" class="btn primary" id="ts-save">질문 저장</button>
+      </div>
+    </form>`, {
+    sheetClass: 'sheet-teacher-submit',
+    onMount(wrap, close) {
+      let kind = '질문';
+      const f = $('#ts-form', wrap);
+      const ta = $('#ts-content', wrap);
+      const bookSel = $('#ts-book', wrap);
+      const pageField = $('#ts-page-field', wrap);
+      const topicField = $('#ts-topic-field', wrap);
+      const wp = $('[data-wpbox]', wrap);
+      growTextarea(ta, 320);
+      bindCharCount(ta, $('#ts-cc', wrap));
+      initWritingPhotoBox(wp, {
+        getTextarea: () => ta,
+        getAuth: () => ({
+          code: (store.teacher && store.teacher.code) || '',
+          name: (store.teacher && store.teacher.name) || '',
+        }),
+      });
+      const syncKind = () => {
+        $$('[data-ts-kind]', wrap).forEach((b) => b.classList.toggle('on', b.dataset.tsKind === kind));
+        pageField.classList.toggle('hide', kind !== '질문');
+        topicField.classList.toggle('hide', kind !== '글쓰기');
+        ta.setAttribute('placeholder', kind === '글쓰기'
+          ? '학생이 쓴 글을 그대로 옮겨 적어 주세요.'
+          : '학생이 남긴 질문을 그대로 옮겨 적어 주세요.');
+        const save = $('#ts-save', wrap);
+        if (save) save.textContent = kind === '질문' ? '질문 저장' : '글 저장';
+        try { if (ta._grow) ta._grow(); } catch (e) { /* 무시 */ }
+      };
+      $$('[data-ts-kind]', wrap).forEach((b) => b.addEventListener('click', () => { kind = b.dataset.tsKind; syncKind(); }));
+      syncKind();
+      $('#ts-fs', wrap).addEventListener('click', () => {
+        const b = books.find((x) => String(x.book_id) === String(bookSel.value));
+        openFullscreenWriter(ta, {
+          title: `✍️ ${st.name} 학생 이름으로`,
+          sub: [b ? `《${b.title}》` : '', kind].filter(Boolean).join(' · '),
+        });
+      });
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (wp && wp._hasPendingChoice && wp._hasPendingChoice()) {
+          toast('고른 사진을 어떻게 할지 골라 주세요 — 📷 사진 그대로 올리기 / ✨ 글씨로 변환해서 넣기', 'err');
+          return;
+        }
+        const content = ta.value.trim();
+        const photoCount = wp && wp._photoCount ? wp._photoCount() : 0;
+        if (!content && !photoCount) { toast('내용을 적거나 사진을 붙여 주세요.', 'err'); ta.focus(); return; }
+        const btn = $('#ts-save', wrap);
+        busy(btn, true);
+        try {
+          const urls = wp && wp._serialize ? await wp._serialize(cls.id) : [];
+          const rawPage = kind === '질문' ? $('#ts-page', wrap).value.trim() : '';
+          const page = /^\d+$/.test(rawPage) ? `${rawPage}쪽` : rawPage;
+          const r = await rpc('teacher_student_submit', targs({
+            p_class_id: cls.id,
+            p_student_id: st.id,
+            p_book_id: bookSel.value || null,
+            p_kind: kind,
+            p_content: content,
+            p_round: '',
+            p_page: page,
+            p_session_date: $('#ts-date', wrap).value || todayISO(),
+            p_book_title: '',
+            p_topic: kind === '글쓰기' ? $('#ts-topic', wrap).value.trim() : '',
+            p_photo_urls: urls,
+          }));
+          close();
+          toast(`${st.name} 학생 이름으로 ${kind === '질문' ? '질문' : '글'}을 올렸어요`);
+          if (typeof o.onSaved === 'function') await o.onSaved(r || {});
+          else render();
+        } catch (err) { toast(err.message, 'err'); busy(btn, false); }
+      });
+    }
+  });
+}
+
+/* ============================================================
    🔒 열람 전용 보호 (2026-12-22 지영님 지시)
    ------------------------------------------------------------
    "화면 열람은 하면서 참고할 수 있게 하고, 다른 자료로 백업하거나 하는 건 못 하게 막아 줘."
@@ -7960,6 +8112,7 @@ async function classWritings(body, cls, query) {
   let autoOpenDone = false;
 
   body.innerHTML = `
+    <div id="f-stuhead"></div>
     <div class="card tight" style="margin-bottom:14px">
       <div class="rq-cta">
         <div class="rq-cta-t">
@@ -8037,6 +8190,39 @@ async function classWritings(body, cls, query) {
         const sel = $('#f-book', body); if (sel) sel.value = '';
       }
       draw();
+    }));
+  };
+
+  /* 명단에서 학생 이름을 눌러 들어오면(또는 학생으로 걸러 보면) 맨 위에
+     그 학생 기록 머리띠와 `+ 질문·글 대신 올리기` 버튼을 보여 줍니다. */
+  const paintStudentHead = () => {
+    const box = $('#f-stuhead', body);
+    if (!box) return;
+    const nm = filterState.student;
+    const r = (nm && !isNonStudentName(nm)) ? roster.find((x) => x.name === nm) : null;
+    if (!r) { box.innerHTML = ''; return; }
+    const mine = writings.filter((w) => w.student_name === nm).length;
+    box.innerHTML = `
+      <div class="card tight ts-head">
+        <div class="ts-head-t">
+          <div class="tiny muted">👤 학생 기록</div>
+          <b class="ts-head-name">${esc(nm)}</b>
+          <span class="ts-head-n">질문·글 ${mine}편</span>
+        </div>
+        <button type="button" class="btn primary ts-open" id="f-tsubmit">+ 질문·글 대신 올리기</button>
+      </div>`;
+    const btn = $('#f-tsubmit', box);
+    if (btn) btn.addEventListener('click', () => openTeacherStudentSubmit({
+      cls: cls,
+      student: { id: r.id, name: r.name },
+      onSaved: async () => {
+        try {
+          const fresh = await rpc('class_writings', targs({ p_class_id: cls.id }));
+          writings.length = 0;
+          (fresh || []).forEach((x) => writings.push(x));
+        } catch (e) { /* 새로 받지 못해도 아래 draw 는 그대로 */ }
+        draw();
+      },
     }));
   };
 
@@ -8376,6 +8562,7 @@ async function classWritings(body, cls, query) {
   };
 
   const draw = () => {
+    paintStudentHead();
     const list = writings.filter((w) => {
       if (filterState.student && w.student_name !== filterState.student) return false;
       if (filterState.kind && w.kind !== filterState.kind) return false;
