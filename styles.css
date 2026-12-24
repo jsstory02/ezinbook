@@ -1868,3 +1868,55 @@ body.sa-shown .view{padding-top:64px}
   .roster-scroll .table td.c-roster-acts > div{justify-content:flex-start !important; gap:6px !important}
   .roster-scroll .roster-name{font-size:16px; font-family:'Jua',sans-serif}
 }
+
+/* ============================================================
+   v134 (2026-12-24) — 📖 교사 연구모임 (지정 참여 교사 전용)
+   회차 카드 · 회차 상세(질문/소감/발제문) · 참여 교사 관리
+   평면 디자인 · 390px 휴대폰에서 버튼이 크고 한눈에 들어오게
+   ============================================================ */
+.study-lock{max-width:520px; margin:24px auto; text-align:center; padding:28px 20px}
+.study-lock .ico{font-size:40px; line-height:1.2}
+.study-head{margin-bottom:12px}
+.study-group-card{margin-bottom:12px}
+.study-meta{margin-top:10px; gap:6px}
+.study-rounds{margin-top:2px}
+a.study-round{display:block; color:inherit; text-decoration:none; padding:14px 16px}
+a.study-round:hover{border-color:var(--gold); color:inherit}
+a.study-round:active{border-color:var(--gold)}
+.study-round-top{display:flex; align-items:center; justify-content:space-between; gap:6px 10px; flex-wrap:wrap}
+.study-round-no{
+  display:inline-block; font-family:'Jua',sans-serif; font-size:15px; line-height:1.4;
+  color:#fff; background:var(--navy); border-radius:999px; padding:3px 12px; white-space:nowrap
+}
+.study-round-no.big{font-size:17px; padding:4px 14px}
+.study-counts{display:flex; gap:5px; flex-wrap:wrap; align-items:center}
+.study-counts .tag{padding:2px 8px; font-size:12px}
+.study-date{font-size:13.5px; color:var(--navy-2); margin-top:8px}
+.study-book{font-family:'Jua',sans-serif; font-size:18px; color:var(--navy); line-height:1.4; margin-top:3px}
+.study-leader{font-size:12.5px; margin-top:4px}
+.study-round-detail h2{margin:8px 0 4px}
+.study-detail-bar{display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px}
+.study-entries{display:flex; flex-direction:column; gap:10px}
+.study-entry .study-content{white-space:pre-wrap; margin-top:8px; font-size:15px; line-height:1.7; word-break:break-word}
+.study-author{font-size:14.5px; color:var(--navy)}
+.study-empty{padding:26px 16px; text-align:center; color:var(--muted)}
+.study-form{margin-top:14px}
+#st-kind{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px}
+#st-kind .chip{min-height:42px; padding:8px 16px; font-size:14.5px}
+.study-form-actions{display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px}
+.study-member-row{
+  display:flex; align-items:center; gap:10px; padding:10px 12px;
+  border:1px solid var(--line); border-radius:12px; background:var(--paper); cursor:pointer
+}
+.study-member-row + .study-member-row{margin-top:8px}
+.study-member-row input[type=checkbox]{width:22px; height:22px; flex:none; accent-color:var(--gold); margin:0}
+.study-member-row .sm-name{font-family:'Jua',sans-serif; font-size:17px; color:var(--navy)}
+.study-member-row .sm-tail{margin-left:auto; font-size:12px; color:var(--muted); white-space:nowrap}
+.study-member-row.off{background:var(--ivory-2); color:var(--muted)}
+.study-member-row.off .sm-name{color:var(--muted)}
+#modal-root .sheet.sheet-study{width:min(560px,100%)}
+@media (max-width:430px){
+  .study-book{font-size:17px}
+  a.study-round{padding:13px 13px}
+  .study-entry .btn.sm{padding:7px 10px}
+}
