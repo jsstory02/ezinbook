@@ -666,7 +666,8 @@ function cbDatesText(cb, full) {
 /* 카드·상세에 붙는 한 덩어리 — 배지(예정/진행중) + 횟수 + 날짜 */
 function cbSchedHTML(cb, opts) {
   const o = opts || {};
-  const badge = cbStateBadgeHTML(cb);
+  /* noBadge: 이전 반에서 읽은 책처럼 지금 반 상태(진행중·예정) 배지를 빼고 횟수·날짜만 보여 줄 때 (v133) */
+  const badge = o.noBadge ? '' : cbStateBadgeHTML(cb);
   const cnt = cbCountText(cb);
   const dtxt = cbDatesText(cb, !!o.full);
   const cls = `cb-sched${o.full ? ' full' : ''}${o.cls ? ' ' + o.cls : ''}`;
@@ -13086,10 +13087,14 @@ async function viewStudentHome() {
     rpc('quiz_lookup', { p_code: st.code }),
   ]);
   /* 우리 반 책은 다가오는 수업 순 — 진행중 → 예정(가까운 날 순) → 지난 책(최근에 마친 순) → 날짜 미정.
-     (연도 칩 '전체/2026년/2025년'과 크게·작게 보기 모두 이 순서를 그대로 씁니다) */
-  read.sort(cbClassOrderCmp);
-  /* 반을 옮겨 온 학생이면 student_class_books 가 이전 반에서 읽은 책도 prev:true 로 함께 돌려줍니다 */
-  const prevBooks = read.filter((b) => b.prev);
+     (연도 칩 '전체/2026년/2025년'과 크게·작게 보기 모두 이 순서를 그대로 씁니다)
+     반을 옮겨 온 학생이면 student_class_books 가 이전 반에서 읽은 책도 prev:true 로 함께 돌려줍니다.
+     이전 반 책은 지금 반 책과 섞지 않고 아래 '이전 반에서 읽은 책' 섹션에 읽은 날 최신순으로 따로 모읍니다 (v133) */
+  const cur = read.filter((b) => !b.prev).sort(cbClassOrderCmp);
+  const prevBooks = read.filter((b) => b.prev)
+    .sort((a, b) => String(b.read_on || '').localeCompare(String(a.read_on || ''))
+      || (Number(b.seq) || 0) - (Number(a.seq) || 0));
+  const prevNicks = Array.from(new Set(prevBooks.map((b) => classNick(b.class_name)))).filter(Boolean);
   saveStudent(Object.assign({}, st, { info }));
   // 같은 사람(person_key)으로 이어진 다른 반(linked_classes)도 '내 반' 칩에 합칩니다
   mergeLinkedClasses(info);
@@ -13155,12 +13160,11 @@ async function viewStudentHome() {
 
     <div class="spread" style="margin:24px 0 10px">
       <h2>우리 반 책</h2>
-      <span class="small muted"><span id="rb-count">${read.length}</span>권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
+      <span class="small muted"><span id="rb-count">${cur.length}</span>권 · <a href="#/student/catalog">도서 목록 전체 →</a></span>
     </div>
     <p class="small muted" style="margin:-4px 0 10px">${info.started_on
       ? `<b>${fmtDate(info.started_on)} 수업 시작</b> 이후에 함께 읽은 책만 보여요. 책을 누르면 기본 정보를 볼 수 있어요.`
-      : '이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.'}${prevBooks.length
-      ? ` <b>이전 반에서 읽은 ${prevBooks.length}권</b>은 반 이름표와 함께 아래에 있어요.` : ''}</p>
+      : '이 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.'}</p>
     <div class="spread wrap" style="margin-bottom:10px;gap:8px">
       <div class="chips" id="rb-years"></div>
       <div class="chips" id="rb-view">
@@ -13169,7 +13173,15 @@ async function viewStudentHome() {
       </div>
     </div>
     <div class="grid books" id="rb-grid"></div>
-    <div id="rb-list" class="hide"></div>`;
+    <div id="rb-list" class="hide"></div>
+    ${prevBooks.length ? `
+    <div class="spread wrap" style="margin:30px 0 10px">
+      <h2>이전 반에서 읽은 책 <span id="rb-prev-count">${prevBooks.length}</span>권</h2>
+      ${prevNicks.length ? `<span class="small muted">${esc(prevNicks.join(' · '))}</span>` : ''}
+    </div>
+    <p class="small muted" style="margin:-4px 0 10px">전에 다닌 반에서 함께 읽은 책이에요. 책을 누르면 기본 정보를 볼 수 있어요.</p>
+    <div class="grid books" id="rb-prev-grid"></div>
+    <div id="rb-prev-list" class="hide"></div>` : ''}`;
 
   const grid = $('#rb-grid');
   const mini = $('#rb-list');
@@ -13182,7 +13194,7 @@ async function viewStudentHome() {
     const moreBtn = $('#sh-notice-more');
     if (moreBtn) moreBtn.addEventListener('click', () => openOlderNoticesModal(shownNotices.slice(1), info.class_name));
   }
-  const years = Array.from(new Set(read.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
+  const years = Array.from(new Set(cur.map((b) => (b.read_on ? String(b.read_on).slice(0, 4) : '')).filter(Boolean)))
     .sort((a, b) => b.localeCompare(a));
   let year = 'all';
   let view = 'card';
@@ -13191,35 +13203,50 @@ async function viewStudentHome() {
     $$('[data-book]', root).forEach((el) => el.addEventListener('click', () => openStudentBook(el.dataset.book)));
   };
 
-  const drawBooks = () => {
-    const shown = year === 'all' ? read : read.filter((b) => String(b.read_on || '').slice(0, 4) === year);
-    const cnt = $('#rb-count');
-    if (cnt) cnt.textContent = shown.length;
-    grid.classList.toggle('hide', view === 'mini');
-    mini.classList.toggle('hide', view !== 'mini');
-    grid.innerHTML = shown.length ? shown.map((b) => `
+  /* 책 카드 — 이전 반 책(isPrev)에는 진행중·예정 배지와 수업 일정을 붙이지 않고 읽은 날짜만 보여 줍니다 (v133) */
+  const bookCardHTML = (b, isPrev) => `
       <button type="button" class="bookcard" data-book="${b.book_id || b.id}">
         <div class="cover">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : `<span class="ph">${esc(b.title)}</span>`}</div>
         <div class="meta"><span class="t">${esc(b.title)}</span><span class="a">${esc(b.author || '')}</span>
-          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on && !cbSchedDates(b).length ? ' · ' + fmtDate(b.read_on) : ''}</span>
+          <span class="tiny muted">${esc(b.publisher || '')}${b.pages ? ' · ' + b.pages + '쪽' : ''}${b.read_on && (isPrev || !cbSchedDates(b).length) ? ' · ' + fmtDate(b.read_on) : ''}</span>
           ${b.prev && b.class_name ? `<span class="tag cls" title="이전 반에서 함께 읽은 책">이전 반 · ${esc(classNick(b.class_name))}</span>` : ''}
-          ${cbSchedHTML(b)}
+          ${isPrev ? '' : cbSchedHTML(b)}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}</div>
-      </button>`).join('')
-      : `<div class="card empty" style="grid-column:1/-1"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
-    mini.innerHTML = shown.length ? `<div class="books-mini">${shown.map((b) => `
+      </button>`;
+  const bookMiniHTML = (b, isPrev) => `
       <button type="button" class="mini-book" data-book="${b.book_id || b.id}">
         <span class="th">${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : '<span class="ph">📕</span>'}</span>
         <span class="info">
           <span class="t">${esc(b.title)}</span>
           <span class="a">${esc(b.author || '')}${b.publisher ? ' · ' + esc(b.publisher) : ''}</span>
-          ${b.prev && b.class_name ? `<span class="tag cls mini" title="이전 반에서 함께 읽은 책">이전 반 · ${esc(classNick(b.class_name))}</span>` : ''}
-          ${cbSchedHTML(b, { cls: 'mini' })}
+          ${b.prev && b.class_name ? `<span class="tag cls mini" style="align-self:flex-start" title="이전 반에서 함께 읽은 책">이전 반 · ${esc(classNick(b.class_name))}</span>` : ''}
+          ${isPrev ? '' : cbSchedHTML(b, { cls: 'mini' })}
           ${(b.writing_topic || '').trim() ? `<span class="rb-topic mini" title="${esc(b.writing_topic)}">✍️ 글쓰기 주제</span>` : ''}
         </span>
-        ${b.read_on && !cbSchedDates(b).length ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
-      </button>`).join('')}</div>`
-      : `<div class="card empty"><span class="ico">📚</span>${read.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
+        ${b.read_on && (isPrev || !cbSchedDates(b).length) ? `<span class="d">${fmtDate(b.read_on)}</span>` : ''}
+      </button>`;
+
+  const drawBooks = () => {
+    const shown = year === 'all' ? cur : cur.filter((b) => String(b.read_on || '').slice(0, 4) === year);
+    const cnt = $('#rb-count');
+    if (cnt) cnt.textContent = shown.length;
+    grid.classList.toggle('hide', view === 'mini');
+    mini.classList.toggle('hide', view !== 'mini');
+    grid.innerHTML = shown.length ? shown.map((b) => bookCardHTML(b, false)).join('')
+      : `<div class="card empty" style="grid-column:1/-1"><span class="ico">📚</span>${cur.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
+    mini.innerHTML = shown.length ? `<div class="books-mini">${shown.map((b) => bookMiniHTML(b, false)).join('')}</div>`
+      : `<div class="card empty"><span class="ico">📚</span>${cur.length ? esc(year) + '년에 읽은 책이 없어요.' : '아직 우리 반이 함께 읽은 책이 없어요.'}</div>`;
+    /* 이전 반에서 읽은 책 — 연도 칩과 상관없이 아래 섹션에 읽은 날 최신순, 진행중·예정 배지 없이 */
+    const pg = $('#rb-prev-grid');
+    const pm = $('#rb-prev-list');
+    if (pg && pm) {
+      pg.classList.toggle('hide', view === 'mini');
+      pm.classList.toggle('hide', view !== 'mini');
+      pg.innerHTML = prevBooks.map((b) => bookCardHTML(b, true)).join('');
+      pm.innerHTML = `<div class="books-mini">${prevBooks.map((b) => bookMiniHTML(b, true)).join('')}</div>`;
+      bindBooks(pg);
+      bindBooks(pm);
+    }
     bindBooks(grid);
     bindBooks(mini);
   };
@@ -13343,11 +13370,15 @@ async function openStudentBook(id) {
   } catch (e) { toast(e.message, 'err'); return; }
   if (!b) { toast('책을 찾을 수 없어요.', 'err'); return; }
 
-  /* 이 책에 대한 우리 반 글쓰기 주제 (없으면 아무것도 안 보여 줌) */
+  /* 이 책에 대한 우리 반 글쓰기 주제 (없으면 아무것도 안 보여 줌).
+     이전 반에서 읽은 책(prev:true)이면 '이전 반 · ○○' 이름표를 붙이고 진행중·예정 배지는 빼고 보여 줍니다 (v133) */
   const classBookHit = classBooks.find((x) => String(x.book_id || '') === String(b.id)
     || (!x.book_id && String(x.title || '') === String(b.title || '')));
+  const hitPrev = !!(classBookHit && classBookHit.prev);
+  const hitNick = hitPrev ? classNick((classBookHit && classBookHit.class_name) || '') : '';
+  const hitLabel = hitPrev ? `이전 반${hitNick ? ' · ' + esc(hitNick) : ''} ` : '';
   const classTopic = classBookHit ? String(classBookHit.writing_topic || '').trim() : '';
-  const classSched = classBookHit ? cbSchedHTML(classBookHit, { full: true }) : '';
+  const classSched = classBookHit ? cbSchedHTML(classBookHit, { full: true, noBadge: hitPrev }) : '';
 
   /* 이 책에 내가 남긴 질문·글 — 책 id가 같거나, 책 id 없이 제목만 같은 옛 글도 함께 봅니다. */
   const rows = mine
@@ -13395,11 +13426,11 @@ async function openStudentBook(id) {
       </div>
     </div>
     ${classTopic ? `<div class="card flat" style="margin-top:14px;background:#FFFAEF;border:1px solid var(--gold-2)">
-      <div class="tiny muted">✍️ 선생님 글쓰기 주제</div>
+      <div class="tiny muted">✍️ ${hitPrev ? hitLabel + '글쓰기 주제' : '선생님 글쓰기 주제'}</div>
       <div style="white-space:pre-wrap;margin-top:2px;line-height:1.75">${esc(classTopic)}</div>
     </div>` : ''}
     ${classSched ? `<div class="card flat cb-detail-sched">
-      <div class="tiny muted">📅 우리 반 수업 일정</div>
+      <div class="tiny muted">📅 ${hitPrev ? hitLabel + '수업 일정' : '우리 반 수업 일정'}</div>
       ${classSched}
     </div>` : ''}
     <hr>
