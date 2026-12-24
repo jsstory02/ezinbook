@@ -2290,22 +2290,14 @@ async function viewTeacherHome() {
 }
 
 /* ============================================================
-   📖 교사 연구모임 (v134 · 2026-12-24)
+   📖 교사 연구모임 (v135 · 2026-12-24)
    ------------------------------------------------------------
    · 지정된 연구모임 참여 교사(또는 운영진)만 열람·저장합니다.
      (학생 화면에는 메뉴가 없고, 서버 RPC 가 선생님 코드를 확인한 뒤
       참여 교사·운영진이 아니면 빈 결과/42501 로 막습니다.)
-   · 회차(책·날짜·시간·분량·조/리더 메모) + 회차별 질문·소감·발제문.
+   · 회차(책·날짜·시간·분량·조/리더 메모) + 회차별 질문만 남깁니다.
    · 참여 교사 관리·새 연구모임은 운영진(is_admin) 전용입니다.
    ============================================================ */
-const STUDY_KINDS = [
-  { key: '질문', ico: '❓', cls: 'navy' },
-  { key: '소감', ico: '💬', cls: 'green' },
-  { key: '발제문', ico: '📝', cls: 'gold' },
-];
-function studyKind(k) {
-  return STUDY_KINDS.find((x) => x.key === k) || { key: k || '', ico: '📝', cls: 'navy' };
-}
 function studyBookText(t) {
   const s = String(t || '').trim();
   if (!s) return '';
@@ -2314,7 +2306,6 @@ function studyBookText(t) {
 function studyHash(gid, rid) {
   return `#/teacher/study?g=${encodeURIComponent(gid || '')}${rid ? `&round=${encodeURIComponent(rid)}` : ''}`;
 }
-let studyFilter = '전체';
 
 function studyReload() {
   const qs = (location.hash.split('?')[1] || '');
@@ -2329,7 +2320,6 @@ async function viewStudy(query) {
   const q = query || new URLSearchParams('');
   const gid = q.get('g') || null;
   const rid = q.get('round') || null;
-  if (!rid) studyFilter = '전체';
   view.innerHTML = '<div class="empty"><span class="ico">📖</span>불러오는 중…</div>';
   let d;
   try {
@@ -2347,7 +2337,7 @@ async function viewStudy(query) {
       <div class="card study-lock">
         <div class="ico">🔒</div>
         <h2 style="margin:6px 0">연구모임 참여 교사 전용 공간입니다</h2>
-        <p class="small muted" style="margin:0 0 4px">연구모임에 지정된 선생님만 회차 일정과 질문·소감·발제문을 볼 수 있어요.</p>
+        <p class="small muted" style="margin:0 0 4px">연구모임에 지정된 선생님만 회차 일정과 질문을 볼 수 있어요.</p>
         <p class="tiny muted" style="margin:0 0 16px">참여가 필요하면 운영진(이지영 선생님)께 말씀해 주세요.</p>
         <a class="btn ghost sm" href="#/teacher">← 내 반으로</a>
       </div>`;
@@ -2374,15 +2364,11 @@ async function viewStudy(query) {
 
 function studyRoundCardHTML(r, gid) {
   const dateTxt = r.date ? fmtEventDate(r.date, true) : '날짜 미정';
-  const counts = [];
-  if (Number(r.q_count)) counts.push(`<span class="tag navy">❓ 질문 ${Number(r.q_count)}</span>`);
-  if (Number(r.s_count)) counts.push(`<span class="tag green">💬 소감 ${Number(r.s_count)}</span>`);
-  if (Number(r.p_count)) counts.push(`<span class="tag gold">📝 발제문 ${Number(r.p_count)}</span>`);
-  if (!counts.length) counts.push('<span class="tiny muted">기록 없음</span>');
+  const qn = Number(r.q_count) || 0;
   return `<a class="card study-round" href="${studyHash(gid, r.id)}">
     <div class="study-round-top">
       <span class="study-round-no">${Number(r.round_no) || ''}회차</span>
-      <span class="study-counts">${counts.join('')}</span>
+      <span class="study-counts"><span class="tag navy">❓ 질문 ${qn}건</span></span>
     </div>
     <div class="study-date">📅 ${esc(dateTxt)}${(r.time_text || '').trim() ? ` · 🕗 ${esc(r.time_text)}` : ''}</div>
     <div class="study-book">${(r.book_title || '').trim() ? `📖 ${esc(studyBookText(r.book_title))}` : '<span class="muted" style="font-family:inherit;font-size:14px">📖 도서 미정</span>'}${(r.book_amount || '').trim() ? ` <span class="tiny muted" style="font-family:inherit">${esc(r.book_amount)}</span>` : ''}</div>
@@ -2393,6 +2379,7 @@ function studyRoundCardHTML(r, gid) {
 function paintStudyList(view, d, g, rounds, isAdmin) {
   const gid = g.id;
   const groups = d.groups || [];
+  const qTotal = rounds.reduce((s, r) => s + (Number(r.q_count) || 0), 0);
   view.innerHTML = `
     <div class="spread wrap study-head">
       <div>
@@ -2419,7 +2406,7 @@ function paintStudyList(view, d, g, rounds, isAdmin) {
       <div class="row wrap study-meta">
         <span class="tag navy">📅 회차 ${rounds.length}</span>
         <span class="tag green">👥 참여 교사 ${Number(g.member_count) || 0}명</span>
-        <span class="tag gold">📝 기록 ${Number(g.entry_count) || 0}건</span>
+        <span class="tag gold">❓ 질문 ${qTotal}건</span>
       </div>
     </div>
     <div class="stack study-rounds" id="st-rounds">
@@ -2443,13 +2430,11 @@ function paintStudyList(view, d, g, rounds, isAdmin) {
 }
 
 function studyEntryHTML(e) {
-  const k = studyKind(e.kind);
   const when = fmtNoticeWhen(e.updated_at || e.created_at);
   const edited = e.updated_at && e.created_at && String(e.updated_at) !== String(e.created_at);
   return `<div class="card tight study-entry" data-entry="${esc(e.id)}">
     <div class="spread wrap" style="gap:6px">
       <div class="row wrap" style="gap:6px">
-        <span class="tag ${k.cls}">${k.ico} ${esc(e.kind)}</span>
         <b class="study-author">${esc(e.author_name || '선생님')}</b>
         <span class="tiny muted">${esc(when)}${edited ? ' · 수정됨' : ''}</span>
         ${(e.page || '').trim() ? `<span class="tag gold">p.${esc(e.page)}</span>` : ''}
@@ -2469,10 +2454,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <a class="btn sm ghost" style="margin-top:10px" href="${studyHash(gid)}">← 회차 목록</a></div>`;
     return;
   }
-  const entries = d.entries || [];
-  const counts = { '전체': entries.length, '질문': 0, '소감': 0, '발제문': 0 };
-  entries.forEach((e) => { if (counts[e.kind] !== undefined) counts[e.kind] += 1; });
-  const shown = studyFilter === '전체' ? entries : entries.filter((e) => e.kind === studyFilter);
+  const entries = (d.entries || []).filter((e) => e.kind === '질문');
   view.innerHTML = `
     <div class="study-detail-bar">
       <a class="btn sm ghost" href="${studyHash(gid)}">← 회차 목록</a>
@@ -2491,38 +2473,30 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <div class="small muted">📅 ${r.date ? esc(fmtEventDate(r.date, true)) : '날짜 미정'}${(r.time_text || '').trim() ? ` · 🕗 ${esc(r.time_text)}` : ''}</div>
       ${(r.leader_note || '').trim() ? `<div class="tiny muted" style="margin-top:6px">🧩 ${esc(r.leader_note)}</div>` : ''}
     </div>
-    <h2 style="margin:18px 0 8px;font-size:20px">📝 회차 기록 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${entries.length}건</span></h2>
-    <div class="chips" id="st-kinds" style="margin:0 0 12px">
-      <button type="button" class="chip ${studyFilter === '전체' ? 'on' : ''}" data-st-filter="전체">전체 <b>${counts['전체']}</b></button>
-      ${STUDY_KINDS.map((k) => `<button type="button" class="chip ${studyFilter === k.key ? 'on' : ''}" data-st-filter="${k.key}">${k.ico} ${k.key} <b>${counts[k.key]}</b></button>`).join('')}
-    </div>
+    <h2 style="margin:18px 0 8px;font-size:20px">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${entries.length}건</span></h2>
     <div class="study-entries" id="st-entries">
-      ${shown.length ? shown.map(studyEntryHTML).join('')
-        : `<div class="card empty study-empty">${studyFilter === '전체' ? '아직 남긴 기록이 없어요.' : `${esc(studyFilter)} 기록이 아직 없어요.`}<br><span class="small">아래에서 첫 기록을 남겨 보세요.</span></div>`}
+      ${entries.length ? entries.map(studyEntryHTML).join('')
+        : `<div class="card empty study-empty">아직 남긴 질문이 없어요.<br><span class="small">아래에서 첫 질문을 남겨 보세요.</span></div>`}
     </div>
     <form class="card study-form" id="st-form">
       <div class="spread wrap" style="gap:6px">
-        <b id="st-form-title" style="font-family:'Jua',sans-serif;font-weight:400;font-size:19px;color:var(--navy)">✍️ 기록 남기기</b>
+        <b id="st-form-title" style="font-family:'Jua',sans-serif;font-weight:400;font-size:19px;color:var(--navy)">✍️ 질문 남기기</b>
         <span class="tiny muted">${esc(d.teacher_name || '')} 선생님 이름으로 저장돼요</span>
       </div>
-      <div class="chips" id="st-kind" style="margin-top:10px">
-        ${STUDY_KINDS.map((k, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-st-kind="${k.key}">${k.ico} ${k.key}</button>`).join('')}
-      </div>
-      <label class="field" style="margin-bottom:10px"><span>쪽수 <span class="tiny">(선택 — 질문이면 읽은 쪽을 적어 주세요)</span></span>
+      <label class="field" style="margin-top:10px;margin-bottom:10px"><span>쪽수 <span class="tiny">(선택)</span></span>
         <input id="st-page" type="text" inputmode="numeric" placeholder="예: 48 / 10~20쪽">
       </label>
       <div class="field" style="margin-bottom:8px">
-        <div class="field-head"><span>내용</span></div>
-        <textarea id="st-content" style="min-height:120px" placeholder="함께 나눌 질문 · 소감 · 발제문을 적어 주세요." required></textarea>
+        <div class="field-head"><span>질문 내용</span></div>
+        <textarea id="st-content" style="min-height:120px" placeholder="함께 나눌 질문을 적어 주세요." required></textarea>
       </div>
       <div class="study-form-actions">
         <button type="button" class="btn sm ghost hide" id="st-cancel-edit">수정 취소</button>
         <span class="grow"></span>
-        <button type="submit" class="btn primary" id="st-save">저장</button>
+        <button type="submit" class="btn primary" id="st-save">질문 남기기</button>
       </div>
     </form>`;
 
-  let kind = '질문';
   let editingId = null;
   const ta = $('#st-content', view);
   const pageEl = $('#st-page', view);
@@ -2531,38 +2505,22 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const cancelBtn = $('#st-cancel-edit', view);
   growTextarea(ta, 360);
 
-  const paintKinds = () => {
-    $$('#st-kind [data-st-kind]', view).forEach((b) => b.classList.toggle('on', b.dataset.stKind === kind));
-  };
   const resetForm = () => {
     editingId = null;
-    kind = '질문';
-    paintKinds();
     pageEl.value = '';
     ta.value = '';
-    titleEl.textContent = '✍️ 기록 남기기';
-    saveBtn.textContent = '저장';
+    titleEl.textContent = '✍️ 질문 남기기';
+    saveBtn.textContent = '질문 남기기';
     cancelBtn.classList.add('hide');
   };
-
-  $$('#st-kinds [data-st-filter]', view).forEach((b) => b.addEventListener('click', () => {
-    studyFilter = b.dataset.stFilter || '전체';
-    studyReload();
-  }));
-  $$('#st-kind [data-st-kind]', view).forEach((b) => b.addEventListener('click', () => {
-    kind = b.dataset.stKind || '질문';
-    paintKinds();
-  }));
 
   $$('[data-st-edit]', view).forEach((b) => b.addEventListener('click', () => {
     const e = entries.find((x) => String(x.id) === String(b.dataset.stEdit));
     if (!e) return;
     editingId = e.id;
-    kind = e.kind;
-    paintKinds();
     pageEl.value = e.page || '';
     ta.value = e.content || '';
-    titleEl.textContent = '✏️ 기록 수정';
+    titleEl.textContent = '✏️ 질문 수정';
     saveBtn.textContent = '수정 저장';
     cancelBtn.classList.remove('hide');
     try { $('#st-form', view).scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (err) {}
@@ -2571,11 +2529,11 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   $$('[data-st-del]', view).forEach((b) => b.addEventListener('click', async () => {
     const e = entries.find((x) => String(x.id) === String(b.dataset.stDel));
     if (!e) return;
-    const ok = await modalConfirm('기록을 지울까요?', `${e.author_name || '선생님'} 선생님이 남긴 ${e.kind} 기록을 지워요. 되돌릴 수 없어요.`, '지우기', true);
+    const ok = await modalConfirm('질문을 지울까요?', `${e.author_name || '선생님'} 선생님이 남긴 질문을 지워요. 되돌릴 수 없어요.`, '지우기', true);
     if (!ok) return;
     try {
       await rpc('study_entry_delete', targs({ p_entry_id: e.id }));
-      toast('기록을 지웠어요');
+      toast('질문을 지웠어요');
       studyReload();
     } catch (err) { toast(err.message, 'err'); }
   }));
@@ -2584,15 +2542,14 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   $('#st-form', view).addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const content = (ta.value || '').trim();
-    if (!content) { toast('내용을 입력해 주세요.', 'err'); try { ta.focus(); } catch (err) {} return; }
+    if (!content) { toast('질문 내용을 입력해 주세요.', 'err'); try { ta.focus(); } catch (err) {} return; }
     busy(saveBtn, true);
     try {
       await rpc('study_entry_save', targs({
         p_round_id: r.id, p_entry_id: editingId,
-        p_kind: kind, p_page: (pageEl.value || '').trim(), p_content: content,
+        p_kind: '질문', p_page: (pageEl.value || '').trim(), p_content: content,
       }));
-      toast(editingId ? '기록을 고쳤어요' : `${kind}을 남겼어요`);
-      studyFilter = editingId ? studyFilter : kind;
+      toast(editingId ? '질문을 고쳤어요' : '질문을 남겼어요');
       studyReload();
     } catch (err) { toast(err.message, 'err'); busy(saveBtn, false); }
   });
@@ -2604,7 +2561,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const delRoundBtn = $('#st-round-del', view);
   if (delRoundBtn) delRoundBtn.addEventListener('click', async () => {
     const ok = await modalConfirm('회차를 지울까요?',
-      `${r.round_no}회차에 남긴 기록 ${entries.length}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
+      `${r.round_no}회차에 남긴 질문 ${entries.length}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
     if (!ok) return;
     try {
       await rpc('study_round_delete', targs({ p_round_id: r.id }));
@@ -2691,7 +2648,7 @@ function openStudyMembers(group, onChanged) {
       <button type="button" class="btn sm ghost" data-close>닫기</button>
     </div>
     <p class="small muted" style="margin:4px 0 4px"><b>${esc(group.title)}</b></p>
-    <p class="tiny muted" style="margin:0 0 10px">체크한 선생님만 이 연구모임의 회차 일정과 질문·소감·발제문을 보고 남길 수 있어요. 운영진은 항상 참여해요.</p>
+    <p class="tiny muted" style="margin:0 0 10px">체크한 선생님만 이 연구모임의 회차 일정과 질문을 보고 남길 수 있어요. 운영진은 항상 참여해요.</p>
     <div id="sm-body"><div class="empty">불러오는 중…</div></div>
     <div class="row" style="justify-content:flex-end;margin-top:12px">
       <button type="button" class="btn" data-close>닫기</button>
