@@ -86,9 +86,11 @@
    v102 — ✂️ 연구모임 질문 칸만 남김: 회차 상세의 전체/질문/소감/발제문 필터 칩과 입력 폼의 종류 선택을 빼고
          '❓ 질문 N건' 헤더 + 쪽수·질문 내용·질문 남기기 버튼만 · 목록 카드 배지도 '질문 N건'으로 단순화
          (app.js v135)
+   v103 — 💬 연구모임 아이콘 📖 → 💬 (하단 탭바·상단 내비·선생님 홈 칩/버튼·연구모임 제목 헤더·불러오는 중/빈 화면)
+         · 📖 문집 아이콘과 회차 카드의 책 아이콘은 그대로 (app.js v136)
 */
 
-const CACHE = 'munhwa-bookclub-v102';
+const CACHE = 'munhwa-bookclub-v103';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

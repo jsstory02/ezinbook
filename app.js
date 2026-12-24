@@ -1019,7 +1019,7 @@ function renderTopbar(active) {
     nav.push(`<a href="#/teacher/catalog" class="${active === 'catalog' ? 'on' : ''}">도서 목록</a>`);
     nav.push(`<a href="#/teacher/quizzes" class="${active === 'quizzes' ? 'on' : ''}">퀴즈</a>`);
     nav.push(`<a href="#/teacher/anthology" class="${active === 'anthology' ? 'on' : ''}">문집</a>`);
-    nav.push(`<a href="#/teacher/study" class="${active === 'study' ? 'on' : ''}">📖 연구모임</a>`);
+    nav.push(`<a href="#/teacher/study" class="${active === 'study' ? 'on' : ''}">💬 연구모임</a>`);
   } else if (isStudent) {
     nav.push(`<a href="#/student" class="${active === 'home' ? 'on' : ''}">우리 반</a>`);
     nav.push(`<a href="#/student/catalog" class="${active === 'catalog' ? 'on' : ''}">도서 목록</a>`);
@@ -1189,7 +1189,7 @@ function renderTabbar(active, role) {
     ['#/teacher/catalog', '📚', '도서', 'catalog'],
     ['#/teacher/quizzes', '⚡', '퀴즈', 'quizzes'],
     ['#/teacher/anthology', '📖', '문집', 'anthology'],
-    ['#/teacher/study', '📖', '연구모임', 'study'],
+    ['#/teacher/study', '💬', '연구모임', 'study'],
   ] : [
     ['#/student', '🏠', '우리 반', 'home'],
     ['#/student/catalog', '📚', '도서', 'catalog'],
@@ -2209,7 +2209,7 @@ async function viewTeacherHome() {
     <div class="chips" id="th-tabs" style="margin:0 0 14px">
       <button type="button" class="chip" data-thtab="mine">🏫 내 북클럽 <b>${mine.length}</b></button>
       <button type="button" class="chip" data-thtab="goyeose">🌿 고여세 독서모임 <b>${goy.length}</b></button>
-      <a class="chip" href="#/teacher/study">📖 교사 연구모임</a>
+      <a class="chip" href="#/teacher/study">💬 교사 연구모임</a>
     </div>
     <div id="th-list"></div>
     <div class="card flat" style="margin-top:18px">
@@ -2219,7 +2219,7 @@ async function viewTeacherHome() {
           <a class="btn sm" href="#/teacher/catalog">도서 목록</a>
           <a class="btn sm" href="#/teacher/quizzes">퀴즈</a>
           <a class="btn sm" href="#/teacher/anthology">문집</a>
-          <a class="btn sm" href="#/teacher/study">📖 연구모임</a>
+          <a class="btn sm" href="#/teacher/study">💬 연구모임</a>
         </div>
       </div>
     </div>`;
@@ -2290,7 +2290,7 @@ async function viewTeacherHome() {
 }
 
 /* ============================================================
-   📖 교사 연구모임 (v135 · 2026-12-24)
+   💬 교사 연구모임 (v136 · 2026-12-24)
    ------------------------------------------------------------
    · 지정된 연구모임 참여 교사(또는 운영진)만 열람·저장합니다.
      (학생 화면에는 메뉴가 없고, 서버 RPC 가 선생님 코드를 확인한 뒤
@@ -2320,7 +2320,7 @@ async function viewStudy(query) {
   const q = query || new URLSearchParams('');
   const gid = q.get('g') || null;
   const rid = q.get('round') || null;
-  view.innerHTML = '<div class="empty"><span class="ico">📖</span>불러오는 중…</div>';
+  view.innerHTML = '<div class="empty"><span class="ico">💬</span>불러오는 중…</div>';
   let d;
   try {
     d = await rpc('study_overview', targs({ p_group_id: gid, p_round_id: rid }));
@@ -2346,7 +2346,7 @@ async function viewStudy(query) {
   const groups = d.groups || [];
   const g = groups.find((x) => x.id === d.active_group_id) || groups[0];
   if (!g) {
-    view.innerHTML = `<div class="card empty"><span class="ico">📖</span>아직 연구모임이 없어요.<br>
+    view.innerHTML = `<div class="card empty"><span class="ico">💬</span>아직 연구모임이 없어요.<br>
       <span class="small muted">${d.is_admin ? '＋ 새 연구모임으로 첫 모임을 만들어 보세요.' : '운영진이 연구모임을 만들면 여기에 보여요.'}</span>
       ${d.is_admin ? '<div style="margin-top:12px"><button type="button" class="btn primary" id="st-new-group">＋ 새 연구모임</button></div>' : ''}</div>`;
     const ngb = $('#st-new-group', view);
@@ -2384,7 +2384,7 @@ function paintStudyList(view, d, g, rounds, isAdmin) {
     <div class="spread wrap study-head">
       <div>
         <span class="kicker muted small">${esc(d.teacher_name || '')} 선생님의 연구모임</span>
-        <h1 style="margin-top:2px">📖 교사 연구모임</h1>
+        <h1 style="margin-top:2px">💬 교사 연구모임</h1>
       </div>
       <div class="row wrap">
         ${isAdmin ? '<button type="button" class="btn sm ghost" id="st-members">👥 참여 교사 관리</button>' : ''}
