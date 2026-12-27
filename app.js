@@ -2177,6 +2177,11 @@ async function viewTeacherHome() {
         <h3>${esc(c.name)}</h3>
         <span class="tag ${c.is_goyeose ? 'green' : 'navy'}">${c.is_goyeose ? (c.goyeose_season ? `🌿 ${esc(c.goyeose_season)}` : '🌿 고여세') : esc(c.schedule || '일정 미정')}</span>
       </div>
+      ${c.is_owner === false
+        ? `<p class="tiny muted" style="margin:-2px 0 4px"><span class="tag gold">👥 공동 교사</span>${c.owner_name ? ` 대표 담당 ${esc(c.owner_name)} 선생님` : ''}</p>`
+        : ((c.co_teacher_count || 0) > 0
+            ? `<p class="tiny muted" style="margin:-2px 0 4px">👥 공동 교사 ${esc((c.co_teacher_names || []).join(', '))}</p>`
+            : '')}
       ${c.is_goyeose && (c.schedule || '').trim() ? `<p class="tiny muted" style="margin:-2px 0 4px">🕒 ${esc(c.schedule)}</p>` : ''}
       ${c.is_goyeose ? `<p class="tiny muted" style="margin:-2px 0 4px">${classStage(c) ? `🗂️ ${esc(classStage(c))} 회차 자료 연결됨` : '🗂️ 단계를 고르면 회차 자료가 자동으로 붙어요 (반 정보 수정)'}</p>` : ''}
       ${(c.description || '').trim() ? `<p class="small muted class-desc">${esc(c.description)}</p>` : ''}
@@ -4138,13 +4143,21 @@ async function viewClass(classId, query) {
   /* 반에 들어오면 📢 공지가 먼저 보입니다 (2026-12-11 지영님 요청).
      ?tab=… 로 들어오면 그 탭을 그대로 엽니다. */
   const tab = query.get('tab') || 'notice';
+  /* 반 삭제·반 코드 변경은 대표 담당(또는 운영진)만. 공동 교사는 함께 관리하는 기능을 씁니다. */
+  const ownerOps = (cls.is_owner !== false) || isListAdmin();
 
   $('#view').innerHTML = `
     <div class="spread" style="margin-bottom:8px">
       <div style="min-width:0">
         <a href="#/teacher" class="small muted">← 내 반</a>
         <h1 style="margin-top:2px">${esc(cls.name)}</h1>
-        ${cls.is_goyeose ? '<span class="tag green" style="margin-top:2px">🌿 고여세 독서모임</span>' : ''}
+        ${(cls.is_goyeose || cls.is_owner === false) ? `<div class="row wrap" style="gap:6px;margin-top:2px">
+          ${cls.is_goyeose ? '<span class="tag green">🌿 고여세 독서모임</span>' : ''}
+          ${cls.is_owner === false ? '<span class="tag gold">👥 공동 교사</span>' : ''}
+        </div>` : ''}
+        ${cls.is_owner === false
+          ? `<p class="tiny muted" style="margin:4px 0 0">대표 담당 ${esc(cls.owner_name || '선생님')} 선생님${(cls.co_teacher_count || 0) > 1 ? ` · 공동 교사 ${esc((cls.co_teacher_names || []).join(', '))}` : ''}</p>`
+          : ((cls.co_teacher_count || 0) > 0 ? `<p class="tiny muted" style="margin:4px 0 0">👥 공동 교사 ${esc((cls.co_teacher_names || []).join(', '))}</p>` : '')}
         <p class="small muted class-meta" style="margin:4px 0 0">
           ${cls.schedule ? `🕒 ${esc(cls.schedule)}` : '🕒 수업 일정 미정'}
         </p>
@@ -4158,8 +4171,9 @@ async function viewClass(classId, query) {
       <div class="row wrap">
         ${alertToggleHTML()}
         <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
-        <button class="btn sm ghost" id="change-code">코드 바꾸기</button>
+        ${ownerOps ? '<button class="btn sm ghost" id="change-code">코드 바꾸기</button>' : ''}
         <button class="btn sm ghost" id="edit-class">반 정보 수정</button>
+        ${isListAdmin() ? '<button class="btn sm ghost" id="class-settings">⚙️ 반 설정</button>' : ''}
       </div>
     </div>
     <div class="chips" style="margin:16px 0">
@@ -4174,8 +4188,11 @@ async function viewClass(classId, query) {
     <div id="tab-body"></div>`;
 
   $('#copy-code').addEventListener('click', () => copyText(cls.join_code));
-  $('#change-code').addEventListener('click', () => openClassCode(cls));
+  const codeBtn = $('#change-code');
+  if (codeBtn) codeBtn.addEventListener('click', () => openClassCode(cls));
   $('#edit-class').addEventListener('click', () => openClassEdit(cls));
+  const settingsBtn = $('#class-settings');
+  if (settingsBtn) settingsBtn.addEventListener('click', () => openClassSettings(cls, () => { store.classes = null; render(); }));
   const visBtn = $('#edit-vis');
   if (visBtn) visBtn.addEventListener('click', () => openStudentVisibility(cls));
   paintApprovalUI();
@@ -4288,6 +4305,8 @@ async function openClassEdit(cls) {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), 'ko');
   });
   const picked = new Set(Array.isArray(cls.visible_stages) ? cls.visible_stages : []);
+  /* 반 삭제는 대표 담당·운영진만 (공동 교사는 함께 관리하는 기능만) */
+  const ownerOps = (cls.is_owner !== false) || isListAdmin();
   modal(`
     <h2 style="margin-bottom:4px">반 정보 수정</h2>
     <p class="small muted">반 이름·수업 요일과 시간·그룹 설명을 고칠 수 있어요. 아이들 화면에도 바로 반영됩니다.</p>
@@ -4329,11 +4348,11 @@ async function openClassEdit(cls) {
       <button class="btn ghost" data-close>취소</button>
       <button class="btn primary" id="ce-save">저장</button>
     </div>
-    <div style="border-top:1px solid var(--line);margin:20px 0 0;padding-top:14px">
+    ${ownerOps ? `<div style="border-top:1px solid var(--line);margin:20px 0 0;padding-top:14px">
       <button type="button" class="btn wide" id="ce-delete"
         style="border-color:#E7C9C5;color:#B4574E;background:#FDF4F2">🗑 이 반 삭제하기</button>
       <p class="tiny muted" style="margin:6px 0 0;text-align:center">반 안의 학생·공지·수업일지·글이 함께 지워지고, 되돌릴 수 없어요.</p>
-    </div>`, {
+    </div>` : ''}`, {
     onMount(wrap, close) {
       fillGoyeoseSeasonSelect($('#ce-season', wrap), cls.goyeose_season || '');
       const stageSel = $('#ce-gstage', wrap);
@@ -4460,7 +4479,8 @@ async function openClassEdit(cls) {
       $('#ce-save', wrap).addEventListener('click', save);
       /* 🗑 이 반 삭제하기 (2026-12-17 지영님 요청) —
          한 번 더 확인을 받고 DB class_delete 로 반과 그 안의 학생·공지·수업일지·글을 함께 지웁니다. */
-      $('#ce-delete', wrap).addEventListener('click', () => {
+      const ceDel = $('#ce-delete', wrap);
+      if (ceDel) ceDel.addEventListener('click', () => {
         const nStudents = Number(cls.student_count || 0);
         const nWritings = Number(cls.writing_count || 0);
         modal(`
@@ -4497,6 +4517,71 @@ async function openClassEdit(cls) {
         });
       });
     }
+  });
+}
+
+function openClassSettings(cls, onClosed) {
+  /* 운영진(대표·운영자) 전용 — 반 설정: 승인된 선생님 목록에서 공동 교사를 체크로 추가·해제 (v137).
+     대표 담당(classes.teacher_id)과 운영진은 항상 반을 관리할 수 있어 체크박스가 잠겨 있습니다. */
+  modal(`
+    <div class="spread wrap" style="gap:8px">
+      <h2 style="margin:0">⚙️ 반 설정 — 👥 공동 교사</h2>
+      <button type="button" class="btn sm ghost" data-close>닫기</button>
+    </div>
+    <p class="small muted" style="margin:4px 0 4px"><b>${esc(cls.name)}</b> <span class="tiny muted">· 같은 반 코드로 함께 관리</span></p>
+    <p class="tiny muted" style="margin:0 0 10px">체크한 선생님은 이 반의 <b>공동 교사</b>가 되어 학생 승인·명단, 공지, 책 목록, 질문·글, 퀴즈, 문집, 수업일지를 대표 담당 선생님과 함께 관리할 수 있어요. 학생 화면에는 그대로 보입니다.</p>
+    <div id="cts-body"><div class="empty">불러오는 중…</div></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" class="btn" data-close>닫기</button>
+    </div>`, {
+    sheetClass: 'sheet-study',
+    onClose: () => { if (typeof onClosed === 'function') onClosed(); },
+    onMount(wrap) {
+      const body = $('#cts-body', wrap);
+      const load = async () => {
+        body.innerHTML = '<div class="empty">불러오는 중…</div>';
+        let res = null;
+        try { res = await rpc('class_teacher_list', targs({ p_class_id: cls.id })); }
+        catch (e) { body.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+        const list = (res && res.teachers) || [];
+        const approved = list.filter((x) => x.is_approved);
+        const coCount = list.filter((x) => x.is_co_teacher && x.is_approved).length;
+        const rowHTML = (x) => {
+          const locked = !!x.is_owner || !!x.is_admin || !x.is_approved;
+          const checked = !!x.is_owner || !!x.is_co_teacher;
+          let tag;
+          if (x.is_owner) tag = '<span class="tag navy">대표 담당 · 항상 관리</span>';
+          else if (x.is_admin) tag = `<span class="tag navy">${esc(adminRoleLabel(x))} · 항상 관리 가능</span>`;
+          else if (!x.is_approved) tag = '<span class="tag gold">승인 대기 · 승인 후 지정 가능</span>';
+          else tag = `<span class="tag ${x.is_co_teacher ? 'green' : ''}">${x.is_co_teacher ? '공동 교사' : '일반 교사'}</span>`;
+          return `<label class="study-member-row ${checked ? '' : 'off'}">
+            <input type="checkbox" data-ct-member="${esc(x.id)}" data-name="${esc(x.name)}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+            <span class="sm-name">${esc(x.name)}</span>
+            ${tag}
+            <span class="sm-tail">${(x.is_owner || x.is_admin || !x.is_approved) ? '' : `반 ${Number(x.class_count) || 0}개`}</span>
+          </label>`;
+        };
+        body.innerHTML = `
+          <p class="tiny muted" style="margin:0 0 8px">대표 담당 <b>${esc((res && res.owner_name) || '')}</b> 선생님 · 공동 교사 <b>${coCount}명</b> · 승인된 선생님 ${approved.length}명</p>
+          <div class="stack" style="gap:0">${list.map(rowHTML).join('')}</div>`;
+        $$('input[data-ct-member]', body).forEach((cb) => cb.addEventListener('change', async () => {
+          const want = cb.checked;
+          cb.disabled = true;
+          try {
+            await rpc('class_teacher_set', targs({
+              p_class_id: cls.id, p_teacher_id: cb.dataset.ctMember, p_co: want,
+            }));
+            toast(want ? `${cb.dataset.name} 선생님을 공동 교사로 추가했어요` : `${cb.dataset.name} 선생님을 공동 교사에서 뺐어요`);
+            await load();
+          } catch (e) {
+            cb.checked = !want;
+            cb.disabled = false;
+            toast(e.message, 'err');
+          }
+        }));
+      };
+      load();
+    },
   });
 }
 
@@ -6167,9 +6252,10 @@ async function classNotices(body, cls) {
 }
 
 /* ============================================================
-   📝 반별 교사 수업일지 (2026-12-15 지영님 요청)
-   담당 선생님만 쓰고 보는 메모장입니다. 학생 화면에는 탭 자체가 없고,
-   서버 teacher_journal_* 도 이 반의 담당 교사인지 확인합니다.
+   📝 반별 교사 수업일지 (2026-12-15 지영님 요청 · 2026-12-27 v137 공동 작성)
+   대표 담당과 공동 교사가 함께 쓰고 보는 메모장입니다. 학생 화면에는 탭 자체가 없고,
+   서버 teacher_journal_* 도 이 반의 대표·공동 교사·운영진인지 확인합니다(is_class_teacher).
+   누가 남긴 일지인지 보이도록 작성자 이름(author_name)을 함께 보여 줍니다.
    ============================================================ */
 const JOURNAL_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 /* 수업일지 날짜 — '2026.12.15 (화)' */
@@ -6214,7 +6300,7 @@ async function classJournals(body, cls) {
         <h3 id="jd-form-title">새 수업일지</h3>
         <span class="tiny muted" id="jd-editing"></span>
       </div>
-      <p class="small muted" style="margin:4px 0 12px">🔒 이 반 담당 선생님만 보는 기록이에요. 아이들 화면에는 보이지 않고, 백업 파일에도 함께 담깁니다.</p>
+      <p class="small muted" style="margin:4px 0 12px">🔒 이 반 담당 선생님(공동 교사 포함)만 보는 기록이에요. 함께 쓰고 고칠 수 있고, 아이들 화면에는 보이지 않으며 백업 파일에도 함께 담깁니다.</p>
       <div class="formline">
         <label class="field"><span>수업 날짜</span>
           <input type="date" id="jd-date" value="${todayISO()}"></label>
@@ -6289,7 +6375,7 @@ async function classJournals(body, cls) {
       ? `${journals.length}편`
       : `찾은 ${shown.length}편 / 전체 ${journals.length}편`;
     if (!journals.length) {
-      box.innerHTML = `<div class="card empty"><span class="ico">📝</span>아직 쓴 수업일지가 없어요.<br><span class="tiny">위에서 첫 수업일지를 적어 보세요. 이 기록은 나만 볼 수 있어요.</span></div>`;
+      box.innerHTML = `<div class="card empty"><span class="ico">📝</span>아직 쓴 수업일지가 없어요.<br><span class="tiny">위에서 첫 수업일지를 적어 보세요. 이 기록은 이 반 선생님(공동 교사 포함)만 볼 수 있어요.</span></div>`;
       return;
     }
     if (!shown.length) {
@@ -6301,6 +6387,7 @@ async function classJournals(body, cls) {
       return `<div class="wcard journal-card">
         <div class="who">
           <span class="journal-day">${esc(fmtJournalDay(j.lesson_date))}</span>
+          ${String(j.author_name || '').trim() ? `<span class="tag ${j.mine ? 'navy' : 'gold'}">✍️ ${esc(j.author_name)}${j.mine ? ' (나)' : ''}</span>` : ''}
           ${String(j.book_title || '').trim() ? `<span class="tag navy">📖 ${esc(j.book_title)}</span>` : ''}
           ${edited ? `<span class="tiny muted">· 고침 ${esc(fmtNoticeWhen(j.updated_at))}</span>` : ''}
           <span class="grow"></span>
@@ -6327,7 +6414,7 @@ async function classJournals(body, cls) {
       fTitle.value = j.title || '';
       fBody.value = j.content || '';
       $('#jd-form-title').textContent = '수업일지 수정';
-      $('#jd-editing').textContent = `${fmtJournalDay(j.lesson_date)}에 쓴 일지`;
+      $('#jd-editing').textContent = `${fmtJournalDay(j.lesson_date)}에 쓴 일지${String(j.author_name || '').trim() ? ` · ${j.author_name} 선생님` : ''}`;
       btnSave.textContent = '수정 저장';
       btnCancel.classList.remove('hide');
       $('.journal-form').scrollIntoView({ behavior: 'smooth', block: 'start' });

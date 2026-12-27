@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v102)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v104)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -88,9 +88,11 @@
          (app.js v135)
    v103 — 💬 연구모임 아이콘 📖 → 💬 (하단 탭바·상단 내비·선생님 홈 칩/버튼·연구모임 제목 헤더·불러오는 중/빈 화면)
          · 📖 문집 아이콘과 회차 카드의 책 아이콘은 그대로 (app.js v136)
+   v104 — 👥 공동 교사(class_teachers) + 📝 수업일지 공동 작성: 반 설정(운영진)에서 체크로 공동 교사 추가·해제 ·
+         반 카드/반 화면 '공동 교사' 배지 · 수업일지에 작성자 이름 표시 (app.js v137 · 서버 RPC is_class_teacher)
 */
 
-const CACHE = 'munhwa-bookclub-v103';
+const CACHE = 'munhwa-bookclub-v104';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
