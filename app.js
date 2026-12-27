@@ -4173,7 +4173,7 @@ async function viewClass(classId, query) {
         <span class="codechip">${esc(cls.join_code)}<button class="btn sm ghost" id="copy-code">복사</button></span>
         ${ownerOps ? '<button class="btn sm ghost" id="change-code">코드 바꾸기</button>' : ''}
         <button class="btn sm ghost" id="edit-class">반 정보 수정</button>
-        ${isListAdmin() ? '<button class="btn sm ghost" id="class-settings">⚙️ 반 설정</button>' : ''}
+        ${isListAdmin() ? '<button class="btn sm ghost" id="class-settings">👥 공동교사설정</button>' : ''}
       </div>
     </div>
     <div class="chips" style="margin:16px 0">
@@ -4521,11 +4521,11 @@ async function openClassEdit(cls) {
 }
 
 function openClassSettings(cls, onClosed) {
-  /* 운영진(대표·운영자) 전용 — 반 설정: 승인된 선생님 목록에서 공동 교사를 체크로 추가·해제 (v137).
+  /* 운영진(대표·운영자) 전용 — 공동교사설정: 승인된 선생님 목록에서 공동 교사를 체크로 추가·해제 (v137, 버튼·제목 문구 v138).
      대표 담당(classes.teacher_id)과 운영진은 항상 반을 관리할 수 있어 체크박스가 잠겨 있습니다. */
   modal(`
     <div class="spread wrap" style="gap:8px">
-      <h2 style="margin:0">⚙️ 반 설정 — 👥 공동 교사</h2>
+      <h2 style="margin:0">👥 공동교사설정</h2>
       <button type="button" class="btn sm ghost" data-close>닫기</button>
     </div>
     <p class="small muted" style="margin:4px 0 4px"><b>${esc(cls.name)}</b> <span class="tiny muted">· 같은 반 코드로 함께 관리</span></p>
