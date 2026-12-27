@@ -2003,6 +2003,7 @@ async function render() {
       if (parts[1] === 'catalog') return parts[2] ? viewBook(parts[2], query) : viewCatalog();
       if (parts[1] === 'quizzes') return viewQuizzes(query);
       if (parts[1] === 'quiz') return viewQuizRun(parts[2]);
+      if (parts[1] === 'all-classes') return viewAllClasses(query);
       if (parts[1] === 'class') return viewClass(parts[2], query);
       if (parts[1] === 'anthology') return viewAnthology(query);
       if (parts[1] === 'study') return viewStudy(query);
@@ -2205,6 +2206,7 @@ async function viewTeacherHome() {
       </div>
       <div class="row wrap">
         ${alertToggleHTML('big')}
+        ${isListAdmin() ? `<a class="btn gold sm" href="#/teacher/all-classes" id="btn-all-classes">🏫 전체 반</a>` : ''}
         ${isListAdmin() ? `<button class="btn ghost sm" id="btn-teacher-admin"><span data-approval-admin-label="👥 선생님 관리"></span></button>` : ''}
         <button class="btn ghost sm" id="btn-teacher-set">선생님 설정</button>
         <button class="btn primary" id="btn-new-class">+ 새 반 만들기</button>
@@ -2292,6 +2294,211 @@ async function viewTeacherHome() {
   if (adminBtn) adminBtn.addEventListener('click', openTeacherAdmin);
   paintApprovalUI();
   paintAlertToggles();
+}
+
+/* ============================================================
+   🏫 전체 반 (운영진 전용) — v139 · 2026-12-27
+   ------------------------------------------------------------
+   "고여세반 전체적으로 생성된 반을 확인 가능할까? 거기서 공동교사 설정도 하게."
+   · 운영진(is_admin)만 봅니다 — 서버 RPC admin_class_list 가 비운영진을 42501 로 막습니다.
+     ('내 반'은 지금처럼 class_list — 내가 대표·공동 교사인 반만 그대로 보입니다)
+   · 필터(전체 · 고여세 · 일반) + 검색(반 이름 · 선생님 · 반 코드)
+   · 반마다 👥 공동교사설정 → 기존 openClassSettings 모달을 그대로 쓰고,
+     닫으면 목록을 다시 받아 공동 교사 배지를 바로 맞춥니다.
+   ============================================================ */
+const AC_STAGE_KEYS = ['새싹', '나무', '열매', '우리고전', '한국사', '세계사'];
+function acStageName(c) {
+  if (!c) return '';
+  const st = String(c.goyeose_stage || '').trim();
+  return st || classStage(c) || '';
+}
+function acKindLabel(c) {
+  if (!c || !c.is_goyeose) return '일반';
+  const parts = ['🌿 고여세'];
+  const season = String(c.goyeose_season || '').trim();
+  if (season) parts.push(season);
+  const stage = acStageName(c);
+  if (stage) parts.push(stage);
+  return parts.join(' · ');
+}
+function sortAllClasses(list) {
+  const rank = (c) => {
+    const s = acStageName(c);
+    const i = AC_STAGE_KEYS.findIndex((k) => s.indexOf(k) === 0);
+    return i < 0 ? AC_STAGE_KEYS.length : i;
+  };
+  return (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+    const ga = !!a.is_goyeose, gb = !!b.is_goyeose;
+    if (ga !== gb) return ga ? -1 : 1;             /* 고여세 반 먼저 */
+    if (ga) {
+      const ra = rank(a), rb = rank(b);
+      if (ra !== rb) return ra - rb;               /* 새싹 → 나무 → 열매 → 우리고전 → 한국사 → 세계사 */
+      const c1 = acStageName(a).localeCompare(acStageName(b), 'ko');
+      if (c1 !== 0) return c1;                     /* 같은 단계끼리 가나다순 */
+      const c2 = String(a.owner_name || '').localeCompare(String(b.owner_name || ''), 'ko');
+      if (c2 !== 0) return c2;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+    }
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));  /* 일반 반은 최신 생성순 */
+  });
+}
+function acCardHTML(c) {
+  const coNames = (Array.isArray(c.co_teacher_names) ? c.co_teacher_names : []).filter(Boolean);
+  const coCount = Number(c.co_teacher_count) || coNames.length;
+  const pending = Number(c.pending_count) || 0;
+  const kind = c.is_goyeose
+    ? `<span class="tag green ac-kind">${esc(acKindLabel(c))}</span>`
+    : '<span class="tag navy ac-kind">일반</span>';
+  const co = coCount > 0
+    ? coNames.map((n) => `<span class="tag gold ac-co-name">👥 ${esc(n)}</span>`).join('')
+    : '<span class="ac-none">미지정</span>';
+  return `<article class="card tight ac-card" data-ac-id="${esc(c.id)}">
+    <div class="ac-top">
+      <h3 class="ac-name">${esc(c.name)}</h3>
+      ${kind}
+    </div>
+    ${(c.schedule || '').trim() ? `<p class="tiny muted ac-sched">🕒 ${esc(c.schedule)}</p>` : ''}
+    <div class="ac-row">
+      <span class="ac-lbl">대표 담당</span>
+      <span class="ac-val ac-owner">${esc(c.owner_name || '—')} 선생님</span>
+    </div>
+    <div class="ac-row">
+      <span class="ac-lbl">공동 교사</span>
+      <span class="ac-val ac-co">${co}</span>
+    </div>
+    <div class="ac-row">
+      <span class="ac-lbl">반 코드<br><small class="ac-lbl-sub">학생 입장용</small></span>
+      <span class="ac-val"><span class="codechip ac-code">${esc(c.join_code)}<button type="button" class="btn sm ghost" data-copy="${esc(c.join_code)}" title="반 코드 복사">복사</button></span></span>
+    </div>
+    <div class="stat ac-stat">
+      <div><b>${Number(c.student_count) || 0}</b>학생</div>
+      <div><b>${Number(c.writing_count) || 0}</b>질문·글</div>
+      <div><b>${Number(c.quiz_count) || 0}</b>퀴즈</div>
+    </div>
+    ${pending > 0 ? `<div><span class="tag rose">승인 대기 ${pending}명</span></div>` : ''}
+    <div class="ac-actions">
+      <button type="button" class="btn sm primary ac-co-btn" data-ac-settings="${esc(c.id)}">👥 공동교사설정</button>
+    </div>
+  </article>`;
+}
+
+async function viewAllClasses(query) {
+  renderTopbar('classes');
+  await syncTeacherFlags();
+  if (!store.teacher) return;
+  const view = $('#view');
+  if (!isListAdmin()) {
+    view.innerHTML = `<div class="card study-lock">
+      <div class="ico">🔒</div>
+      <h2 style="margin:6px 0">운영진 전용 화면입니다</h2>
+      <p class="small muted" style="margin:0 0 4px">전체 반 목록은 운영진(대표·운영자)만 볼 수 있어요.</p>
+      <a class="btn ghost sm" href="#/teacher" style="margin-top:12px">← 내 반으로</a>
+    </div>`;
+    return;
+  }
+  const q0 = query || new URLSearchParams('');
+  let filter = q0.get('f') === 'goyeose' ? 'goyeose' : (q0.get('f') === 'normal' ? 'normal' : 'all');
+  let search = '';
+  let rows = null;
+
+  view.innerHTML = '<div class="empty"><span class="ico">🏫</span>불러오는 중…</div>';
+
+  const drawList = () => {
+    const box = $('#ac-list', view);
+    if (!box) return;
+    const all = rows || [];
+    const q = search.trim().toLowerCase();
+    const shown = all.filter((c) => {
+      if (filter === 'goyeose' && !c.is_goyeose) return false;
+      if (filter === 'normal' && c.is_goyeose) return false;
+      if (!q) return true;
+      const hay = [c.name, c.owner_name, c.join_code, (c.co_teacher_names || []).join(' '),
+        c.goyeose_season, c.goyeose_stage].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (!shown.length) {
+      box.innerHTML = `<div class="card empty"><span class="ico">🔍</span>${q
+        ? `${esc(search.trim())} — 검색 결과가 없어요.`
+        : '해당하는 반이 없어요.'}</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="grid c2 ac-grid">${shown.map(acCardHTML).join('')}</div>`;
+    $$('[data-ac-settings]', box).forEach((b) => b.addEventListener('click', () => {
+      const cls = (rows || []).find((c) => c.id === b.dataset.acSettings);
+      if (!cls) return;
+      openClassSettings(cls, () => { load(); });
+    }));
+    $$('[data-copy]', box).forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
+  };
+
+  const paint = () => {
+    const all = rows || [];
+    const total = all.length;
+    const gCount = all.filter((c) => !!c.is_goyeose).length;
+    const nCount = total - gCount;
+    const coCount = all.filter((c) => (Number(c.co_teacher_count) || 0) > 0).length;
+    const sy = window.scrollY || 0;
+    view.innerHTML = `
+      <div class="spread wrap ac-head">
+        <div style="min-width:0">
+          <a href="#/teacher" class="small muted">← 내 반</a>
+          <div class="kicker muted small" style="display:block;margin-top:4px">운영진 전용 · 모든 선생님의 반</div>
+          <h1 style="margin-top:2px">🏫 전체 반</h1>
+        </div>
+        <div class="row wrap">
+          <button type="button" class="btn sm ghost" id="ac-refresh">🔄 새로고침</button>
+        </div>
+      </div>
+      <div class="card tight ac-sum" id="ac-summary">
+        <div class="ac-sum-row">
+          <span class="ac-sum-item">🏫 전체 반 <b>${total}</b></span>
+          <span class="ac-sum-item green">🌿 고여세 <b>${gCount}</b></span>
+          <span class="ac-sum-item">일반 <b>${nCount}</b></span>
+          <span class="ac-sum-item gold">👥 공동 교사 지정 <b>${coCount}</b>개 반</span>
+        </div>
+      </div>
+      <div class="ac-tools">
+        <div class="chips ac-filters" id="ac-filters">
+          <button type="button" class="chip ${filter === 'all' ? 'on' : ''}" data-ac-filter="all">전체 <b>${total}</b></button>
+          <button type="button" class="chip ${filter === 'goyeose' ? 'on' : ''}" data-ac-filter="goyeose">🌿 고여세 <b>${gCount}</b></button>
+          <button type="button" class="chip ${filter === 'normal' ? 'on' : ''}" data-ac-filter="normal">일반 <b>${nCount}</b></button>
+        </div>
+        <label class="searchbox ac-search">
+          <input type="text" id="ac-q" value="${esc(search)}" placeholder="반 이름 · 선생님 · 반 코드 검색" autocomplete="off" spellcheck="false" aria-label="반 이름 · 선생님 · 반 코드 검색">
+        </label>
+      </div>
+      <p class="tiny muted ac-hint">🌿 고여세 반은 단계 순서대로, 일반 반은 최신 생성순으로 보여요.</p>
+      <div id="ac-list"></div>`;
+
+    $$('#ac-filters [data-ac-filter]', view).forEach((b) => b.addEventListener('click', () => {
+      filter = b.dataset.acFilter;
+      $$('#ac-filters [data-ac-filter]', view).forEach((x) => x.classList.toggle('on', x.dataset.acFilter === filter));
+      drawList();
+    }));
+    const qInp = $('#ac-q', view);
+    if (qInp) qInp.addEventListener('input', () => { search = qInp.value; drawList(); });
+    const refresh = $('#ac-refresh', view);
+    if (refresh) refresh.addEventListener('click', async () => { busy(refresh, true); await load(); });
+    drawList();
+    if (sy) { try { window.scrollTo(0, sy); } catch (e) { /* 무시 */ } }
+  };
+
+  const load = async () => {
+    try {
+      const all = await rpc('admin_class_list', targs(), 30000);
+      rows = sortAllClasses(Array.isArray(all) ? all : []);
+    } catch (e) {
+      view.innerHTML = `<div class="card"><h3>전체 반을 불러오지 못했어요</h3>
+        <p class="muted small">${esc(e.message || e)}</p>
+        <div class="row wrap" style="margin-top:10px"><button class="btn primary" id="ac-retry" type="button">다시 시도</button>
+        <a class="btn ghost" href="#/teacher">← 내 반</a></div></div>`;
+      const rb = $('#ac-retry', view);
+      if (rb) rb.addEventListener('click', () => viewAllClasses(q0));
+      return;
+    }
+    paint();
+  };
+  await load();
 }
 
 /* ============================================================

@@ -1,4 +1,4 @@
-/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v105)
+/* 인문고전 북클럽 — 홈 화면에 추가(PWA)용 서비스 워커 (v106)
    v1·v2에서는 fetch 이벤트에서 화면 이동 요청을 캐시에 넣고 가로챘는데,
    삼성 인터넷 같은 모바일 브라우저에서 그 과정에 오류가 나면 화면이
    '불러오는 중…' 에서 멈출 수 있었습니다.
@@ -92,9 +92,12 @@
          반 카드/반 화면 '공동 교사' 배지 · 수업일지에 작성자 이름 표시 (app.js v137 · 서버 RPC is_class_teacher)
    v105 — 문구 변경: 반 화면 버튼 '⚙️ 반 설정' → '👥 공동교사설정', 모달 제목 '⚙️ 반 설정 — 👥 공동 교사' → '👥 공동교사설정'
          (기능·DB 변경 없음, app.js v138)
+   v106 — 🏫 운영진 전용 '전체 반' 화면(#/teacher/all-classes): 선생님 홈 '🏫 전체 반' 버튼 → 모든 선생님의 반을
+         필터(전체 · 고여세 · 일반) · 검색(반 이름 · 선생님 · 반 코드)으로 보고, 반마다 '👥 공동교사설정'을 바로 연다
+         · 새 읽기 전용 RPC admin_class_list(운영진만 · 비운영진 42501) · class_list('내 반')는 그대로 (app.js v139 · styles.css v87)
 */
 
-const CACHE = 'munhwa-bookclub-v105';
+const CACHE = 'munhwa-bookclub-v106';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

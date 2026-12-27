@@ -1920,3 +1920,42 @@ a.study-round:active{border-color:var(--gold)}
   a.study-round{padding:13px 13px}
   .study-entry .btn.sm{padding:7px 10px}
 }
+
+/* ============================================================
+   v139 (2026-12-27) — 🏫 운영진 전용 '전체 반' + 👥 공동교사설정
+   필터 칩 · 검색 · 반 카드(대표 담당 · 공동 교사 · 반 코드 · 학생/글 수)
+   평면 디자인 · 390px 휴대폰에서 줄바꿈·잘림 없이
+   ============================================================ */
+.ac-head{margin-bottom:12px}
+.ac-sum{margin-bottom:12px}
+.ac-sum-row{display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center}
+.ac-sum-item{font-size:13px; color:var(--navy-2); background:var(--ivory-2); border-radius:999px; padding:4px 11px; white-space:nowrap; line-height:1.45}
+.ac-sum-item b{font-family:'Jua',sans-serif; font-size:15px; font-weight:400; color:var(--navy); margin:0 1px}
+.ac-sum-item.green{background:#E4EFE6; color:var(--green)}
+.ac-sum-item.gold{background:#F6E9CE; color:#8A6520}
+.ac-tools{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin:0 0 8px}
+.ac-filters{flex:none}
+.ac-search{flex:1 1 220px; min-width:180px}
+.ac-hint{margin:0 0 12px}
+.ac-card{display:flex; flex-direction:column; gap:8px; min-width:0}
+.ac-top{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 8px}
+.ac-name{margin:0; font-family:'Jua',sans-serif; font-size:19px; font-weight:400; color:var(--navy); line-height:1.3; overflow-wrap:anywhere}
+.ac-kind{flex:none; max-width:100%; white-space:normal; line-height:1.45}
+.ac-sched{margin:-2px 0 0}
+.ac-row{display:flex; align-items:flex-start; gap:8px; flex-wrap:wrap; font-size:14px}
+.ac-lbl{flex:none; width:60px; font-size:12.5px; color:var(--muted); line-height:1.45}
+.ac-lbl-sub{font-size:11px; color:var(--muted)}
+.ac-val{flex:1 1 160px; min-width:0; color:var(--navy); overflow-wrap:anywhere}
+.ac-owner{font-family:'Jua',sans-serif; font-size:16px}
+.ac-co{display:flex; flex-wrap:wrap; gap:5px; align-items:center}
+.ac-co-name{white-space:normal; line-height:1.45; max-width:100%}
+.ac-none{color:var(--muted)}
+.ac-code{font-size:18px; padding:4px 10px 4px 14px}
+.ac-stat{gap:16px}
+.ac-actions{display:flex; justify-content:flex-end; margin-top:2px}
+.ac-co-btn{min-height:38px}
+@media (max-width:430px){
+  .ac-lbl{width:54px}
+  .ac-val{flex:1 1 140px}
+  .ac-name{font-size:18px}
+}
