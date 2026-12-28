@@ -4094,7 +4094,7 @@ function goyRoundNoticeBody(stage, r) {
     `🗓 모임: ${goy9DayLabel(r.date)}`,
   ];
   if (r.title) {
-    lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 질문을 세 개 올려 주세요.');
+    lines.push(`📚 함께 읽는 책: 《${r.title}》`, '', '· 모임 전까지 책을 읽고 와 주세요.');
   } else {
     lines.push('✍️ 이번 회차는 글쓰기입니다. 함께 읽은 책으로 글을 씁니다.');
   }
