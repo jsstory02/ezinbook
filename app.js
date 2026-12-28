@@ -2757,6 +2757,22 @@ function studyEntriesHTML(entries, mode) {
     </section>`).join('');
 }
 
+/* ---------- 🔒 연구모임 질문 열람 잠금 (v141 · 2026-12-28) ----------
+   본인이 이 회차에 질문을 남기기 전에는 서버(study_overview)가 다른 선생님 질문을
+   내려 보내지 않습니다(entries_locked: true · entries: [] · 운영진은 예외).
+   그때는 정렬 칩과 질문 목록 대신 평면 잠금 안내 카드를 보여 주고, 아래 ✍️ 질문 남기기
+   폼은 그대로 둡니다. 질문을 저장하면 studyReload() 가 서버에서 다시 받아 즉시 열립니다. */
+function studyLockCardHTML(qCount) {
+  const n = Math.max(0, Number(qCount) || 0);
+  const body = n > 0
+    ? `다른 선생님 질문 ${n}건이 올라와 있어요. 먼저 내 질문을 남기시면 모든 질문을 확인하실 수 있어요.`
+    : '아직 올라온 질문이 없어요. 첫 질문을 남겨 보세요.';
+  return `<div class="card study-qlock" id="st-lock">
+    <h3 class="study-qlock-t">🔒 내 질문을 남기면 열려요</h3>
+    <p class="study-qlock-body">${esc(body)}</p>
+  </div>`;
+}
+
 function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const gid = g.id;
   if (!r) {
@@ -2765,6 +2781,11 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     return;
   }
   const entries = (d.entries || []).filter((e) => e.kind === '질문');
+  /* 서버가 entries_locked: true 를 주면 잠금 화면 (운영진은 서버가 항상 false 로 줌) */
+  const locked = (d.entries_locked === true) && !isAdmin;
+  /* 잠겨 있어도 rounds[].q_count 숫자는 서버가 그대로 주므로 안내에 건수를 보여 줌 */
+  const qTotal = Math.max(0, Number(r.q_count) || 0);
+  const qShown = locked ? qTotal : entries.length;
   let sortMode = studySortFromHash();
   view.innerHTML = `
     <div class="study-detail-bar">
@@ -2784,14 +2805,14 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <div class="small muted">📅 ${r.date ? esc(fmtEventDate(r.date, true)) : '날짜 미정'}${(r.time_text || '').trim() ? ` · 🕗 ${esc(r.time_text)}` : ''}</div>
       ${(r.leader_note || '').trim() ? `<div class="tiny muted" style="margin-top:6px">🧩 ${esc(r.leader_note)}</div>` : ''}
     </div>
-    <h2 style="margin:18px 0 8px;font-size:20px">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${entries.length}건</span></h2>
-    ${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
+    <h2 style="margin:18px 0 8px;font-size:20px">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${qShown}건</span></h2>
+    ${locked ? studyLockCardHTML(qTotal) : `${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
       <div class="chips study-sortchips" id="st-sort" role="group" aria-label="질문 보기 차례">
         ${STUDY_SORTS.map((s) => `<button type="button" class="chip${s.key === sortMode ? ' on' : ''}" data-stsort="${s.key}" aria-pressed="${s.key === sortMode}">${s.label}</button>`).join('')}
       </div>
       <span class="tiny muted study-sorthint" id="st-sorthint">${esc(studySortHint(sortMode))}</span>
     </div>` : ''}
-    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>
+    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>`}
     <form class="card study-form" id="st-form">
       <div class="spread wrap" style="gap:6px">
         <b id="st-form-title" style="font-family:'Jua',sans-serif;font-weight:400;font-size:19px;color:var(--navy)">✍️ 질문 남기기</b>
@@ -2832,6 +2853,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const entriesBox = $('#st-entries', view);
   const sortHint = $('#st-sorthint', view);
   const bindEntryActions = () => {
+    if (!entriesBox) return;
     $$('[data-st-edit]', entriesBox).forEach((b) => b.addEventListener('click', () => {
       const e = entries.find((x) => String(x.id) === String(b.dataset.stEdit));
       if (!e) return;
@@ -2857,6 +2879,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     }));
   };
   const drawEntries = () => {
+    if (!entriesBox) return;
     entriesBox.innerHTML = studyEntriesHTML(entries, sortMode);
     if (sortHint) sortHint.textContent = studySortHint(sortMode);
     $$('[data-stsort]', view).forEach((b) => {
@@ -2867,6 +2890,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     bindEntryActions();
   };
   $$('[data-stsort]', view).forEach((b) => b.addEventListener('click', () => {
+    if (!entriesBox) return;
     sortMode = studySortNormalize(b.dataset.stsort);
     syncStudySortHash(sortMode);
     drawEntries();
@@ -2896,7 +2920,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const delRoundBtn = $('#st-round-del', view);
   if (delRoundBtn) delRoundBtn.addEventListener('click', async () => {
     const ok = await modalConfirm('회차를 지울까요?',
-      `${r.round_no}회차에 남긴 질문 ${entries.length}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
+      `${r.round_no}회차에 남긴 질문 ${qShown}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
     if (!ok) return;
     try {
       await rpc('study_round_delete', targs({ p_round_id: r.id }));

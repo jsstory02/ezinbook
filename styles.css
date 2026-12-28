@@ -1986,3 +1986,19 @@ a.study-round:active{border-color:var(--gold)}
 @media (max-width:360px){
   .study-sortchips .chip{font-size:12.5px; padding:6px 2px}
 }
+
+/* ============================================================
+   v141 (2026-12-28) — 🔒 연구모임 질문 열람 잠금 (운영진은 예외)
+   내 질문을 남기기 전에는 다른 선생님 질문 대신 평면 잠금 안내 카드
+   (그라데이션·그림자 없음 · 아이보리/네이비/골드 팔레트 그대로)
+   ============================================================ */
+.study-qlock{
+  margin:0 0 12px; padding:24px 18px; text-align:center;
+  background:var(--paper); border:1px solid var(--line);
+  border-radius:var(--r-md); box-shadow:none;
+}
+.study-qlock-t{
+  margin:0 0 8px; font-family:'Jua',sans-serif; font-size:19px; font-weight:400;
+  color:var(--navy); line-height:1.35;
+}
+.study-qlock-body{margin:0; font-size:14.5px; color:var(--muted); line-height:1.65; word-break:keep-all}

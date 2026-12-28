@@ -89,6 +89,13 @@
 - **기존 권한 경계 유지**: 그 반의 대표·공동 교사도 아니고 운영진도 아닌 다른 교사는 여전히 접근할 수 없습니다(서버 RPC 가 42501/P0001로 거부). `class_teachers` 는 RLS 켜짐 + anon/authenticated 직접 권한 없음 → 모든 접근은 SECURITY DEFINER RPC 로만.
 - **서버 RPC**(`migration-2026-12-27-class-co-teachers.sql`): 새 `class_teachers` 테이블, 권한 도우미 `is_class_teacher(p_class_id, p_teacher_id)`(대표·공동 교사·운영진) / `is_class_owner_or_admin(p_class_id, p_teacher_id)`(대표·운영진), 운영진 전용 `class_teacher_list` · `class_teacher_set`, 그리고 `class_list`·`teacher_journal_*` 등 기존 반 관리 RPC 49개를 같은 권한 도우미로 확장했습니다.
 
+### 🔒 연구모임 질문 열람 잠금 — 내 질문 전에는 다른 선생님 질문이 안 보여요 (2026-12-28 추가 · app.js v141 · styles.css v89 · sw v108)
+- 연구모임 회차 상세(`#/teacher/study?g=…&round=…`)에서 **일반 참여 교사가 그 회차에 아직 자기 질문을 남기지 않았으면**, 서버(`study_overview`)가 다른 선생님 질문을 **아예 내려 보내지 않습니다**(`entries_locked: true` · `my_q_count: 0` · `entries: []`).
+- 그때는 정렬 칩(`↓ 최신순` · `📖 쪽수별` · `가 이름별`)과 질문 카드 대신 평면 잠금 안내 카드가 보입니다 — 제목 `🔒 내 질문을 남기면 열려요`, 본문은 `다른 선생님 질문 N건이 올라와 있어요. 먼저 내 질문을 남기시면 모든 질문을 확인하실 수 있어요.`(질문이 0건이면 `아직 올라온 질문이 없어요. 첫 질문을 남겨 보세요.`). 건수 `N`은 `rounds[].q_count` 숫자만 사용합니다.
+- 아래 **`✍️ 질문 남기기` 폼은 그대로** 있고, 질문을 저장하면 서버에서 다시 불러와 즉시 잠금이 풀리며 전체 질문과 정렬 칩이 열립니다. **본인이 마지막 질문을 삭제해 0건이 되면 바로 다시 잠깁니다.**
+- **운영진(`teachers.is_admin = true`)은 예외** — 질문이 0건이어도 해당 회차 질문 전체를 보고 정렬 칩도 그대로 씁니다(응답의 `entries_locked: false` · `my_q_count`는 본인 질문 수).
+- 서버 SQL(`migration-2026-12-28-study-lock.sql`): `study_overview` RPC만 멱등하게 `CREATE OR REPLACE`. `t_check` · `is_approved` · `study_group_members` 검사는 그대로이고 다른 테이블·RPC·데이터는 건드리지 않습니다.
+
 ### 💬 연구모임 질문 보기 차례 — 최신순 · 쪽수별 · 이름별 (2026-12-28 추가 · app.js v140 · styles.css v88 · sw v107)
 - 연구모임 회차 상세(`#/teacher/study?g=…&round=…`)의 **❓ 질문 N건** 아래에 보기 버튼 3개가 한 줄로 옵니다(질문이 2건 이상일 때): **`↓ 최신순`** · **`📖 쪽수별`** · **`가 이름별`**. 기본은 `↓ 최신순`(새로 남긴 질문부터)이고 버튼 아래 한 줄 안내가 지금 차례를 설명합니다.
 - **`📖 쪽수별`**: 쪽수에서 **첫 숫자**만 뽑아 숫자 오름차순(`12`, `105`, `12-15`, `12~15쪽`, `p.12` 모두 숫자로 비교 — `100`이 `12`보다 뒤). **쪽수가 비어 있는 질문은 맨 뒤**, 같은 쪽수끼리는 쓴 시각(작성순)입니다.
