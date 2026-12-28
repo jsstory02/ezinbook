@@ -2659,6 +2659,104 @@ function studyEntryHTML(e) {
   </div>`;
 }
 
+/* ---------- 연구모임 질문 보기 차례 (v140 · 2026-12-28) ----------
+   ↓ 최신순(기본) · 📖 쪽수별(숫자 오름차순 · '12-15'는 12 기준 · 쪽수 없음은 맨 뒤)
+   · 가 이름별(작성자 가나다순 · 같은 선생님 질문끼리 묶고 그 안은 쪽수순 · 이름 없음은 맨 뒤) */
+const STUDY_SORTS = [
+  { key: 'recent', label: '↓ 최신순' },
+  { key: 'page', label: '📖 쪽수별' },
+  { key: 'name', label: '가 이름별' },
+];
+function studySortNormalize(v) {
+  return (v === 'page' || v === 'name') ? v : 'recent';
+}
+function studySortFromHash() {
+  try {
+    const raw = location.hash.split('?')[1] || '';
+    return studySortNormalize(new URLSearchParams(raw).get('sort'));
+  } catch (e) { return 'recent'; }
+}
+/* 고른 차례를 주소의 sort= 에 남겨, 질문을 고치거나 지워 새로 그려도 그 차례가 유지되게 합니다. */
+function syncStudySortHash(mode) {
+  try {
+    const u = new URL(location.href);
+    const hp = u.hash.split('?');
+    const p = new URLSearchParams(hp[1] || '');
+    if (mode === 'recent') p.delete('sort'); else p.set('sort', mode);
+    const s = p.toString();
+    u.hash = `${hp[0]}${s ? `?${s}` : ''}`;
+    history.replaceState(null, '', u.toString());
+  } catch (e) { /* 주소를 못 바꿔도 화면은 그대로 */ }
+}
+function studySortHint(mode) {
+  if (mode === 'page') return '쪽수가 작은 질문부터 · 쪽수 없는 질문은 맨 뒤';
+  if (mode === 'name') return '이름 가나다순 · 같은 선생님 질문을 모아서 (그 안은 쪽수순)';
+  return '새로 남긴 질문부터';
+}
+/* '12', '12-15', '12~15쪽', 'p.12' 어디서든 첫 숫자 하나만 — 쪽수 순서에 씁니다. */
+function studyPageNo(e) {
+  const m = String((e && e.page) || '').match(/(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+function studyAuthorName(e) {
+  return String((e && e.author_name) || '').trim();
+}
+function studyEntryCmpPage(a, b) {
+  const pa = studyPageNo(a), pb = studyPageNo(b);
+  if (pa === pb) return 0;
+  if (pa === null) return 1;
+  if (pb === null) return -1;
+  return pa - pb;
+}
+function studyEntryCmpOldest(a, b) {
+  return String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    || String(a.id || '').localeCompare(String(b.id || ''));
+}
+function studySortEntries(list, mode) {
+  const arr = (list || []).slice();
+  if (mode === 'page') {
+    /* 쪽수 오름차순 → 같은 쪽수면 쓴 시각(작성순) */
+    arr.sort((a, b) => studyEntryCmpPage(a, b) || studyEntryCmpOldest(a, b));
+  } else if (mode === 'name') {
+    /* 이름 가나다순(이름 없음은 맨 뒤) → 같은 이름 안은 쪽수순 → 쓴 시각 */
+    arr.sort((a, b) => {
+      const na = studyAuthorName(a), nb = studyAuthorName(b);
+      if (!na !== !nb) return na ? -1 : 1;
+      const c = na.localeCompare(nb, 'ko');
+      if (c) return c;
+      return studyEntryCmpPage(a, b) || studyEntryCmpOldest(a, b);
+    });
+  } else {
+    /* 최신순 — 새로 남긴 질문부터 */
+    arr.sort((a, b) => -studyEntryCmpOldest(a, b));
+  }
+  return arr;
+}
+function studyEntriesHTML(entries, mode) {
+  const list = entries || [];
+  if (!list.length) {
+    return '<div class="card empty study-empty">아직 남긴 질문이 없어요.<br><span class="small">아래에서 첫 질문을 남겨 보세요.</span></div>';
+  }
+  const sorted = studySortEntries(list, mode);
+  if (mode !== 'name') return sorted.map(studyEntryHTML).join('');
+  const groups = [];
+  sorted.forEach((e) => {
+    const key = studyAuthorName(e);
+    let gr = groups[groups.length - 1];
+    if (!gr || gr.key !== key) { gr = { key, name: key || '선생님', items: [] }; groups.push(gr); }
+    gr.items.push(e);
+  });
+  return groups.map((gr) => `
+    <section class="study-namegroup">
+      <div class="study-namehead">
+        <span class="avatar">${esc(gr.name.slice(0, 1))}</span>
+        <b class="study-name-t">${esc(gr.name)}</b>
+        <span class="tiny muted">질문 ${gr.items.length}건</span>
+      </div>
+      <div class="study-nameitems">${gr.items.map(studyEntryHTML).join('')}</div>
+    </section>`).join('');
+}
+
 function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const gid = g.id;
   if (!r) {
@@ -2667,6 +2765,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     return;
   }
   const entries = (d.entries || []).filter((e) => e.kind === '질문');
+  let sortMode = studySortFromHash();
   view.innerHTML = `
     <div class="study-detail-bar">
       <a class="btn sm ghost" href="${studyHash(gid)}">← 회차 목록</a>
@@ -2686,10 +2785,13 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       ${(r.leader_note || '').trim() ? `<div class="tiny muted" style="margin-top:6px">🧩 ${esc(r.leader_note)}</div>` : ''}
     </div>
     <h2 style="margin:18px 0 8px;font-size:20px">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${entries.length}건</span></h2>
-    <div class="study-entries" id="st-entries">
-      ${entries.length ? entries.map(studyEntryHTML).join('')
-        : `<div class="card empty study-empty">아직 남긴 질문이 없어요.<br><span class="small">아래에서 첫 질문을 남겨 보세요.</span></div>`}
-    </div>
+    ${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
+      <div class="chips study-sortchips" id="st-sort" role="group" aria-label="질문 보기 차례">
+        ${STUDY_SORTS.map((s) => `<button type="button" class="chip${s.key === sortMode ? ' on' : ''}" data-stsort="${s.key}" aria-pressed="${s.key === sortMode}">${s.label}</button>`).join('')}
+      </div>
+      <span class="tiny muted study-sorthint" id="st-sorthint">${esc(studySortHint(sortMode))}</span>
+    </div>` : ''}
+    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>
     <form class="card study-form" id="st-form">
       <div class="spread wrap" style="gap:6px">
         <b id="st-form-title" style="font-family:'Jua',sans-serif;font-weight:400;font-size:19px;color:var(--navy)">✍️ 질문 남기기</b>
@@ -2726,29 +2828,50 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     cancelBtn.classList.add('hide');
   };
 
-  $$('[data-st-edit]', view).forEach((b) => b.addEventListener('click', () => {
-    const e = entries.find((x) => String(x.id) === String(b.dataset.stEdit));
-    if (!e) return;
-    editingId = e.id;
-    pageEl.value = e.page || '';
-    ta.value = e.content || '';
-    titleEl.textContent = '✏️ 질문 수정';
-    saveBtn.textContent = '수정 저장';
-    cancelBtn.classList.remove('hide');
-    try { $('#st-form', view).scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (err) {}
-    try { ta.focus(); } catch (err) {}
+  /* 질문 목록 — 차례(최신순·쪽수별·이름별)를 바꾸면 이 칸만 다시 그리고 수정·삭제 버튼도 다시 붙입니다. */
+  const entriesBox = $('#st-entries', view);
+  const sortHint = $('#st-sorthint', view);
+  const bindEntryActions = () => {
+    $$('[data-st-edit]', entriesBox).forEach((b) => b.addEventListener('click', () => {
+      const e = entries.find((x) => String(x.id) === String(b.dataset.stEdit));
+      if (!e) return;
+      editingId = e.id;
+      pageEl.value = e.page || '';
+      ta.value = e.content || '';
+      titleEl.textContent = '✏️ 질문 수정';
+      saveBtn.textContent = '수정 저장';
+      cancelBtn.classList.remove('hide');
+      try { $('#st-form', view).scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (err) {}
+      try { ta.focus(); } catch (err) {}
+    }));
+    $$('[data-st-del]', entriesBox).forEach((b) => b.addEventListener('click', async () => {
+      const e = entries.find((x) => String(x.id) === String(b.dataset.stDel));
+      if (!e) return;
+      const ok = await modalConfirm('질문을 지울까요?', `${e.author_name || '선생님'} 선생님이 남긴 질문을 지워요. 되돌릴 수 없어요.`, '지우기', true);
+      if (!ok) return;
+      try {
+        await rpc('study_entry_delete', targs({ p_entry_id: e.id }));
+        toast('질문을 지웠어요');
+        studyReload();
+      } catch (err) { toast(err.message, 'err'); }
+    }));
+  };
+  const drawEntries = () => {
+    entriesBox.innerHTML = studyEntriesHTML(entries, sortMode);
+    if (sortHint) sortHint.textContent = studySortHint(sortMode);
+    $$('[data-stsort]', view).forEach((b) => {
+      const on = b.dataset.stsort === sortMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    bindEntryActions();
+  };
+  $$('[data-stsort]', view).forEach((b) => b.addEventListener('click', () => {
+    sortMode = studySortNormalize(b.dataset.stsort);
+    syncStudySortHash(sortMode);
+    drawEntries();
   }));
-  $$('[data-st-del]', view).forEach((b) => b.addEventListener('click', async () => {
-    const e = entries.find((x) => String(x.id) === String(b.dataset.stDel));
-    if (!e) return;
-    const ok = await modalConfirm('질문을 지울까요?', `${e.author_name || '선생님'} 선생님이 남긴 질문을 지워요. 되돌릴 수 없어요.`, '지우기', true);
-    if (!ok) return;
-    try {
-      await rpc('study_entry_delete', targs({ p_entry_id: e.id }));
-      toast('질문을 지웠어요');
-      studyReload();
-    } catch (err) { toast(err.message, 'err'); }
-  }));
+  bindEntryActions();
   cancelBtn.addEventListener('click', resetForm);
 
   $('#st-form', view).addEventListener('submit', async (ev) => {
