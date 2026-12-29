@@ -2735,7 +2735,7 @@ function studySortEntries(list, mode) {
 function studyEntriesHTML(entries, mode) {
   const list = entries || [];
   if (!list.length) {
-    return '<div class="card empty study-empty">아직 남긴 질문이 없어요.<br><span class="small">아래에서 첫 질문을 남겨 보세요.</span></div>';
+    return '<div class="card empty study-empty">아직 남긴 질문이 없어요.<br><span class="small">위의 ✍️ 질문 남기기 칸에서 첫 질문을 남겨 보세요.</span></div>';
   }
   const sorted = studySortEntries(list, mode);
   if (mode !== 'name') return sorted.map(studyEntryHTML).join('');
@@ -2760,8 +2760,9 @@ function studyEntriesHTML(entries, mode) {
 /* ---------- 🔒 연구모임 질문 열람 잠금 (v141 · 2026-12-28) ----------
    본인이 이 회차에 질문을 남기기 전에는 서버(study_overview)가 다른 선생님 질문을
    내려 보내지 않습니다(entries_locked: true · entries: [] · 운영진은 예외).
-   그때는 정렬 칩과 질문 목록 대신 평면 잠금 안내 카드를 보여 주고, 아래 ✍️ 질문 남기기
-   폼은 그대로 둡니다. 질문을 저장하면 studyReload() 가 서버에서 다시 받아 즉시 열립니다. */
+   그때는 정렬 칩과 질문 목록 대신 평면 잠금 안내 카드를 보여 주고,
+   질문 목록 맨 위의 ✍️ 질문 남기기 폼은 그대로 둡니다 (v143).
+   질문을 저장하면 서버에서 다시 받아 목록을 그 자리에서 그리고 즉시 열립니다. */
 function studyLockCardHTML(qCount) {
   const n = Math.max(0, Number(qCount) || 0);
   const body = n > 0
@@ -2780,13 +2781,27 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <a class="btn sm ghost" style="margin-top:10px" href="${studyHash(gid)}">← 회차 목록</a></div>`;
     return;
   }
-  const entries = (d.entries || []).filter((e) => e.kind === '질문');
+  /* ---------- ✍️ 질문 남기기 위쪽 이동 + 이어서 쓰기 (v143 · 2026-12-29) ----------
+     질문 목록이 길어져도 작성 칸이 묻히지 않게 '질문 남기기' 버튼과 입력 폼을
+     '❓ 질문 N건' 바로 아래, 목록 맨 위에 둡니다.
+     · 폼을 펼친 상태에서 '올리고 계속 쓰기' → 저장 뒤 입력칸을 비우고 자동 포커스 (이어서 쭉쭉)
+     · '질문 남기기' → 저장하고 폼을 접어 목록으로
+     · 머리글의 '닫기' → 저장하지 않고 접기 (새 질문에 쓰던 내용은 그대로 남아 있음)
+     · 저장·삭제 뒤에는 studyReload() 대신 study_overview 를 다시 받아 목록·잠금·건수만
+       그 자리에서 다시 그립니다. (v141 잠금 해제·재잠금, v140 정렬 차례, 수정·삭제 그대로) */
+  let entries = (d.entries || []).filter((e) => e.kind === '질문');
   /* 서버가 entries_locked: true 를 주면 잠금 화면 (운영진은 서버가 항상 false 로 줌) */
-  const locked = (d.entries_locked === true) && !isAdmin;
-  /* 잠겨 있어도 rounds[].q_count 숫자는 서버가 그대로 주므로 안내에 건수를 보여 줌 */
-  const qTotal = Math.max(0, Number(r.q_count) || 0);
-  const qShown = locked ? qTotal : entries.length;
+  let locked = (d.entries_locked === true) && !isAdmin;
   let sortMode = studySortFromHash();
+  /* 잠긴 참여 교사는 첫 질문을 바로 남길 수 있게 폼을 펼쳐 둡니다. */
+  let formOpen = locked;
+  let editingId = null;
+  let saving = false;
+  let savedCount = 0;
+  let submitIntent = 'save';
+
+  const qCountNow = () => (locked ? Math.max(0, Number(r.q_count) || 0) : entries.length);
+
   view.innerHTML = `
     <div class="study-detail-bar">
       <a class="btn sm ghost" href="${studyHash(gid)}">← 회차 목록</a>
@@ -2805,18 +2820,17 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <div class="small muted">📅 ${r.date ? esc(fmtEventDate(r.date, true)) : '날짜 미정'}${(r.time_text || '').trim() ? ` · 🕗 ${esc(r.time_text)}` : ''}</div>
       ${(r.leader_note || '').trim() ? `<div class="tiny muted" style="margin-top:6px">🧩 ${esc(r.leader_note)}</div>` : ''}
     </div>
-    <h2 style="margin:18px 0 8px;font-size:20px">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif">${qShown}건</span></h2>
-    ${locked ? studyLockCardHTML(qTotal) : `${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
-      <div class="chips study-sortchips" id="st-sort" role="group" aria-label="질문 보기 차례">
-        ${STUDY_SORTS.map((s) => `<button type="button" class="chip${s.key === sortMode ? ' on' : ''}" data-stsort="${s.key}" aria-pressed="${s.key === sortMode}">${s.label}</button>`).join('')}
-      </div>
-      <span class="tiny muted study-sorthint" id="st-sorthint">${esc(studySortHint(sortMode))}</span>
-    </div>` : ''}
-    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>`}
-    <form class="card study-form" id="st-form">
+    <div class="study-qheadrow">
+      <h2 class="study-qhead">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif" id="st-qcount">${qCountNow()}건</span></h2>
+      <button type="button" class="btn primary study-openbtn${formOpen ? ' hide' : ''}" id="st-open-form">✍️ 질문 남기기</button>
+    </div>
+    <form class="card study-form${formOpen ? '' : ' hide'}" id="st-form" novalidate>
       <div class="spread wrap" style="gap:6px">
         <b id="st-form-title" style="font-family:'Jua',sans-serif;font-weight:400;font-size:19px;color:var(--navy)">✍️ 질문 남기기</b>
-        <span class="tiny muted">${esc(d.teacher_name || '')} 선생님 이름으로 저장돼요</span>
+        <div class="row" style="gap:6px;align-items:center">
+          <span class="tiny muted" id="st-form-who">${esc(d.teacher_name || '')} 선생님 이름으로 저장돼요</span>
+          <button type="button" class="btn sm ghost" id="st-close-form">닫기</button>
+        </div>
       </div>
       <label class="field" style="margin-top:10px;margin-bottom:10px"><span>쪽수 <span class="tiny">(선택)</span></span>
         <input id="st-page" type="text" inputmode="numeric" placeholder="예: 48 / 10~20쪽">
@@ -2828,89 +2842,182 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <div class="study-form-actions">
         <button type="button" class="btn sm ghost hide" id="st-cancel-edit">수정 취소</button>
         <span class="grow"></span>
-        <button type="submit" class="btn primary" id="st-save">질문 남기기</button>
+        <div class="row" style="gap:8px">
+          <button type="submit" class="btn" id="st-save">질문 남기기</button>
+          <button type="submit" class="btn primary hide" id="st-save-next">올리고 계속 쓰기</button>
+        </div>
       </div>
-    </form>`;
+      <p class="tiny muted study-form-tip" id="st-form-tip">‘올리고 계속 쓰기’로 남기면 입력칸이 그대로 열려 있어 다음 질문을 이어서 쓸 수 있어요 · ‘질문 남기기’는 저장하고 폼을 접어요.</p>
+    </form>
+    <div id="st-listzone"></div>`;
 
-  let editingId = null;
+  const formEl = $('#st-form', view);
+  const openBtn = $('#st-open-form', view);
   const ta = $('#st-content', view);
   const pageEl = $('#st-page', view);
   const titleEl = $('#st-form-title', view);
   const saveBtn = $('#st-save', view);
+  const saveNextBtn = $('#st-save-next', view);
   const cancelBtn = $('#st-cancel-edit', view);
+  const closeBtn = $('#st-close-form', view);
+  const tipEl = $('#st-form-tip', view);
+  const listZone = $('#st-listzone', view);
   growTextarea(ta, 360);
+
+  const syncFormMode = () => {
+    const editing = editingId !== null;
+    titleEl.textContent = editing ? '✏️ 질문 수정' : '✍️ 질문 남기기';
+    saveBtn.textContent = editing ? '수정 저장' : '질문 남기기';
+    cancelBtn.classList.toggle('hide', !editing);
+    saveNextBtn.classList.toggle('hide', editing);
+    if (tipEl) tipEl.classList.toggle('hide', editing);
+  };
+
+  const setFormOpen = (open, focus) => {
+    formOpen = !!open;
+    formEl.classList.toggle('hide', !formOpen);
+    if (openBtn) openBtn.classList.toggle('hide', formOpen);
+    if (formOpen && focus) {
+      try { (focus === 'page' ? pageEl : ta).focus(); } catch (e) {}
+    }
+  };
 
   const resetForm = () => {
     editingId = null;
+    submitIntent = 'save';
     pageEl.value = '';
     ta.value = '';
-    titleEl.textContent = '✍️ 질문 남기기';
-    saveBtn.textContent = '질문 남기기';
-    cancelBtn.classList.add('hide');
+    if (ta._grow) ta._grow();
+    syncFormMode();
   };
 
-  /* 질문 목록 — 차례(최신순·쪽수별·이름별)를 바꾸면 이 칸만 다시 그리고 수정·삭제 버튼도 다시 붙입니다. */
-  const entriesBox = $('#st-entries', view);
-  const sortHint = $('#st-sorthint', view);
+  /* 목록 맨 위로 부드럽게 (상단바 높이만큼 띄움) */
+  const scrollToTop = () => {
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { try { window.scrollTo(0, 0); } catch (e2) {} }
+  };
+
+  const openForEdit = (e) => {
+    editingId = e.id;
+    pageEl.value = e.page || '';
+    ta.value = e.content || '';
+    syncFormMode();
+    setFormOpen(true);
+    if (ta._grow) ta._grow();
+    try {
+      const y = window.scrollY + formEl.getBoundingClientRect().top - 76;
+      window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    } catch (err) {}
+    try { ta.focus(); const n = ta.value.length; ta.setSelectionRange(n, n); } catch (err) {}
+  };
+
+  /* 저장·삭제 뒤 서버에서 다시 받아 — 목록·잠금·건수를 그 자리에서 맞춥니다. */
+  const loadFresh = async () => {
+    try {
+      const fresh = await rpc('study_overview', targs({ p_group_id: gid, p_round_id: r.id }));
+      if (!fresh || !fresh.allowed) return false;
+      entries = (fresh.entries || []).filter((e) => e.kind === '질문');
+      locked = (fresh.entries_locked === true) && !isAdmin;
+      const fr = (fresh.rounds || []).find((x) => String(x.id) === String(r.id));
+      if (fr && fr.q_count != null) r.q_count = fr.q_count;
+      return true;
+    } catch (e) { return false; }
+  };
+
   const bindEntryActions = () => {
-    if (!entriesBox) return;
-    $$('[data-st-edit]', entriesBox).forEach((b) => b.addEventListener('click', () => {
+    $$('[data-st-edit]', view).forEach((b) => b.addEventListener('click', () => {
       const e = entries.find((x) => String(x.id) === String(b.dataset.stEdit));
-      if (!e) return;
-      editingId = e.id;
-      pageEl.value = e.page || '';
-      ta.value = e.content || '';
-      titleEl.textContent = '✏️ 질문 수정';
-      saveBtn.textContent = '수정 저장';
-      cancelBtn.classList.remove('hide');
-      try { $('#st-form', view).scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (err) {}
-      try { ta.focus(); } catch (err) {}
+      if (e) openForEdit(e);
     }));
-    $$('[data-st-del]', entriesBox).forEach((b) => b.addEventListener('click', async () => {
+    $$('[data-st-del]', view).forEach((b) => b.addEventListener('click', async () => {
       const e = entries.find((x) => String(x.id) === String(b.dataset.stDel));
       if (!e) return;
       const ok = await modalConfirm('질문을 지울까요?', `${e.author_name || '선생님'} 선생님이 남긴 질문을 지워요. 되돌릴 수 없어요.`, '지우기', true);
       if (!ok) return;
       try {
         await rpc('study_entry_delete', targs({ p_entry_id: e.id }));
+        if (editingId !== null && String(editingId) === String(e.id)) { resetForm(); setFormOpen(false); }
         toast('질문을 지웠어요');
-        studyReload();
+        if (await loadFresh()) drawList(); else studyReload();
       } catch (err) { toast(err.message, 'err'); }
     }));
   };
-  const drawEntries = () => {
-    if (!entriesBox) return;
-    entriesBox.innerHTML = studyEntriesHTML(entries, sortMode);
-    if (sortHint) sortHint.textContent = studySortHint(sortMode);
-    $$('[data-stsort]', view).forEach((b) => {
-      const on = b.dataset.stsort === sortMode;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+
+  const drawList = () => {
+    if (!listZone) return;
+    const n = qCountNow();
+    const qc = $('#st-qcount', view);
+    if (qc) qc.textContent = `${n}건`;
+    if (locked) {
+      listZone.innerHTML = studyLockCardHTML(n);
+      return;
+    }
+    listZone.innerHTML = `${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
+      <div class="chips study-sortchips" id="st-sort" role="group" aria-label="질문 보기 차례">
+        ${STUDY_SORTS.map((s) => `<button type="button" class="chip${s.key === sortMode ? ' on' : ''}" data-stsort="${s.key}" aria-pressed="${s.key === sortMode}">${s.label}</button>`).join('')}
+      </div>
+      <span class="tiny muted study-sorthint" id="st-sorthint">${esc(studySortHint(sortMode))}</span>
+    </div>` : ''}
+    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>`;
+    $$('[data-stsort]', view).forEach((b) => b.addEventListener('click', () => {
+      sortMode = studySortNormalize(b.dataset.stsort);
+      syncStudySortHash(sortMode);
+      drawList();
+    }));
     bindEntryActions();
   };
-  $$('[data-stsort]', view).forEach((b) => b.addEventListener('click', () => {
-    if (!entriesBox) return;
-    sortMode = studySortNormalize(b.dataset.stsort);
-    syncStudySortHash(sortMode);
-    drawEntries();
-  }));
-  bindEntryActions();
+  syncFormMode();
+  drawList();
+
+  openBtn.addEventListener('click', () => setFormOpen(true, 'content'));
+  closeBtn.addEventListener('click', () => {
+    /* 수정 중에 닫으면 수정 상태만 풀고, 새 질문에 쓰던 내용은 지우지 않아요. */
+    if (editingId !== null) resetForm();
+    setFormOpen(false);
+  });
   cancelBtn.addEventListener('click', resetForm);
 
-  $('#st-form', view).addEventListener('submit', async (ev) => {
+  saveBtn.addEventListener('click', () => { submitIntent = 'save'; });
+  saveNextBtn.addEventListener('click', () => { submitIntent = 'next'; });
+
+  formEl.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (saving) return;
     const content = (ta.value || '').trim();
     if (!content) { toast('질문 내용을 입력해 주세요.', 'err'); try { ta.focus(); } catch (err) {} return; }
-    busy(saveBtn, true);
+    const editing = editingId !== null;
+    const intent = editing ? 'save' : submitIntent;
+    const editId = editingId;
+    const btn = intent === 'next' ? saveNextBtn : saveBtn;
+    saving = true;
+    busy(btn, true);
     try {
       await rpc('study_entry_save', targs({
-        p_round_id: r.id, p_entry_id: editingId,
+        p_round_id: r.id, p_entry_id: editId,
         p_kind: '질문', p_page: (pageEl.value || '').trim(), p_content: content,
       }));
-      toast(editingId ? '질문을 고쳤어요' : '질문을 남겼어요');
-      studyReload();
-    } catch (err) { toast(err.message, 'err'); busy(saveBtn, false); }
+      busy(btn, false);
+      saving = false;
+      if (editing) {
+        toast('질문을 고쳤어요');
+        resetForm();
+        if (await loadFresh()) drawList(); else { studyReload(); return; }
+        setFormOpen(false);
+        scrollToTop();
+        return;
+      }
+      savedCount += 1;
+      resetForm();
+      if (!(await loadFresh())) { toast('질문을 남겼어요'); studyReload(); return; }
+      drawList();
+      if (intent === 'next') {
+        setFormOpen(true, 'content');
+        toast(savedCount > 1 ? `질문을 남겼어요 (${savedCount}개) — 이어서 계속 써 보세요` : '질문을 남겼어요 — 이어서 계속 써 보세요');
+      } else {
+        setFormOpen(false);
+        toast('질문을 남겼어요');
+        scrollToTop();
+      }
+    } catch (err) { saving = false; busy(btn, false); toast(err.message, 'err'); }
   });
 
   const editRoundBtn = $('#st-round-edit', view);
@@ -2920,7 +3027,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const delRoundBtn = $('#st-round-del', view);
   if (delRoundBtn) delRoundBtn.addEventListener('click', async () => {
     const ok = await modalConfirm('회차를 지울까요?',
-      `${r.round_no}회차에 남긴 질문 ${qShown}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
+      `${r.round_no}회차에 남긴 질문 ${qCountNow()}건도 함께 지워져요. 되돌릴 수 없어요.`, '지우기', true);
     if (!ok) return;
     try {
       await rpc('study_round_delete', targs({ p_round_id: r.id }));
