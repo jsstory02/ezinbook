@@ -2787,27 +2787,63 @@ function studyLockCardHTML(qCount) {
    (이름이 같은 참여 교사가 둘이면 teacher_id 가 있는 질문은 정확히 갈리고, teacher_id 가
     없는 옛 질문만 이름이 같은 첫 참여 교사에게 붙습니다.)
    명단 밖 작성자(운영진·게스트 등)는 따로 적어 주고 올림/미제출 인원(N+M=명단 인원)에는 넣지 않습니다. */
-function studyRosterCompute(members, entries) {
-  const rows = (members || []).filter((m) => m && m.id && String(m.name || '').trim())
-    .map((m) => ({ id: String(m.id), name: String(m.name).trim(), count: 0 }));
+/* ---------- 🔍 제출 현황 이름 누르면 그 선생님 질문만 (v145 · 2026-12-29) ----------
+   · '질문 올린 사람' 이름 칩을 누르면 그 선생님 질문만 질문 목록에 보여 줍니다.
+   · 같은 이름을 다시 누르거나 목록 위 '전체 보기'를 누르면 모든 질문으로 돌아옵니다.
+   · 작성자 맞추기는 제출 현황 건수 세기와 똑같이 teacher_id 먼저 → 작성자 이름(trim).
+     그래서 칩에 적힌 건수와 걸러 낸 질문 수가 항상 같습니다.
+   · 정렬(최신순·쪽수별·이름별)은 거른 목록에도 그대로 적용됩니다. */
+function studyRosterIndex(members) {
+  const rows = [];
   const byId = new Map();
   const byName = new Map();
-  rows.forEach((x) => {
-    byId.set(x.id, x);
-    if (!byName.has(x.name)) byName.set(x.name, x);
+  (members || []).forEach((m) => {
+    const id = m && m.id ? String(m.id) : '';
+    const name = String((m && m.name) || '').trim();
+    if (!id || !name) return;
+    const row = { id, name };
+    rows.push(row);
+    byId.set(id, row);
+    if (!byName.has(name)) byName.set(name, row);
   });
+  return { rows, byId, byName };
+}
+function studyRosterHit(idx, e) {
+  const tid = e && e.teacher_id ? String(e.teacher_id) : '';
+  const nm = String((e && e.author_name) || '').trim();
+  let hit = tid ? idx.byId.get(tid) : null;
+  if (!hit && nm) hit = idx.byName.get(nm) || null;
+  return hit || null;
+}
+function studyRosterEntryInPick(members, e, pick) {
+  if (!pick || !pick.id) return false;
+  const hit = studyRosterHit(studyRosterIndex(members), e);
+  return !!hit && hit.id === String(pick.id);
+}
+function studyRosterEntriesFor(members, entries, pick) {
+  if (!pick || !pick.id) return entries || [];
+  const idx = studyRosterIndex(members);
+  return (entries || []).filter((e) => {
+    const hit = studyRosterHit(idx, e);
+    return !!hit && hit.id === String(pick.id);
+  });
+}
+function studyRosterCompute(members, entries) {
+  const idx = studyRosterIndex(members);
+  const counts = new Map();
+  idx.rows.forEach((x) => counts.set(x.id, 0));
   const extras = new Map();
   (entries || []).forEach((e) => {
+    const hit = studyRosterHit(idx, e);
+    if (hit) { counts.set(hit.id, (counts.get(hit.id) || 0) + 1); return; }
     const tid = e && e.teacher_id ? String(e.teacher_id) : '';
     const nm = String((e && e.author_name) || '').trim();
-    let hit = tid ? byId.get(tid) : null;
-    if (!hit && nm) hit = byName.get(nm) || null;
-    if (hit) { hit.count += 1; return; }
     const key = tid || `name:${nm}`;
     const x = extras.get(key) || { name: nm || '이름 없음', count: 0 };
     x.count += 1;
     extras.set(key, x);
   });
+  const rows = idx.rows.map((x) => ({ id: x.id, name: x.name, count: counts.get(x.id) || 0 }));
   const byCountName = (a, b) => (b.count - a.count) || a.name.localeCompare(b.name, 'ko');
   const byNameKo = (a, b) => a.name.localeCompare(b.name, 'ko');
   return {
@@ -2822,9 +2858,13 @@ function studyRosterMissingText(round, data) {
   const no = round && round.round_no != null ? `${Number(round.round_no)}회차` : '이번 회차';
   return `${no} 질문 아직 안 올린 선생님 ${data.missing.length}명\n${data.missing.map((x) => x.name).join(', ')}`;
 }
-function studyRosterHTML(round, data, open) {
+function studyRosterHTML(round, data, open, pick) {
+  const pickId = (pick && pick.id) ? String(pick.id) : '';
   const postedHtml = data.posted.length
-    ? data.posted.map((x) => `<span class="study-rchip"><b>${esc(x.name)}</b><span class="study-rn">${x.count}건</span></span>`).join('')
+    ? data.posted.map((x) => {
+        const on = !!pickId && x.id === pickId;
+        return `<button type="button" class="study-rchip study-rpick${on ? ' on' : ''}" data-st-pick="${esc(x.id)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(x.name)} 선생님 질문 ${x.count}건만 보기${on ? ' — 다시 누르면 전체 보기' : ''}"><b>${esc(x.name)}</b><span class="study-rn">${x.count}건</span></button>`;
+      }).join('')
     : '<span class="tiny muted">아직 질문을 올린 선생님이 없어요.</span>';
   const missingHtml = data.missing.length
     ? data.missing.map((x) => `<span class="study-rchip miss">${esc(x.name)}</span>`).join('')
@@ -2834,7 +2874,10 @@ function studyRosterHTML(round, data, open) {
     : '';
   const body = open ? `<div class="study-rbody" id="st-roster-body">
       <div class="study-rsec">
-        <div class="study-rsec-t">질문 올린 사람 <b>${data.posted.length}명</b></div>
+        <div class="study-rsec-head">
+          <div class="study-rsec-t">질문 올린 사람 <b>${data.posted.length}명</b></div>
+          ${data.posted.length ? '<span class="tiny muted study-rhint">이름을 누르면 그 선생님 질문만 봐요</span>' : ''}
+        </div>
         <div class="study-rlist" id="st-roster-posted">${postedHtml}</div>
       </div>
       <div class="study-rsec">
@@ -2883,6 +2926,8 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   let isStaff = d.is_staff === true;
   let staffMembers = (isStaff && Array.isArray(d.members)) ? d.members : null;
   let rosterOpen = false;
+  /* v145 — 제출 현황에서 고른 선생님 이름 {id, name}. null 이면 전체 질문 */
+  let authorFilter = null;
   const rosterOn = () => !!(isStaff && staffMembers && staffMembers.length);
 
   const qCountNow = () => (locked ? Math.max(0, Number(r.q_count) || 0) : entries.length);
@@ -2982,6 +3027,16 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { try { window.scrollTo(0, 0); } catch (e2) {} }
   };
 
+  /* v145 — 제출 현황 이름을 누르면 '❓ 질문 N건' 줄(질문 목록 머리)로 부드럽게 내려 거른 질문이 바로 보이게 */
+  const scrollToQhead = () => {
+    try {
+      const qh = $('.study-qheadrow', view);
+      if (!qh) return;
+      const y = window.scrollY + qh.getBoundingClientRect().top - 76;
+      window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    } catch (e) { try { window.scrollTo(0, 0); } catch (e2) {} }
+  };
+
   const openForEdit = (e) => {
     editingId = e.id;
     pageEl.value = e.page || '';
@@ -3039,7 +3094,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     const slot = $('#st-roster', view);
     if (!slot || !rosterOn()) return;
     const data = studyRosterCompute(staffMembers, entries);
-    slot.innerHTML = studyRosterHTML(r, data, rosterOpen);
+    slot.innerHTML = studyRosterHTML(r, data, rosterOpen, authorFilter);
     const tg = $('#st-roster-toggle', slot);
     if (tg) tg.addEventListener('click', () => { rosterOpen = !rosterOpen; drawRoster(); });
     const cp = $('#st-roster-copy', slot);
@@ -3048,10 +3103,23 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       if (!cur.missing.length) return;
       copyText(studyRosterMissingText(r, cur), '미제출 명단을 복사했어요');
     });
+    /* v145 — '질문 올린 사람' 이름 칩: 누르면 그 선생님 질문만 / 같은 이름을 다시 누르면 전체 */
+    $$('[data-st-pick]', slot).forEach((b) => b.addEventListener('click', () => {
+      const id = String(b.dataset.stPick || '');
+      const hit = data.posted.find((x) => x.id === id);
+      if (!hit) return;
+      authorFilter = (authorFilter && authorFilter.id === id) ? null : { id: hit.id, name: hit.name };
+      drawList();
+      scrollToQhead();
+    }));
   };
 
   const drawList = () => {
     if (!listZone) return;
+    if (locked) authorFilter = null;
+    /* 거른 선생님 질문이 모두 지워져 0건이면 전체 보기로 돌아갑니다. */
+    if (authorFilter && !studyRosterEntriesFor(staffMembers, entries, authorFilter).length) authorFilter = null;
+    const list = authorFilter ? studyRosterEntriesFor(staffMembers, entries, authorFilter) : entries;
     const n = qCountNow();
     const qc = $('#st-qcount', view);
     if (qc) qc.textContent = `${n}건`;
@@ -3060,13 +3128,19 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       listZone.innerHTML = studyLockCardHTML(n);
       return;
     }
-    listZone.innerHTML = `${entries.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
+    const filterbar = authorFilter ? `<div class="study-fbar" id="st-filterbar" role="status">
+      <span class="study-fbar-t">🔍 <b>${esc(authorFilter.name)}</b> 선생님 질문만 보는 중 · <b>${list.length}건</b></span>
+      <button type="button" class="study-fbar-x" id="st-filter-clear" aria-label="질문 필터 해제하고 전체 보기">전체 보기</button>
+    </div>` : '';
+    listZone.innerHTML = `${filterbar}${list.length > 1 ? `<div class="study-sortbar" id="st-sortbar">
       <div class="chips study-sortchips" id="st-sort" role="group" aria-label="질문 보기 차례">
         ${STUDY_SORTS.map((s) => `<button type="button" class="chip${s.key === sortMode ? ' on' : ''}" data-stsort="${s.key}" aria-pressed="${s.key === sortMode}">${s.label}</button>`).join('')}
       </div>
       <span class="tiny muted study-sorthint" id="st-sorthint">${esc(studySortHint(sortMode))}</span>
     </div>` : ''}
-    <div class="study-entries" id="st-entries">${studyEntriesHTML(entries, sortMode)}</div>`;
+    <div class="study-entries" id="st-entries">${studyEntriesHTML(list, sortMode)}</div>`;
+    const fclear = $('#st-filter-clear', view);
+    if (fclear) fclear.addEventListener('click', () => { authorFilter = null; drawList(); });
     $$('[data-stsort]', view).forEach((b) => b.addEventListener('click', () => {
       sortMode = studySortNormalize(b.dataset.stsort);
       syncStudySortHash(sortMode);
@@ -3100,7 +3174,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     saving = true;
     busy(btn, true);
     try {
-      await rpc('study_entry_save', targs({
+      const saved = await rpc('study_entry_save', targs({
         p_round_id: r.id, p_entry_id: editId,
         p_kind: '질문', p_page: (pageEl.value || '').trim(), p_content: content,
       }));
@@ -3117,6 +3191,8 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       savedCount += 1;
       resetForm();
       if (!(await loadFresh())) { toast('질문을 남겼어요'); studyReload(); return; }
+      /* v145 — 다른 선생님 질문만 보는 중에 내 질문을 새로 남기면 전체 보기로 돌아가 새 질문이 보이게 */
+      if (authorFilter && saved && !studyRosterEntryInPick(staffMembers, saved, authorFilter)) authorFilter = null;
       drawList();
       if (intent === 'next') {
         setFormOpen(true, 'content');
