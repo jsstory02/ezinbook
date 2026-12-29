@@ -2896,6 +2896,160 @@ function studyRosterHTML(round, data, open, pick) {
     </button>${body}`;
 }
 
+/* ---------- 📋 연구모임 질문 한꺼번에 올리기 (v146 · 2026-12-29) ----------
+   선생님이 카톡·메모에 적어 둔 질문 여러 개를 한 번에 붙여넣으면 줄 앞의 쪽수 표기를
+   기준으로 질문을 나눠 미리보기 카드로 보여 주고, 고친 뒤 'N건 한 번에 올리기'로
+   기존 study_entry_save 를 한 건씩 차례로 저장합니다. (작성자는 로그인한 선생님 본인 · DB 변경 없음)
+
+   나누는 규칙 — 줄 앞의 쪽수 표기가 새 질문의 시작:
+     '12p 내용' · '12P 내용' · 'p.12 내용' · 'p12 내용' · 'P. 12 내용'
+     '12쪽 내용' · '12 페이지 내용' · '12~14쪽 내용' · '[12p] 내용' · '(12p) 내용' · '[p.32] 내용'
+     '1. 12p 내용' · '1) p.24 내용' · '- 32쪽 내용' · '• 51p 내용' (번호·기호 목록 뒤의 쪽수)
+     'CQ)130 내용' → page 130 · content 'CQ) 내용' (다른 선생님 저장 관례와 같은 'CQ) ' 접두)
+     '24 내용' → page 24 (단위 없이 줄 앞에 온 숫자 · 1~999)
+     '12p' 만 한 줄에 적히면 → 다음 줄부터가 그 질문의 내용
+   · 쪽수 표기가 없는 줄은 앞 질문에 이어 붙여 한 건으로 보존합니다(줄바꿈 유지 · CQ·메모 여러 줄).
+   · 빈 줄과 구분선(--- === *** ~~~)은 무시합니다.
+   · 첫 쪽수 표기보다 앞에 온 줄은 page 빈값의 한 건이 됩니다.
+   · 쪽수 표기가 하나도 없는 글은 빈 줄로 나뉜 덩어리마다(빈 줄이 없으면 줄마다) page 빈값 한 건. */
+const STUDY_BULK_HINT = '쪽수로 시작하는 줄마다 질문을 나눠요 — 12p · p.12 · 12쪽 · [12p] …';
+function studyBulkNormLine(s) {
+  return String(s == null ? '' : s)
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/．/g, '.').replace(/（/g, '(').replace(/）/g, ')').replace(/［/g, '[').replace(/］/g, ']')
+    .replace(/[～∼]/g, '~')
+    .replace(/\s+$/, '');
+}
+/* 빈 줄이거나 글자·숫자가 하나도 없는 구분선(--- === *** ~~~ ···)이면 true */
+function studyBulkIsSep(line) {
+  const t = String(line == null ? '' : line).trim();
+  if (!t) return true;
+  if (/[0-9A-Za-z가-힣]/.test(t)) return false;
+  return /^[-=_*~·•▪◦‣─━―—–.…⋯※★☆◆◇■□●○\s]+$/.test(t);
+}
+function studyBulkPageStr(a, b) {
+  const n1 = String(Number(a));
+  if (b === undefined || b === null || b === '') return n1;
+  return `${n1}~${String(Number(b))}`;
+}
+function studyBulkTrimRest(after) {
+  return String(after || '').replace(/^[\s:.,)\]}·•\-–—]+/, '').trim();
+}
+/* 줄 앞에서 쪽수 표기 하나를 떼어 냅니다 — 맞으면 { page, rest }, 아니면 null */
+function studyBulkPageAt(s) {
+  const t = String(s || '').replace(/^\s+/, '');
+  let m;
+  /* [12p] · (12p) · [p.32] · [12쪽] · (p.12~14) */
+  m = t.match(/^[\[(]\s*[pP]\s*\.?\s*(\d{1,4})(?:\s*[~\-–]\s*(\d{1,4}))?\s*(?:쪽|페이지|page)?\s*[\])]\s*([\s\S]*)$/);
+  if (m) return { page: studyBulkPageStr(m[1], m[2]), rest: studyBulkTrimRest(m[3]) };
+  m = t.match(/^[\[(]\s*(\d{1,4})(?:\s*[~\-–]\s*(\d{1,4}))?\s*(?:쪽|페이지|page|[pP])\s*[\])]\s*([\s\S]*)$/);
+  if (m && Number(m[1]) > 0) return { page: studyBulkPageStr(m[1], m[2]), rest: studyBulkTrimRest(m[3]) };
+  /* p.12 · p12 · P. 12 · p.12~14 */
+  m = t.match(/^[pP]\s*\.?\s*(\d{1,4})(?:\s*[~\-–]\s*(\d{1,4}))?/);
+  if (m && Number(m[1]) > 0) {
+    const after = t.slice(m[0].length);
+    if (after === '' || /^[\s:.,)\]]/.test(after)) {
+      return { page: studyBulkPageStr(m[1], m[2]), rest: studyBulkTrimRest(after) };
+    }
+  }
+  /* 12p · 12P · 12쪽 · 12 페이지 · 12~14쪽 */
+  m = t.match(/^(\d{1,4})(?:\s*[~\-–]\s*(\d{1,4}))?\s*(?:쪽|페이지|page|p|P)(?=$|[\s:.,)\]\-–—])/);
+  if (m && Number(m[1]) > 0) {
+    return { page: studyBulkPageStr(m[1], m[2]), rest: studyBulkTrimRest(t.slice(m[0].length)) };
+  }
+  /* 24 내용 — 단위 없이 줄 앞에 온 숫자(뒤에 마침표·괄호가 붙은 '1. …' 목록 번호는 제외) */
+  m = t.match(/^(\d{1,3})(?=\s|$)\s*([\s\S]*)$/);
+  if (m && Number(m[1]) > 0) return { page: String(Number(m[1])), rest: studyBulkTrimRest(m[2]) };
+  return null;
+}
+function studyBulkHeaderCore(s) {
+  const direct = studyBulkPageAt(s);
+  if (direct) return direct;
+  /* 'CQ)130 내용' → page 130 · content 'CQ) 내용' */
+  const tm = String(s || '').match(/^([A-Za-z가-힣]{1,6})\s*[)\]]\s*([\s\S]+)$/);
+  if (tm) {
+    const inner = studyBulkPageAt(tm[2]);
+    if (inner) {
+      const tag = tm[1];
+      return { page: inner.page, rest: inner.rest ? `${tag}) ${inner.rest}` : `${tag})` };
+    }
+  }
+  return null;
+}
+/* 쪽수 머리글 줄이면 { page, rest } — 아니면 null */
+function studyBulkHeader(line) {
+  const s = String(line == null ? '' : line).trim();
+  if (!s) return null;
+  /* 번호·기호 목록 표시 한 번 벗기기 — '1. 12p …' · '1) p.24 …' · '- 32쪽 …' · '• 51p …' */
+  const lm = s.match(/^(?:[-•*·▪◦‣–—]\s+|\(?\d{1,2}[.)]\s+)/);
+  if (lm) {
+    const after = s.slice(lm[0].length).trim();
+    if (!after) return null;
+    return studyBulkHeaderCore(after);
+  }
+  return studyBulkHeaderCore(s);
+}
+function studyBulkClean(lines) {
+  const arr = (lines || []).map((x) => String(x == null ? '' : x).replace(/\s+$/, ''));
+  while (arr.length && !arr[0].trim()) arr.shift();
+  while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
+  if (!arr.length) return '';
+  return arr.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function studyBulkParse(text) {
+  const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+  const lines = raw.split('\n').map(studyBulkNormLine);
+  const items = [];
+  const pre = [];
+  let cur = null;
+  let headers = 0;
+  const flush = () => {
+    if (!cur) return;
+    const content = studyBulkClean(cur.lines);
+    if (content || cur.page) items.push({ page: cur.page || '', content });
+    cur = null;
+  };
+  lines.forEach((ln) => {
+    const t = ln.trim();
+    if (studyBulkIsSep(t)) {
+      if (cur) cur.lines.push(''); else pre.push('');
+      return;
+    }
+    const h = studyBulkHeader(t);
+    if (h) {
+      flush();
+      cur = { page: h.page || '', lines: h.rest ? [h.rest] : [] };
+      headers += 1;
+      return;
+    }
+    if (cur) cur.lines.push(t); else pre.push(t);
+  });
+  flush();
+  if (pre.length) {
+    if (headers) {
+      /* 첫 쪽수 표기 앞에 온 쪽수 없는 질문 → page 빈값 한 건 */
+      const c = studyBulkClean(pre);
+      if (c) items.unshift({ page: '', content: c });
+    } else {
+      /* 쪽수 표기가 하나도 없는 글 — 빈 줄로 나뉜 덩어리마다, 빈 줄이 없으면 줄마다 */
+      const blocks = [];
+      let b = [];
+      pre.forEach((t) => {
+        if (!t) { if (b.length) { blocks.push(b); b = []; } } else b.push(t);
+      });
+      if (b.length) blocks.push(b);
+      if (blocks.length > 1) {
+        blocks.forEach((bl) => { const c = studyBulkClean(bl); if (c) items.push({ page: '', content: c }); });
+      } else {
+        pre.forEach((t) => { const c = studyBulkClean([t]); if (c) items.push({ page: '', content: c }); });
+      }
+    }
+  }
+  return items;
+}
+
 function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const gid = g.id;
   if (!r) {
@@ -2963,22 +3117,45 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
           <button type="button" class="btn sm ghost" id="st-close-form">닫기</button>
         </div>
       </div>
-      <label class="field" style="margin-top:10px;margin-bottom:10px"><span>쪽수 <span class="tiny">(선택)</span></span>
-        <input id="st-page" type="text" inputmode="numeric" placeholder="예: 48 / 10~20쪽">
-      </label>
-      <div class="field" style="margin-bottom:8px">
-        <div class="field-head"><span>질문 내용</span></div>
-        <textarea id="st-content" style="min-height:120px" placeholder="함께 나눌 질문을 적어 주세요." required></textarea>
+      <div class="study-modetabs" id="st-modes" role="tablist" aria-label="질문 올리는 방법">
+        <button type="button" class="study-modetab on" id="st-mode-one" role="tab" aria-selected="true" data-st-mode="one">하나씩 올리기</button>
+        <button type="button" class="study-modetab" id="st-mode-many" role="tab" aria-selected="false" data-st-mode="many">한꺼번에 올리기</button>
       </div>
-      <div class="study-form-actions">
-        <button type="button" class="btn sm ghost hide" id="st-cancel-edit">수정 취소</button>
-        <span class="grow"></span>
-        <div class="row" style="gap:8px">
-          <button type="submit" class="btn" id="st-save">질문 남기기</button>
-          <button type="submit" class="btn primary hide" id="st-save-next">올리고 계속 쓰기</button>
+      <div class="study-pane" id="st-pane-one" role="tabpanel" aria-labelledby="st-mode-one">
+        <label class="field" style="margin-top:10px;margin-bottom:10px"><span>쪽수 <span class="tiny">(선택)</span></span>
+          <input id="st-page" type="text" inputmode="numeric" placeholder="예: 48 / 10~20쪽">
+        </label>
+        <div class="field" style="margin-bottom:8px">
+          <div class="field-head"><span>질문 내용</span></div>
+          <textarea id="st-content" style="min-height:120px" placeholder="함께 나눌 질문을 적어 주세요." required></textarea>
         </div>
+        <div class="study-form-actions">
+          <button type="button" class="btn sm ghost hide" id="st-cancel-edit">수정 취소</button>
+          <span class="grow"></span>
+          <div class="row" style="gap:8px">
+            <button type="submit" class="btn" id="st-save">질문 남기기</button>
+            <button type="submit" class="btn primary hide" id="st-save-next">올리고 계속 쓰기</button>
+          </div>
+        </div>
+        <p class="tiny muted study-form-tip" id="st-form-tip">‘올리고 계속 쓰기’로 남기면 입력칸이 그대로 열려 있어 다음 질문을 이어서 쓸 수 있어요 · ‘질문 남기기’는 저장하고 폼을 접어요.</p>
       </div>
-      <p class="tiny muted study-form-tip" id="st-form-tip">‘올리고 계속 쓰기’로 남기면 입력칸이 그대로 열려 있어 다음 질문을 이어서 쓸 수 있어요 · ‘질문 남기기’는 저장하고 폼을 접어요.</p>
+      <div class="study-pane hide" id="st-pane-many" role="tabpanel" aria-labelledby="st-mode-many">
+        <div class="field" style="margin-top:10px;margin-bottom:8px">
+          <div class="field-head"><span>붙여넣을 질문</span></div>
+          <textarea id="st-bulk-text" style="min-height:140px" placeholder="카톡·메모에 적어 둔 질문을 그대로 붙여넣으세요.&#10;예) 12p 왜 역사를 공부할 때…&#10;     23p 선사시대부터 내려온 지혜는…"></textarea>
+        </div>
+        <div class="study-bulk-bar">
+          <button type="button" class="btn primary" id="st-bulk-parse">미리보기 나누기</button>
+          <span class="tiny muted study-bulk-hint" id="st-bulk-hint">${STUDY_BULK_HINT}</span>
+        </div>
+        <div class="study-bulk-list" id="st-bulk-preview"></div>
+        <div class="study-form-actions study-bulk-actions hide" id="st-bulk-actions">
+          <span class="tiny muted study-bulk-prog" id="st-bulk-prog" role="status" aria-live="polite"></span>
+          <span class="grow"></span>
+          <button type="button" class="btn primary" id="st-bulk-save">한 번에 올리기</button>
+        </div>
+        <p class="tiny muted study-form-tip" id="st-bulk-tip">쪽수로 시작하는 줄마다 한 건씩 나눠요 · 쪽수 표기가 없는 줄은 앞 질문에 이어 붙여요 · 저장은 한 건씩 차례로 올라가요.</p>
+      </div>
     </form>
     <div id="st-listzone"></div>`;
 
@@ -2995,6 +3172,190 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const listZone = $('#st-listzone', view);
   growTextarea(ta, 360);
 
+  /* v146 — ✍️ 질문 남기기 폼의 두 가지 방법: '하나씩 올리기'(기존 단건 입력) · '한꺼번에 올리기'(붙여넣기 일괄) */
+  const modesEl = $('#st-modes', view);
+  const paneOne = $('#st-pane-one', view);
+  const paneMany = $('#st-pane-many', view);
+  const bulkTextEl = $('#st-bulk-text', view);
+  const bulkParseBtn = $('#st-bulk-parse', view);
+  const bulkHint = $('#st-bulk-hint', view);
+  const bulkPreview = $('#st-bulk-preview', view);
+  const bulkActions = $('#st-bulk-actions', view);
+  const bulkSaveBtn = $('#st-bulk-save', view);
+  const bulkProg = $('#st-bulk-prog', view);
+  let bulkMode = 'one';
+  let bulkItems = [];      // [{ page, content }] — 미리보기 카드 순서 그대로
+  let bulkSaving = false;
+
+  const bulkValidCount = () => bulkItems.reduce((n, it) => n + (String(it.content || '').trim() ? 1 : 0), 0);
+
+  const syncBulkBar = () => {
+    const n = bulkValidCount();
+    if (bulkActions) bulkActions.classList.toggle('hide', bulkItems.length === 0);
+    if (bulkSaveBtn) {
+      bulkSaveBtn.disabled = bulkSaving || n === 0;
+      if (!bulkSaving) bulkSaveBtn.textContent = `${n}건 한 번에 올리기`;
+    }
+    if (bulkParseBtn) bulkParseBtn.disabled = bulkSaving;
+    if (bulkTextEl) bulkTextEl.readOnly = bulkSaving;
+    if (bulkHint) {
+      bulkHint.textContent = !bulkItems.length ? STUDY_BULK_HINT
+        : `${bulkItems.length}건으로 나눴어요 — 쪽수·내용을 고치거나 ‘삭제 ✕’로 뺄 수 있어요.`
+          + (n < bulkItems.length ? ` 내용이 빈 카드 ${bulkItems.length - n}장은 빼고 올려요.` : '');
+    }
+  };
+
+  /* 미리보기 카드 — [번호] [쪽수 input] [삭제 ✕] + 질문 textarea 안에 고치기 */
+  const drawBulkPreview = () => {
+    if (!bulkPreview) return;
+    bulkPreview.innerHTML = bulkItems.map((it, i) => {
+      const has = !!String(it.content || '').trim();
+      return `<div class="study-bcard${it.err ? ' err' : ''}" data-bcard="${i}">
+        <div class="study-bcard-head">
+          <span class="study-bno">${i + 1}</span>
+          <label class="study-bpage"><span>쪽수</span><input type="text" inputmode="numeric" data-bpage="${i}" value="${esc(it.page || '')}" placeholder="쪽수" aria-label="${i + 1}번 질문 쪽수"></label>
+          <button type="button" class="study-bdel" data-bdel="${i}" aria-label="${i + 1}번 질문 삭제">삭제 ✕</button>
+        </div>
+        <textarea class="study-bta" data-bta="${i}" rows="2" placeholder="질문 내용" aria-label="${i + 1}번 질문 내용">${esc(it.content || '')}</textarea>
+        <p class="study-bempty${has ? ' hide' : ''}">질문 내용이 비어 있어요 — 채우거나 ‘삭제 ✕’로 빼 주세요</p>
+        ${it.err ? `<p class="study-bcard-err">⚠️ 올리지 못했어요: ${esc(it.err)}</p>` : ''}
+      </div>`;
+    }).join('');
+    $$('[data-bpage]', bulkPreview).forEach((el) => el.addEventListener('input', () => {
+      const i = Number(el.dataset.bpage);
+      if (bulkItems[i]) bulkItems[i].page = el.value;
+    }));
+    $$('[data-bta]', bulkPreview).forEach((el) => el.addEventListener('input', () => {
+      const i = Number(el.dataset.bta);
+      const it = bulkItems[i];
+      if (!it) return;
+      it.content = el.value;
+      const card = el.closest('.study-bcard');
+      const warn = card ? $('.study-bempty', card) : null;
+      if (warn) warn.classList.toggle('hide', !!String(el.value || '').trim());
+      if (it.err) {
+        it.err = '';
+        if (card) {
+          card.classList.remove('err');
+          const er = $('.study-bcard-err', card);
+          if (er) er.remove();
+        }
+      }
+      syncBulkBar();
+    }));
+    $$('[data-bdel]', bulkPreview).forEach((b) => b.addEventListener('click', () => {
+      if (bulkSaving) return;
+      const i = Number(b.dataset.bdel);
+      bulkItems.splice(i, 1);
+      drawBulkPreview();
+    }));
+    /* 질문이 길어도 카드 안에서 다 보이게 입력칸이 쓴 만큼 늘어납니다 */
+    $$('.study-bta', bulkPreview).forEach((el) => growTextarea(el, 300));
+    syncBulkBar();
+  };
+
+  const resetBulk = () => {
+    bulkItems = [];
+    bulkSaving = false;
+    if (bulkTextEl) { bulkTextEl.value = ''; bulkTextEl.readOnly = false; }
+    if (bulkPreview) bulkPreview.innerHTML = '';
+    if (bulkProg) { bulkProg.classList.remove('err'); bulkProg.textContent = ''; }
+    syncBulkBar();
+  };
+
+  const doBulkParse = () => {
+    if (bulkSaving) return;
+    const parsed = studyBulkParse(bulkTextEl ? bulkTextEl.value : '');
+    if (!parsed.length) {
+      bulkItems = [];
+      drawBulkPreview();
+      if (bulkProg) { bulkProg.classList.remove('err'); bulkProg.textContent = ''; }
+      toast('붙여넣은 질문이 없어요. 질문을 먼저 붙여넣어 주세요.', 'err');
+      return;
+    }
+    bulkItems = parsed;
+    if (bulkProg) { bulkProg.classList.remove('err'); bulkProg.textContent = ''; }
+    drawBulkPreview();
+  };
+
+  /* N건 한 번에 올리기 — 기존 study_entry_save 를 한 건씩 차례로 호출(작성자는 서버가 로그인 선생님으로 정함).
+     진행률 '올리는 중… 3/7' · 실패하면 이미 올라간 카드는 미리보기에서 빼고(중복 저장 방지)
+     남은 카드에만 ⚠️ 표시를 남깁니다 — 다시 누르면 남은 것만 올라갑니다. */
+  const doBulkSave = async () => {
+    if (bulkSaving) return;
+    const list = bulkItems.filter((it) => String(it.content || '').trim());
+    if (!list.length) { toast('먼저 붙여넣은 질문을 미리보기로 나눠 주세요.', 'err'); return; }
+    const total = list.length;
+    bulkSaving = true;
+    if (bulkProg) { bulkProg.classList.remove('err'); bulkProg.textContent = `올리는 중… 0/${total}`; }
+    if (bulkSaveBtn) { bulkSaveBtn.disabled = true; bulkSaveBtn.textContent = '올리는 중…'; }
+    if (bulkParseBtn) bulkParseBtn.disabled = true;
+    if (bulkTextEl) bulkTextEl.readOnly = true;
+    if (bulkPreview) $$('[data-bpage],[data-bta],[data-bdel]', bulkPreview).forEach((el) => { el.disabled = true; });
+    let done = 0;
+    let failMsg = '';
+    let failNo = 0;
+    for (let k = 0; k < list.length; k += 1) {
+      const it = list[k];
+      if (bulkProg) bulkProg.textContent = `올리는 중… ${k + 1}/${total}`;
+      try {
+        await rpc('study_entry_save', targs({
+          p_round_id: r.id, p_entry_id: null,
+          p_kind: '질문', p_page: String(it.page || '').trim(), p_content: String(it.content || '').trim(),
+        }));
+        it.__saved = true;
+        done += 1;
+      } catch (err) {
+        failMsg = (err && err.message) ? err.message : '저장하지 못했어요';
+        failNo = k + 1;
+        it.err = failMsg;
+        break;
+      }
+    }
+    bulkSaving = false;
+    if (bulkTextEl) bulkTextEl.readOnly = false;
+    /* 이미 올라간 카드는 미리보기에서 빼 둡니다 — 다시 눌러도 중복 저장되지 않게 */
+    if (done > 0) bulkItems = bulkItems.filter((it) => !it.__saved);
+
+    if (done === total) {
+      resetBulk();
+      if (authorFilter) authorFilter = null;
+      if (!(await loadFresh())) { toast(`${done}건 등록했어요`); studyReload(); return; }
+      drawList();
+      resetForm();
+      setFormOpen(false);
+      toast(`${done}건 등록했어요`);
+      scrollToTop();
+      return;
+    }
+
+    /* 실패 — 이미 올라간 건과 남은 건을 나눠 보여 주고, 남은 것만 다시 올릴 수 있게 둡니다 */
+    const left = bulkValidCount();
+    drawBulkPreview();
+    if (done > 0 && (await loadFresh())) drawList();
+    if (bulkProg) {
+      bulkProg.classList.add('err');
+      bulkProg.textContent = done > 0
+        ? `${done}건 올렸어요 · ${left}건 남음 — ${failNo}번째에서 멈췄어요: ${failMsg} · 다시 누르면 남은 ${left}건만 올려요`
+        : `첫 질문에서 멈췄어요: ${failMsg} · 올라간 질문은 없어요`;
+    }
+    toast(done > 0 ? `${done}건 올렸어요 · ${failNo}번째에서 멈췄어요` : `올리지 못했어요: ${failMsg}`, 'err');
+  };
+
+  const setBulkMode = (mode, focus) => {
+    bulkMode = (mode === 'many' && editingId === null) ? 'many' : 'one';
+    const many = bulkMode === 'many';
+    $$('.study-modetab', view).forEach((b) => {
+      const on = b.dataset.stMode === bulkMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.setAttribute('tabindex', on ? '0' : '-1');
+    });
+    if (paneOne) paneOne.classList.toggle('hide', many);
+    if (paneMany) paneMany.classList.toggle('hide', !many);
+    if (many && focus) { try { bulkTextEl.focus(); } catch (e) {} }
+  };
+
   const syncFormMode = () => {
     const editing = editingId !== null;
     titleEl.textContent = editing ? '✏️ 질문 수정' : '✍️ 질문 남기기';
@@ -3002,6 +3363,9 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     cancelBtn.classList.toggle('hide', !editing);
     saveNextBtn.classList.toggle('hide', editing);
     if (tipEl) tipEl.classList.toggle('hide', editing);
+    /* v146 — 질문 수정 중에는 '한꺼번에 올리기' 탭을 숨기고 한 건 폼만 보여 줍니다 */
+    if (modesEl) modesEl.classList.toggle('hide', editing);
+    if (editing && bulkMode !== 'one') setBulkMode('one');
   };
 
   const setFormOpen = (open, focus) => {
@@ -3009,7 +3373,10 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     formEl.classList.toggle('hide', !formOpen);
     if (openBtn) openBtn.classList.toggle('hide', formOpen);
     if (formOpen && focus) {
-      try { (focus === 'page' ? pageEl : ta).focus(); } catch (e) {}
+      try {
+        if (bulkMode === 'many') bulkTextEl.focus();
+        else (focus === 'page' ? pageEl : ta).focus();
+      } catch (e) {}
     }
   };
 
@@ -3150,6 +3517,22 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   };
   syncFormMode();
   drawList();
+
+  /* v146 — '하나씩 올리기' / '한꺼번에 올리기' 탭 전환 · 미리보기 나누기 · 한 번에 올리기 · 붙여넣으면 바로 나눠 보기 */
+  $$('.study-modetab', view).forEach((b) => b.addEventListener('click', () => setBulkMode(b.dataset.stMode, true)));
+  if (bulkParseBtn) bulkParseBtn.addEventListener('click', doBulkParse);
+  if (bulkSaveBtn) bulkSaveBtn.addEventListener('click', doBulkSave);
+  if (bulkTextEl) bulkTextEl.addEventListener('paste', () => {
+    /* 붙여넣자마자 미리보기로 나눠 바로 보여 줍니다 (미리보기 나누기 버튼도 그대로). */
+    setTimeout(() => {
+      if (bulkSaving || !(bulkTextEl.value || '').trim()) return;
+      const parsed = studyBulkParse(bulkTextEl.value);
+      if (!parsed.length) return;
+      bulkItems = parsed;
+      if (bulkProg) { bulkProg.classList.remove('err'); bulkProg.textContent = ''; }
+      drawBulkPreview();
+    }, 60);
+  });
 
   openBtn.addEventListener('click', () => setFormOpen(true, 'content'));
   closeBtn.addEventListener('click', () => {
