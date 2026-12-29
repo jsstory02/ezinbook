@@ -727,15 +727,18 @@ function busy(btn, on) {
   if (on) { btn.dataset.label = btn.textContent; btn.disabled = true; btn.textContent = '잠시만요…'; }
   else { btn.disabled = false; if (btn.dataset.label) btn.textContent = btn.dataset.label; }
 }
-async function copyText(text) {
+async function copyText(text, okMsg) {
+  const okTxt = okMsg || '복사했어요';
   try {
     await navigator.clipboard.writeText(text);
-    toast('복사했어요');
+    toast(okTxt);
   } catch (e) {
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast('복사했어요'); } catch (e2) { toast('복사가 안 됐어요. 길게 눌러 복사해 주세요.', 'err'); }
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
     ta.remove();
+    toast(ok ? okTxt : '복사가 안 됐어요. 길게 눌러 복사해 주세요.', ok ? undefined : 'err');
   }
 }
 /* ---------- 모달 — 안드로이드 뒤로가기 · Esc 로 닫기 (v125) ----------
@@ -2774,6 +2777,82 @@ function studyLockCardHTML(qCount) {
   </div>`;
 }
 
+/* ---------- 👥 스탭 전용 질문 제출 현황 (v144 · 2026-12-29) ----------
+   서버(study_overview)가 스탭 — 운영진(is_admin) + 잠금 예외 이은경·조선미 — 에게만
+   is_staff: true · members(참여 교사 명단)를 내려 줍니다. 일반 참여 교사 응답에는
+   is_staff: false · members: null 이라 이 카드는 화면에 아예 만들어지지 않습니다.
+   · 올린 사람: 이 회차 질문이 1건 이상인 참여 교사 — 질문 많은 순 → 이름 가나다순
+   · 아직 안 올린 사람: 명단에 있지만 이 회차 질문이 0건인 참여 교사 — 이름 가나다순
+   작성자 맞추기: teacher_id 먼저, 없거나 명단 밖 이름이면 작성자 이름(공백 제거)으로.
+   (이름이 같은 참여 교사가 둘이면 teacher_id 가 있는 질문은 정확히 갈리고, teacher_id 가
+    없는 옛 질문만 이름이 같은 첫 참여 교사에게 붙습니다.)
+   명단 밖 작성자(운영진·게스트 등)는 따로 적어 주고 올림/미제출 인원(N+M=명단 인원)에는 넣지 않습니다. */
+function studyRosterCompute(members, entries) {
+  const rows = (members || []).filter((m) => m && m.id && String(m.name || '').trim())
+    .map((m) => ({ id: String(m.id), name: String(m.name).trim(), count: 0 }));
+  const byId = new Map();
+  const byName = new Map();
+  rows.forEach((x) => {
+    byId.set(x.id, x);
+    if (!byName.has(x.name)) byName.set(x.name, x);
+  });
+  const extras = new Map();
+  (entries || []).forEach((e) => {
+    const tid = e && e.teacher_id ? String(e.teacher_id) : '';
+    const nm = String((e && e.author_name) || '').trim();
+    let hit = tid ? byId.get(tid) : null;
+    if (!hit && nm) hit = byName.get(nm) || null;
+    if (hit) { hit.count += 1; return; }
+    const key = tid || `name:${nm}`;
+    const x = extras.get(key) || { name: nm || '이름 없음', count: 0 };
+    x.count += 1;
+    extras.set(key, x);
+  });
+  const byCountName = (a, b) => (b.count - a.count) || a.name.localeCompare(b.name, 'ko');
+  const byNameKo = (a, b) => a.name.localeCompare(b.name, 'ko');
+  return {
+    posted: rows.filter((x) => x.count > 0).sort(byCountName),
+    missing: rows.filter((x) => x.count === 0).sort(byNameKo),
+    extras: Array.from(extras.values()).sort(byCountName),
+    total: rows.length,
+  };
+}
+/* 미제출 명단 복사 — 카톡에 그대로 붙여넣을 수 있는 순수 텍스트(별표 같은 표시 없음) */
+function studyRosterMissingText(round, data) {
+  const no = round && round.round_no != null ? `${Number(round.round_no)}회차` : '이번 회차';
+  return `${no} 질문 아직 안 올린 선생님 ${data.missing.length}명\n${data.missing.map((x) => x.name).join(', ')}`;
+}
+function studyRosterHTML(round, data, open) {
+  const postedHtml = data.posted.length
+    ? data.posted.map((x) => `<span class="study-rchip"><b>${esc(x.name)}</b><span class="study-rn">${x.count}건</span></span>`).join('')
+    : '<span class="tiny muted">아직 질문을 올린 선생님이 없어요.</span>';
+  const missingHtml = data.missing.length
+    ? data.missing.map((x) => `<span class="study-rchip miss">${esc(x.name)}</span>`).join('')
+    : '<span class="tiny muted">모두 질문을 올렸어요 🎉</span>';
+  const extraNote = data.extras.length
+    ? `<p class="tiny muted study-rextra">참여 교사 명단 밖 작성자: ${data.extras.map((x) => `${esc(x.name)} ${x.count}건`).join(' · ')}</p>`
+    : '';
+  const body = open ? `<div class="study-rbody" id="st-roster-body">
+      <div class="study-rsec">
+        <div class="study-rsec-t">질문 올린 사람 <b>${data.posted.length}명</b></div>
+        <div class="study-rlist" id="st-roster-posted">${postedHtml}</div>
+      </div>
+      <div class="study-rsec">
+        <div class="study-rsec-head">
+          <div class="study-rsec-t">아직 안 올린 사람 <b>${data.missing.length}명</b></div>
+          ${data.missing.length ? '<button type="button" class="btn sm ghost study-rcopy" id="st-roster-copy">미제출 명단 복사</button>' : ''}
+        </div>
+        <div class="study-rlist" id="st-roster-missing">${missingHtml}</div>
+      </div>
+      ${extraNote}
+      <p class="tiny muted study-rfoot">이 회차 질문 기준 · 참여 교사 ${data.total}명 · 스탭에게만 보여요</p>
+    </div>` : '';
+  return `<button type="button" class="study-rhead" id="st-roster-toggle" aria-expanded="${open ? 'true' : 'false'}" aria-controls="st-roster-body" aria-label="스탭 전용 질문 제출 현황 ${open ? '접기' : '펼치기'}">
+      <span class="study-rhead-l"><span class="tag navy">스탭 전용</span><span class="study-rtitle">질문 제출 현황</span></span>
+      <span class="study-rcounts"><span class="study-rok">올림 <b>${data.posted.length}</b></span><span class="study-rsep">·</span><span class="study-rno">미제출 <b>${data.missing.length}</b></span><span class="study-rcaret">${open ? '▴' : '▾'}</span></span>
+    </button>${body}`;
+}
+
 function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   const gid = g.id;
   if (!r) {
@@ -2799,6 +2878,12 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
   let saving = false;
   let savedCount = 0;
   let submitIntent = 'save';
+  /* 스탭 전용 질문 제출 현황 (v144) — 서버가 스탭에게만 is_staff: true · members 를 줍니다.
+     일반 참여 교사면 isStaff=false · staffMembers=null → #st-roster 요소 자체를 만들지 않습니다. */
+  let isStaff = d.is_staff === true;
+  let staffMembers = (isStaff && Array.isArray(d.members)) ? d.members : null;
+  let rosterOpen = false;
+  const rosterOn = () => !!(isStaff && staffMembers && staffMembers.length);
 
   const qCountNow = () => (locked ? Math.max(0, Number(r.q_count) || 0) : entries.length);
 
@@ -2820,6 +2905,7 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       <div class="small muted">📅 ${r.date ? esc(fmtEventDate(r.date, true)) : '날짜 미정'}${(r.time_text || '').trim() ? ` · 🕗 ${esc(r.time_text)}` : ''}</div>
       ${(r.leader_note || '').trim() ? `<div class="tiny muted" style="margin-top:6px">🧩 ${esc(r.leader_note)}</div>` : ''}
     </div>
+    ${rosterOn() ? '<section class="study-roster" id="st-roster" aria-label="스탭 전용 질문 제출 현황"></section>' : ''}
     <div class="study-qheadrow">
       <h2 class="study-qhead">❓ 질문 <span class="tiny muted" style="font-family:'Gowun Dodum',sans-serif" id="st-qcount">${qCountNow()}건</span></h2>
       <button type="button" class="btn primary study-openbtn${formOpen ? ' hide' : ''}" id="st-open-form">✍️ 질문 남기기</button>
@@ -2917,6 +3003,11 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
       if (!fresh || !fresh.allowed) return false;
       entries = (fresh.entries || []).filter((e) => e.kind === '질문');
       locked = (fresh.entries_locked === true) && !isAdmin;
+      /* 스탭 명단은 서버가 true 를 줄 때만 — 예전 서버 응답(필드 없음)이면 그대로 둡니다. */
+      if (fresh.is_staff === true) {
+        isStaff = true;
+        if (Array.isArray(fresh.members)) staffMembers = fresh.members;
+      }
       const fr = (fresh.rounds || []).find((x) => String(x.id) === String(r.id));
       if (fr && fr.q_count != null) r.q_count = fr.q_count;
       return true;
@@ -2942,11 +3033,29 @@ function paintStudyRound(view, d, g, rounds, r, isAdmin) {
     }));
   };
 
+  /* 스탭 전용 제출 현황 카드 — 질문을 저장(올리고 계속 쓰기)·수정·삭제할 때마다
+     지금 entries 로 다시 그려 올린 사람/안 올린 사람이 바로 바뀝니다. */
+  const drawRoster = () => {
+    const slot = $('#st-roster', view);
+    if (!slot || !rosterOn()) return;
+    const data = studyRosterCompute(staffMembers, entries);
+    slot.innerHTML = studyRosterHTML(r, data, rosterOpen);
+    const tg = $('#st-roster-toggle', slot);
+    if (tg) tg.addEventListener('click', () => { rosterOpen = !rosterOpen; drawRoster(); });
+    const cp = $('#st-roster-copy', slot);
+    if (cp) cp.addEventListener('click', () => {
+      const cur = studyRosterCompute(staffMembers, entries);
+      if (!cur.missing.length) return;
+      copyText(studyRosterMissingText(r, cur), '미제출 명단을 복사했어요');
+    });
+  };
+
   const drawList = () => {
     if (!listZone) return;
     const n = qCountNow();
     const qc = $('#st-qcount', view);
     if (qc) qc.textContent = `${n}건`;
+    drawRoster();
     if (locked) {
       listZone.innerHTML = studyLockCardHTML(n);
       return;
